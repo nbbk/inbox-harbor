@@ -196,3 +196,14 @@ body:has(dialog.ih-recovery-notice[open]) { overflow: hidden; }
 .ih-org-bar input[type=checkbox],.ih-org-details input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:#117b9c}
 .ih-org-chip{border-radius:5px;padding:3px 6px;color:hsl(var(--group-hue) 60% 25%);background:hsl(var(--group-hue) 60% 94%)}
 .ih-org-remark{flex-basis:100%;overflow-wrap:anywhere}
+
+.ih-code-tools,.ih-code-line,.ih-code-tools label{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ih-code-tools select,.ih-code-tools input[type=search]{flex:1 1 240px;max-width:100%;min-width:0}
+.ih-code-tools input[type=checkbox]{width:16px;height:16px;accent-color:#127ca3}
+#ih-code-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,350px),1fr));gap:16px}
+#ih-code-list .ih-code-card{display:flex;flex-direction:column;align-items:flex-start;gap:12px;margin:0;min-width:0;overflow-wrap:anywhere}
+.ih-code-line{width:100%;justify-content:space-between}
+.ih-code-number{font:700 24px/1.4 ui-monospace,monospace;letter-spacing:.08em;flex:1 1 110px;color:#11698b}
+.ih-code-card>button{margin-top:auto}
+.ih-code-body{white-space:pre-wrap;overflow-wrap:anywhere;max-height:60vh;overflow:auto}
+@media(max-width:900px){nav.ih-mobile{display:flex;overflow-x:auto}nav.ih-mobile button{flex:1 0 auto;white-space:nowrap}}
