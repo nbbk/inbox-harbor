@@ -20,7 +20,7 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
   __auth.createInvitation(owner,'unused@example.com','user');
   __auth.setSetting('backup_schedule','{"intervalHours":0,"keep":3}');
   __storage.db.prepare("INSERT INTO mail_messages(id,user_id,payload,created_at) VALUES ('m',?,?,datetime('now'))").run(owner.id,__storage.encrypt({subject:'test'}));
-  __storage.db.prepare("INSERT INTO share_links(id,user_id,mail_id,token_hash,payload,created_at) VALUES ('s',?,'m','token',?,datetime('now'))").run(owner.id,__storage.encrypt({}));
+  __storage.db.prepare("INSERT INTO share_links(id,user_id,mail_id,token_hash,payload,expires_at,created_at) VALUES ('s',?,'m','token',?,datetime('now','+1 hour'),datetime('now'))").run(owner.id,__storage.encrypt({}));
   const {id}=await (await call(mine,'POST','',{})).json();
   const prefix='/'+id;
   for(const role of ['admin','user']){
