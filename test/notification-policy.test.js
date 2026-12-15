@@ -299,3 +299,42 @@ test("connector check stays secret-free and only an owner may change connector c
     assert.match(checked.body.limitations.join(" "), /不会验证 OAuth 同意屏/);
   });
 });
+
+test('preview uses tenant-only channels, draft rules and read-only dedupe state',()=>withHttp(async({base,__storage,__auth})=>{
+  user(__storage,'alice');user(__storage,'bob');
+  const cookie=sessionCookie(__auth,'alice'),path='/api/v1/notification-rules';
+  function seed(id){
+    const repo=new UserRepository(__storage,id),username=id+'@example.test';
+    const accountId=repo.insert('accounts',{username,provider:'google'},{provider:'google',address:username});
+    const channel=repo.insert('channels',{enabled:true,type:'bark',config:{deviceKey:'private-fixture'}},{type:'bark'});
+    const mailId=repo.insert('messages',{subject:'code',sender:'alerts@example.test',content:'private-text'},{account_id:accountId});
+    return {accountId,channel,mailId};
+  }
+  const a=seed('alice'),b=seed('bob');
+  const rule={accountId:a.accountId,sender:'alerts@',keyword:'code',channelIds:[a.channel]};
+  const sample={accountId:a.accountId,sender:'alerts@example.test',subject:'Your CODE',content:'fixture'};
+  const at=Date.parse('2026-10-10T23:00:00Z');
+  const preview=(policy={rules:[rule]},input={sample})=>api(base,cookie,path+'/preview','POST',{policy,...input,at});
+  const before=(await api(base,cookie,path)).body.policy;
+  const hit=await preview({rules:[rule,rule]});
+  assert.equal(hit.response.status,200);assert.deepEqual(hit.body.channelIds,[a.channel]);
+  assert.equal(hit.body.outcomes[0].state,'candidate');
+  const real=await preview(undefined,{mailId:a.mailId});
+  assert.deepEqual(real.body.channelIds,[a.channel]);
+  assert.doesNotMatch(JSON.stringify(real.body),/private-text|private-fixture|alerts@/);
+  assert.equal((await preview(undefined,{mailId:b.mailId})).response.status,404);
+  assert.deepEqual((await preview({rules:[{...rule,keyword:'missing'}]})).body.channelIds,[]);
+  for(const r of [{...rule,accountId:b.accountId},{...rule,channelIds:[a.channel,b.channel]}])
+    assert.equal((await preview({rules:[r]})).response.status,400);
+  assert.equal((await preview(undefined,{sample:{...sample,accountId:b.accountId}})).response.status,400);
+  const quiet=await preview({rules:[],quietHours:{enabled:true,start:'22:00',end:'07:00',timeZone:'UTC'}});
+  assert.equal(quiet.body.fallback,true);
+  assert.equal(quiet.body.outcomes[0].state,'quiet');
+  const key=a.channel+':'+require('node:crypto').createHash('sha256').update(require('../notification-policy').dedupeKey(sample)).digest('hex');
+  const saved=JSON.stringify({[key]:{state:'delivered',at:at-5000}});
+  __auth.setSetting('user:alice:notificationDedupe',saved);
+  assert.equal((await preview({rules:[rule],dedupeMinutes:5})).body.outcomes[0].state,'duplicate');
+  assert.equal(__auth.setting('user:alice:notificationDedupe'),saved);
+  assert.deepEqual((await api(base,cookie,path)).body.policy,before);
+  for(const table of ['notification_deliveries','share_links'])assert.equal(__storage.db.prepare('SELECT count(*) n FROM '+table).get().n,0);
+}));
