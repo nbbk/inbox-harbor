@@ -30,6 +30,19 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
   }
   const {summary}=await (await call(mine,'POST',prefix+'/verify',{})).json();
   assert.deepEqual([summary.users,summary.accounts,summary.messages],[1,0,1]);
+  const preview=await (await call(mine,'POST',prefix+'/preview',{})).json();
+  const {current,restored}=preview;
+  assert.deepEqual([current.users,current.accounts,current.messages],[3,0,1]);
+  assert.equal(restored.users,1);
+  assert.equal(restored.owners,1);
+  for(const field of ['sessions','invitations','shares','codes','schedules']){
+    assert.ok(preview.summary[field]>0);
+    assert.ok(current[field]>0);
+    assert.equal(restored[field],0);
+  }
+  assert.equal(__storage.db.prepare('SELECT count(*) n FROM users').get().n,3);
+  assert.deepEqual((await get()).items.map(x=>x.id),[id]);
+  assert.ok(!JSON.stringify(preview).includes('owner@example.com'));
   const bytes=Buffer.from(await (await call(mine,'GET',prefix+'/download')).arrayBuffer());
   assert.equal(bytes.length,(await get()).items[0].bytes);
   for(const value of ['SQLite format 3','owner@example.com',__storage.key])assert.equal(bytes.includes(value),false);
@@ -38,6 +51,7 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
     await call(cookie,'GET','',undefined,403);
     await call(cookie,'PUT','',settings,403);
     await call(cookie,'POST','',{},403);
+    await call(cookie,'POST',prefix+'/preview',{},403);
     await call(cookie,'POST',prefix+'/verify',{},403);
     await call(cookie,'GET',prefix+'/download',undefined,403);
   }
@@ -74,5 +88,6 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
   }finally{db.close();}
   bytes[50]^=1;fs.writeFileSync(file,bytes);
   await call(mine,'POST',prefix+'/verify',{},500);
+  await call(mine,'POST',prefix+'/preview',{},500);
   assert.ok(!fs.readdirSync(folder).some(n=>n.startsWith('.stage-')));
 });
