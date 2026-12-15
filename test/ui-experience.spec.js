@@ -328,3 +328,42 @@ test("CSV preview skips duplicates and invalid rows without writing before confi
   await expect(dialog).toHaveCount(0);
   expect(await imported()).toEqual([{provider:'google',remark:'财务,主账户'}]);
 });
+
+test('code center masks on entry, reload and exit; clipboard only on demand', async ({ page }) => {
+  await unlock(page);
+  const code='684219', account='codes@example.com';
+  await page.route('**/api/v1/codes*', route=>route.fulfill({json:{
+    success:true,accounts:[{address:account,id:"box"}],items:[
+      {id:'code-test',code,platform:'Example Mail',account,receivedAt:new Date().toISOString(),expiresAt:null,domains:[]},
+      {id:'old',code:"999888",platform:"Expired Mail",account,receivedAt:new Date(0).toISOString(),expiresAt:new Date(5000).toISOString(),domains:[]}]
+  }}));
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.copiedCode=value;}}}));
+  await page.locator('[data-page="codes"]').first().click();
+  const list=page.locator('#ih-code-list');
+  const button=name=>list.getByRole('button',{name,exact:true});
+  await expect(list).toContainText('Example Mail');
+  await expect(list).not.toContainText('Expired Mail');
+  await expect(list).not.toContainText(code);
+  await button('显示').click();
+  await expect(list).toContainText(code);
+  await button('隐藏').click();
+  await expect(list).not.toContainText(code);
+  expect(await page.evaluate(()=>window.copiedCode)).toBeUndefined();
+  await button('复制').click();
+  await expect.poll(()=>page.evaluate(()=>window.copiedCode)).toBe(code);
+  await expect(list).not.toContainText(code);
+  await button('显示').click();
+  await expect(list).toContainText(code);
+  await page.reload();
+  await expect(button('显示')).toBeVisible();
+  await expect(list).not.toContainText(code);
+  await page.getByLabel("包含已过期").check();
+  await expect(list).toContainText("Expired Mail");
+  await expect(button("复制").last()).toBeDisabled();
+  await page.locator('[data-page="overview"]').first().click();
+  await expect(list).toBeEmpty();
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('.ih-mobile [data-page="codes"]').click();
+  await expect(list).toContainText("Example Mail");
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+});
