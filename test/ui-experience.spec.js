@@ -740,6 +740,11 @@ test('trash supports undo and explicit restore without provider writes',async({p
   const calls=[];
   const mail={id:'mail-a',subject:'测试回收站',content:'body',account:'a@example.com',sender:'alice@example.org',category:'通知'};
   await page.route('**/api/mails?*',r=>r.fulfill({json:{mails:trashed?[]:[mail],pagination:{page:1,total:trashed?0:1,totalPages:1}}}));
+  await page.route('**/api/mails/mail-a',r=>{
+    expect(r.request().method()).toBe('DELETE');
+    calls.push('move');trashed=true;
+    return r.fulfill({json:{success:true}});
+  });
   await page.route('**/api/v1/trash**',r=>{
     const req=r.request();
     if(req.method()==='POST'){
