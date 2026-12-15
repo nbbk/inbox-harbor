@@ -1724,7 +1724,7 @@
     actions.prepend(save,copy);actions.style.flexWrap="wrap";
     const notice=element("p","ih-muted");
     notice.setAttribute("role","status");actions.before(notice);
-    const parentMailId=mode==="reply"?source?.id:draft?.parentMailId;
+    const parentMailId=mode==="reply"?(source?.threadLocalId||source?.id):draft?.parentMailId;
     const values=()=>({...Object.fromEntries(new FormData(form)),...(parentMailId?{parentMailId}:{})});
     let saved=JSON.stringify(values()),timer,pending=null,busy=false;
     const dirty=()=>saved!==JSON.stringify(values());
