@@ -2821,7 +2821,7 @@ app.delete("/api/classification-rules/:id", (req, res) => {
 
 require("./compose-templates").registerTemplates(app,storage,authService);
 const withDraft=require("./drafts").registerDrafts(app,storage);
-require('./global-search').register(app,storage);
+const searchIndex=require('./global-search').register(app,storage);
 function validMail(recipient,mailSubject,mailBody){
   return !(/[\x00-\x20\x7f,;<>:"()\\]/.test(recipient)||recipient.length>254||
     !/^[^@\s\r\n]+@[^@\s\r\n]+\.[^@\s\r\n]+$/.test(recipient) ||
@@ -3034,11 +3034,11 @@ function shutdown(server, done = () => {}) {
   browserAlerts.stop();
   const pendingBackup=Promise.all([backupControl.stop(),outbox.stop()]);
   let finished=false;
-  const finish = async () => { if(finished)return;finished=true;clearInterval(backgroundPollTimer);if(pendingBackup)await pendingBackup; try { storage.close(); } finally { try { instanceLock?.release(); } finally { activeServer=null; done(); } } };
+  const finish = async () => { if(finished)return;finished=true;clearInterval(backgroundPollTimer);if(pendingBackup)await pendingBackup; try { searchIndex.close();storage.close(); } finally { try { instanceLock?.release(); } finally { activeServer=null; done(); } } };
   if (!server) return finish();
   // stop accepting first; force-close only after a bounded drain period.
   const timer = setTimeout(() => { try { server.closeAllConnections?.(); } catch {} finish(); }, 5000).unref();
   server.close(() => { clearTimeout(timer); finish(); });
 }
 if(require.main===module)startServer();
-module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,__sendOnce:sendOnce,__outbox:outbox,__backups:backupControl,closeStorage:()=>{browserAlerts.stop();backupControl.stop();clearInterval(backgroundPollTimer);storage.close();instanceLock?.release();}};
+module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,__sendOnce:sendOnce,__outbox:outbox,__backups:backupControl,closeStorage:()=>{browserAlerts.stop();backupControl.stop();clearInterval(backgroundPollTimer);searchIndex.close();storage.close();instanceLock?.release();}};
