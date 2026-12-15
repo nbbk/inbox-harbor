@@ -21,7 +21,14 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
   __auth.setSetting('backup_schedule','{"intervalHours":0,"keep":3}');
   __storage.db.prepare("INSERT INTO mail_messages(id,user_id,payload,created_at) VALUES ('m',?,?,datetime('now'))").run(owner.id,__storage.encrypt({subject:'test'}));
   __storage.db.prepare("INSERT INTO share_links(id,user_id,mail_id,token_hash,payload,expires_at,created_at) VALUES ('s',?,'m','token',?,datetime('now','+1 hour'),datetime('now'))").run(owner.id,__storage.encrypt({}));
+  const totpKey='user:'+owner.id+':totp',secret=Buffer.alloc(20,73).toString('base64');
+  const cipher=__storage.encrypt({id:owner.id,secret,last:123});
+  __auth.setSetting(totpKey,cipher);
+  for(const state of ['pending','sending','uncertain'])
+    __storage.db.prepare('INSERT INTO scheduled_mail(id,user_id,due,state,payload) VALUES (?,?,?,?,?)')
+      .run(state,owner.id,Date.now()+86400000,state,__storage.encrypt({}));
   const {id}=await (await call(mine,'POST','',{})).json();
+  __auth.setSetting(totpKey,__storage.encrypt({id:owner.id,secret:Buffer.alloc(20,42).toString('base64'),last:123}));
   const prefix='/'+id;
   for(const role of ['admin','user']){
     const email=role+'@example.com';
@@ -32,6 +39,16 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
   assert.deepEqual([summary.users,summary.accounts,summary.messages],[1,0,1]);
   const preview=await (await call(mine,'POST',prefix+'/preview',{})).json();
   const {current,restored}=preview;
+  assert.equal(preview.ownerCheck,'changed');
+  for(const source of [current,preview.summary,restored])assert.deepEqual([source.totp,source.ownerTotp],[1,1]);
+  assert.deepEqual([current.scheduled,preview.summary.scheduled,restored.scheduled,restored.uncertain],[2,2,0,3]);
+  for(const value of [secret,cipher,totpKey,owner.id])assert.ok(!JSON.stringify(preview).includes(value));
+  assert.notEqual(__auth.setting(totpKey),cipher);
+  __auth.setSetting(totpKey,__storage.encrypt({id:owner.id,secret,last:999}));
+  assert.equal((await (await call(mine,'POST',prefix+'/preview',{})).json()).ownerCheck,'same');
+  __storage.db.prepare('DELETE FROM instance_settings WHERE key=?').run(totpKey);
+  assert.equal((await (await call(mine,'POST',prefix+'/preview',{})).json()).ownerCheck,'changed');
+  assert.equal(__auth.setting(totpKey),null);
   assert.deepEqual([current.users,current.accounts,current.messages],[3,0,1]);
   assert.equal(restored.users,1);
   assert.equal(restored.owners,1);
@@ -132,6 +149,8 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
   const db=new DatabaseSync(path.join(target,'inboxharbor.db'),{readOnly:true});
   try{
     assert.equal(db.prepare('SELECT count(*) n FROM users').get().n,1);
+    assert.equal(db.prepare('SELECT value FROM instance_settings WHERE key=?').get(totpKey).value,cipher);
+    assert.equal(db.prepare("SELECT count(*) n FROM scheduled_mail WHERE state='uncertain'").get().n,3);
     for(const table of ['sessions','invitations','share_links','recovery_codes']){
       assert.equal(db.prepare('SELECT count(*) n FROM '+table).get().n,0);
       assert.ok(__storage.db.prepare('SELECT count(*) n FROM '+table).get().n>0);
