@@ -1028,3 +1028,36 @@ test("workbench loads on demand, retries, remembers modules and returns to mail"
   await page.locator('.ih-mobile [data-page="workbench"]').click();
   await expect(panel).toBeVisible();
 });
+
+test("owner edits plain text announcements and dismisses a single revision",async({page})=>{
+  let value={text:"",revision:0};
+  await page.route("**/api/v1/notice",route=>{
+    if(route.request().method()==="PUT"){
+      const body=route.request().postDataJSON();
+      if(body.revision!==value.revision)return route.fulfill({status:409,json:{message:"冲突"}});
+      value={text:body.text,revision:value.revision+1};
+    }
+    return route.fulfill({json:value});
+  });
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="admin"]').click();
+  const editor=page.locator("#ih-notice-editor");
+  const banner=page.locator('aside[aria-label="站内公告"]');
+  const input=editor.getByLabel("公告内容");
+  await input.fill("<b>维护</b>");
+  await editor.getByText("发布公告",{exact:true}).click();
+  await expect(banner).toContainText("<b>维护</b>");
+  await expect(banner.locator("b")).toHaveCount(0);
+  await banner.getByText("不再显示此公告").click();
+  await page.reload();
+  await expect(input).toHaveValue("<b>维护</b>");
+  await expect(banner).toBeHidden();
+  await input.fill("维护结束");
+  await editor.getByText("发布公告",{exact:true}).click();
+  await expect(banner).toBeVisible();
+  await input.fill("");
+  page.once("dialog",dialog=>dialog.accept());
+  await editor.getByText("撤下公告",{exact:true}).click();
+  await expect(banner).toBeHidden();
+  await expect(editor.getByRole("status")).toHaveText("暂无公告");
+});
