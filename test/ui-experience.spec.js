@@ -1711,3 +1711,26 @@ test('language switching preserves credentials, route and preference',async({pag
   await expect(accounts).toHaveText('邮箱账户');
   await expect(page.locator('#ih-accounts-list')).toBeVisible();
 });
+
+test('personal code rules persist, refresh masked results and can be removed',async({page})=>{
+  await unlock(page);
+  const item={id:'custom',custom:true,code:'673921',platform:'fixture.example.org',account:'codes@example.org',receivedAt:new Date().toISOString(),expiresAt:null,domains:[]};
+  await page.route('**/api/v1/codes*',async r=>{
+    const data=await (await page.request.get('/api/v1/code-rules')).json();
+    await r.fulfill({json:{success:true,accounts:[],items:data.rules.some(rule=>rule.keyword==='取件号')?[item]:[]}});
+  });
+  await page.locator('.ih-nav [data-page="codes"]').click();
+  const list=page.locator('#ih-code-list'),dialog=page.locator('dialog[open]');
+  const open=()=>page.getByRole('button',{name:'识别规则',exact:true}).click();
+  const save=()=>dialog.getByRole('button',{name:'保存规则'}).click();
+  await open();
+  await dialog.locator('[name=domain]').fill(item.platform);
+  await dialog.locator('[name=keyword]').fill('取件号');
+  await save();
+  await expect(list).toContainText(item.platform);
+  await expect(list).not.toContainText(item.code);
+  await open();await expect(dialog.locator('[name=keyword]')).toHaveValue('取件号');
+  await dialog.getByRole('button',{name:'移除'}).click();
+  await save();
+  await expect(list).toContainText('暂无符合条件');
+});
