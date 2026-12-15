@@ -4,6 +4,8 @@ COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY . .
 RUN mkdir -p /data && chown -R node:node /app /data
+ARG INBOXHARBOR_REVISION=unknown
+ENV INBOXHARBOR_REVISION=$INBOXHARBOR_REVISION
 USER node
 ENV NODE_ENV=production DATA_DIR=/data HOST=0.0.0.0 PORT=5555
 EXPOSE 5555

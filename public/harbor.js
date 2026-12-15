@@ -122,6 +122,42 @@
     for (const [text, href] of [['隐私权政策','/privacy'],['服务条款','/terms']]) { const a = element('a','',text); a.href = href; nav.append(a); }
     return nav;
   }
+  function versionPanel() {
+    const box = element("section","ih-card");
+    box.id = "ih-version";
+    const current = element("p","", "正在读取运行版本…");
+    const result = element("p","ih-muted");
+    result.setAttribute("role","status");
+    const button = element("button","ih-button","检查更新");
+    button.type = "button";
+    const history = element("a","ih-button ih-button-quiet","查看提交记录 ↗");
+    history.href = "https://github.com/nbbk/inbox-harbor/commits/main/";
+    history.target = "_blank";
+    history.rel = "noopener noreferrer";
+    const actions = element("div","");
+    actions.style.cssText = "display:flex;flex-wrap:wrap;gap:10px";
+    actions.append(button,history);
+    box.append(element("h2","","系统版本"),current,
+      element("p","ih-muted","点击检查时，服务器会查询 GitHub 主分支。结果缓存 1 分钟，不会安装更新。"),actions,result);
+    async function load(check) {
+      button.disabled = true;
+      if (check) result.textContent = "正在查询 GitHub…";
+      try {
+        const data = await request("/api/v1/system/version" + (check ? "?check=1" : ""));
+        current.textContent = "运行版本 v" + data.version + " · " + (data.revision ? data.revision.slice(0,12) : "未记录构建提交");
+        if (check) {
+          const labels = {current:"与主分支一致",available:"与主分支不同，请核对变更后再升级",unknown:"无法比较，请使用新版部署脚本重新构建",unavailable:"无法获取版本，请检查服务器网络或稍后重试"};
+          result.textContent = (data.latest ? "main " + data.latest.slice(0,12) + " · " : "") + labels[data.status] + " · " + new Date(data.checkedAt).toLocaleString();
+        }
+      } catch {
+        if (!check) current.textContent = "运行版本未知";
+        result.textContent = "版本信息读取失败，请稍后重试。";
+      } finally { button.disabled = false; }
+    }
+    button.onclick = () => load(true);
+    load(false);
+    return box;
+  }
   function legalSettings() {
     const section = element('section','ih-card'); section.id = 'ih-legal-settings';
     section.append(element('h2','','公开运营信息'),element('p','ih-section-copy','这些信息会公开显示在隐私权政策与服务条款中，可随时修改，不影响登录账号。对外开放和提交 OAuth 审核前，请填写真实运营者名称，并确认联系邮箱可用。'));
@@ -891,7 +927,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');danger.id='ih-delete-account';danger.type='button';s.append(danger);}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});alert('密码已更新，请重新登录');lock();}catch(error){alert(error.message);}};
     s.querySelector('#ih-logout-all').onclick=async()=>{await request('/api/auth/logout-all',{method:'POST'});lock();}; return s;
   }
-  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(brandingSettings(),legalSettings());return s;}
+  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(versionPanel(),brandingSettings(),legalSettings());return s;}
   function brandingSettings() {
     const section = element("section", "ih-card ih-branding-settings");
     section.append(element("h2", "", "站点品牌"), element("p", "ih-section-copy", "站点名称会显示在登录页、侧边栏和浏览器标题中。名称支持 1–60 个 Unicode 字符；留空恢复默认名称。"));
