@@ -114,6 +114,8 @@ const storage = new Storage(DATA_DIR);
 authService = new AuthService(storage);
 registerBrandingRoutes(app, authService);
 require("./version-check").registerVersion(app);
+const syncPolicy=require("./system-sync");
+const syncControl=syncPolicy.registerSync(app,authService);
 require("./code-center").registerCodes(app,storage);
 require("./account-organize").registerOrganize(app,storage,authService);
 app.get('/api/auth/config',(req,res)=>res.json({success:true,ownerInitialized:authService.setting('owner_initialized','0')==='1',allowPublicRegistration:authService.setting('allow_public_registration','false')==='true',user:authService.session(readSessionToken(req))}));
@@ -2308,6 +2310,8 @@ async function processSingleAccountFetchCore(acc, dataStore) {
     acc.lastChecked = new Date().toISOString();
     acc.syncStatus = "failed";
     acc.lastSyncError = acc.errorDetail;
+    acc.syncFailures=(acc.syncFailures||0)+1;
+    acc.nextSyncAt=new Date(Date.now()+1000*syncPolicy.delaySeconds(acc,syncControl.settings())).toISOString();
     return [];
   }
   let verify = acc.provider === "imap" ? {status:"active"} :
@@ -2347,8 +2351,7 @@ async function processSingleAccountFetchCore(acc, dataStore) {
     acc.syncFailures = (acc.syncFailures || 0) + 1;
     acc.lastSyncError = verify.error || "授权无效";
   }
-  const baseDelay = Math.max(30, Number(acc.pollIntervalSeconds) || 60);
-  const delay = Math.min(3600, baseDelay * 2 ** Math.min(acc.syncFailures || 0, 6));
+  const delay = syncPolicy.delaySeconds(acc,syncControl.settings());
   acc.nextSyncAt = new Date(Date.now() + delay * 1000).toISOString();
   return newMails;
 }
@@ -2822,36 +2825,22 @@ app.post("/api/mails/clear", (req, res) => {
   res.json({ success: true });
 });
 
-// --- PARALLEL ULTRA HIGH-SPEED BACKGROUND POLLING LOOP (1-SECOND REAL-TIME INTERVAL) ---
-let isPolling = false;
-const backgroundPollTimer = setInterval(async () => {
-  if (isPolling) return;
-  // Poll mailboxes continuously so the mail center stays current even when notifications are disabled.
-
-  isPolling = true;
-  try {
-    const now = Date.now();
-    const allAccounts = listAllAccountsWithUser(storage).filter(
-      ({ account: acc }) =>
-        !acc.needsSetup && acc.readEnabled !== false &&
-        acc.syncEnabled !== false &&
-        (!acc.nextSyncAt || new Date(acc.nextSyncAt).getTime() <= now),
-    );
-    if (allAccounts.length > 0) {
-      // True full concurrency across all accounts simultaneously for sub-second scan!
-      const results = await Promise.all(allAccounts.map(async ({ userId, account }) => {
-        const result = await syncAndPersistAccount(userId, account.id);
-        return result.notifiableMails.map((mail) => ({ userId, mail }));
-      }));
-      await pushTenantNotifications(results.flat());
-    }
-    await retryTenantNotifications();
-  } catch (err) {
-    // Silent recovery
-  } finally {
-    isPolling = false;
-  }
-}, 5000).unref();
+// Polling and manual fetches share the per-account single-flight guard.
+const runBackgroundPoll=()=>syncPolicy.poll(syncControl,{
+  list:()=>listAllAccountsWithUser(storage),
+  sync:async(userId,id)=>{
+    // A queued mailbox may have been paused, removed, disabled or fetched manually.
+    const current=storage.db.prepare("SELECT a.payload FROM mail_accounts a JOIN users u ON u.id=a.user_id WHERE a.user_id=? AND a.id=? AND u.enabled=1").get(userId,id);
+    const a=current&&storage.decrypt(current.payload);
+    if(!a||a.needsSetup||a.readEnabled===false||a.syncEnabled===false||
+       (a.nextSyncAt&&Date.parse(a.nextSyncAt)>Date.now()))
+      return {stale:true,notifiableMails:[]};
+    return syncAndPersistAccount(userId,id);
+  },
+  notify:pushTenantNotifications,
+  retry:retryTenantNotifications
+});
+const backgroundPollTimer=setInterval(runBackgroundPoll,5000).unref();
 
 // Seed initial memory set from disk
 loadDataFromDisk();
@@ -2881,4 +2870,4 @@ function shutdown(server, done = () => {}) {
   server.close(() => { clearTimeout(timer); finish(); });
 }
 if(require.main===module)startServer();
-module.exports={app,startServer,shutdown,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,closeStorage:()=>{clearInterval(backgroundPollTimer);storage.close();instanceLock?.release();}};
+module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,closeStorage:()=>{clearInterval(backgroundPollTimer);storage.close();instanceLock?.release();}};
