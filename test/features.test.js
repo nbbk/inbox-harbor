@@ -22,6 +22,18 @@ test('Owner features protect direct requests, notifications and existing share U
   await call(mine,'POST',upgrade,{},409);
   const cross=await fetch(base+upgrade,{method:'POST',headers:{cookie:mine,origin:'https://other.example.org',connection:'close','content-type':'application/json'},body:'{}'});
   assert.equal(cross.status,403);
+  const templateUrl='/api/v1/compose-templates';
+  const entry={revision:0,kind:'template',name:'private-name',body:'private-body',subject:'private-subject'};
+  await call('','GET',templateUrl,undefined,401);
+  const created=await call(mine,'POST',templateUrl,entry);
+  const template=templateUrl+'/'+created.items[0].id;
+  const rawTemplate=__auth.setting('user:'+owner.id+':compose');
+  for(const value of [entry.name,entry.body,entry.subject])assert.ok(!rawTemplate.includes(value));
+  await call(mine,'PUT',template,entry,409);
+  const changed=await call(mine,'PUT',template,{...entry,revision:1,body:'updated'});
+  assert.equal(changed.items[0].body,'updated');
+  await call(mine,'POST',templateUrl,{revision:2,kind:'signature',name:'s',body:'test',accountId:'unknown'},400);
+  await call(mine,'DELETE',template,{revision:1},409);
   const drafts='/api/v1/drafts',valuesDraft={to:'unfinished',subject:'private-draft-subject',body:'private-draft-body'};
   await call('','GET',drafts,undefined,401);
   const first=await call(mine,'POST',drafts,valuesDraft);
@@ -51,10 +63,14 @@ test('Owner features protect direct requests, notifications and existing share U
     await call(cookie,'GET',item,undefined,404);
     await call(cookie,'PUT',item,{...valuesDraft,revision:edited.revision},409);
     await call(cookie,'DELETE',item,{revision:edited.revision},409);
+    assert.deepEqual((await call(cookie,'GET',templateUrl)).items,[]);
+    await call(cookie,'PUT',template,entry,404);
+    await call(cookie,'DELETE',template,{revision:0},404);
     if(role==='user')member=cookie;
     await call(cookie,'GET',url,undefined,403);
     await call(cookie,'PUT',url,body,403);
   }
+  assert.deepEqual((await call(mine,'DELETE',template,{revision:2})).items,[]);
   await call(mine,'DELETE',item,{revision:edited.revision});
   const repo=new UserRepository(__storage,owner.id);
   const mail={subject:"Demo",content:"sample",account:"owner@example.com",receivedAt:new Date().toISOString()};
