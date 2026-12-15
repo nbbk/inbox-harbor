@@ -116,6 +116,7 @@ registerBrandingRoutes(app, authService);
 require("./version-check").registerVersion(app);
 const syncPolicy=require("./system-sync");
 const syncControl=syncPolicy.registerSync(app,authService);
+require("./diagnostics").registerDiagnostics(app,storage,syncControl);
 require("./code-center").registerCodes(app,storage);
 require("./account-organize").registerOrganize(app,storage,authService);
 app.get('/api/auth/config',(req,res)=>res.json({success:true,ownerInitialized:authService.setting('owner_initialized','0')==='1',allowPublicRegistration:authService.setting('allow_public_registration','false')==='true',user:authService.session(readSessionToken(req))}));
