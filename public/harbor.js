@@ -123,6 +123,65 @@
     for (const [text, href] of [['隐私权政策','/privacy'],['服务条款','/terms']]) { const a = element('a','',text); a.href = href; nav.append(a); }
     return nav;
   }
+  function syncPanel(){
+    const box=element("section","ih-card");
+    box.id="ih-sync-settings";
+    box.innerHTML=`<h2>全站自动收信</h2>
+      <p class="ih-muted">每 5 秒检查到期任务。开关和并发从下一轮生效，间隔及重试设置从下次排期生效。不会中断运行中的任务，不影响手动取件和通知重试，无需重启。</p>
+      <form><fieldset style="min-width:0;border:0;padding:0;margin:0" disabled>
+      <label><input type="checkbox" style="width:16px;height:16px" name="enabled"> 启用自动收信</label>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:12px;margin:14px 0">
+      <label class="ih-field-label">后台并发邮箱数（1–15）<input type="number" name="concurrency" min="1" max="15" required></label>
+      <label class="ih-field-label">最短同步间隔（30–3600 秒）<input type="number" name="minSeconds" min="30" max="3600" required></label>
+      <label class="ih-field-label">重试上限（30–86400 秒）<input type="number" name="maxRetrySeconds" min="30" max="86400" required></label>
+      </div><p class="ih-muted">实际间隔不短于各邮箱的独立设置。失败后逐次加倍，重试上限不会缩短正常间隔。</p>
+      <p data-info class="ih-muted"></p>
+      <div class="ih-org-bar"><button class="ih-button" type="submit">保存同步设置</button>
+      <button type="button" data-reset class="ih-button ih-button-quiet">恢复默认</button>
+      <button type="button" data-undo class="ih-button ih-button-quiet">撤销上次修改</button></div>
+      </fieldset></form><p role="status"></p>
+      <h3>后台运行情况</h3><p data-report class="ih-muted"></p>
+      <div class="ih-org-bar"><button class="ih-button ih-button-quiet" data-refresh>刷新运行状态</button>
+      <button class="ih-button ih-button-quiet" data-read>重新读取设置</button></div>`;
+    const q=s=>box.querySelector(s),form=q("form"),fields=form.elements,fieldset=q("fieldset"),status=q("[role=status]");
+    let revision,busy=false;
+    const url="/api/v1/system/sync";
+    function update(data,full){
+      const m=data.metrics,last=m.last;
+      const time=x=>new Date(x).toLocaleString();
+      const problems={scan:"扫描失败",notify:"通知处理失败",retry:"通知重试异常"};
+      q("[data-report]").textContent=(data.values.enabled?"自动收信已开启":"自动收信已暂停")+" · 当前并发 "+m.active+" · "+(m.checkedAt?"最近检查 "+time(m.checkedAt):"等待首次检查")+
+        (last?"。上次有任务或异常的轮次 "+time(last.startedAt)+"，共 "+last.total+" 个，完成 "+last.finished+" 个，失败或状态变化 "+last.failed+" 个，耗时 "+last.durationMs+" 毫秒。"+last.issues.map(i=>problems[i]).join("、"):"。本次启动后暂无任务记录。");
+      if(!full){
+        if(revision!==data.revision)status.textContent="其他窗口已修改设置，请重新读取。";
+        return;
+      }
+      revision=data.revision;
+      const d=data.defaults;
+      q("[data-info]").textContent="当前来源："+(data.source==="default"?"系统默认":"站点所有者")+" · 版本 "+revision+(data.updatedAt?" · "+time(data.updatedAt):"")+"。默认开启，并发 "+d.concurrency+"，最短 "+d.minSeconds+" 秒，重试上限 "+d.maxRetrySeconds+" 秒。";
+      fields.enabled.checked=data.values.enabled;
+      for(const key of ["concurrency","minSeconds","maxRetrySeconds"])fields[key].value=data.values[key];
+      q("[data-undo]").disabled=!data.canUndo;
+      fieldset.disabled=false;
+    }
+    async function run(action){
+      if(busy)return;
+      const write=["save","reset","undo"].includes(action);
+      if(write&&action!=="save"&&!confirm("确认"+(action==="undo"?"撤销上次修改":"恢复默认设置")+"？将影响全站后台收信。"))return;
+      const values={enabled:fields.enabled.checked,concurrency:fields.concurrency.valueAsNumber,minSeconds:fields.minSeconds.valueAsNumber,maxRetrySeconds:fields.maxRetrySeconds.valueAsNumber};
+      busy=true;fieldset.disabled=true;
+      try{
+        const data=await request(url,write?{method:"PUT",body:JSON.stringify({action,revision,values})}:{});
+        status.textContent=write?"已保存，无需重启。":"";
+        update(data,action!=="refresh"||revision===undefined);
+      }catch(error){status.textContent=error.message;}
+      finally{busy=false;fieldset.disabled=revision===undefined;}
+    }
+    form.onsubmit=e=>{e.preventDefault();run("save");};
+    for(const action of ["reset","undo","refresh","read"])q("[data-"+action+"]").onclick=()=>run(action);
+    run("read");
+    return box;
+  }
   function versionPanel() {
     const box = element("section","ih-card");
     box.id = "ih-version";
@@ -1056,7 +1115,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');danger.id='ih-delete-account';danger.type='button';s.append(danger);}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});alert('密码已更新，请重新登录');lock();}catch(error){alert(error.message);}};
     s.querySelector('#ih-logout-all').onclick=async()=>{await request('/api/auth/logout-all',{method:'POST'});lock();}; return s;
   }
-  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(versionPanel(),imapSettings(),brandingSettings(),legalSettings());return s;}
+  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(versionPanel(),syncPanel(),imapSettings(),brandingSettings(),legalSettings());return s;}
   function brandingSettings() {
     const section = element("section", "ih-card ih-branding-settings");
     section.append(element("h2", "", "站点品牌"), element("p", "ih-section-copy", "站点名称会显示在登录页、侧边栏和浏览器标题中。名称支持 1–60 个 Unicode 字符；留空恢复默认名称。"));
