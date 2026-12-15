@@ -692,3 +692,45 @@ test('global search scopes, encrypted fields, pagination, trash and ownership',(
   assert.equal((await api(base,cookie,path+'/mail/'+id)).response.status,404);
   assert.deepEqual((await search('测试正文','mail',page.next)).body.items,[]);
 }));
+
+test('local junk filters existing mail, suppresses retries and restores without deletion',()=>withHttp(async({base,__storage,__auth,pushTenantNotifications,retryTenantNotifications})=>{
+  user(__storage,'filter');user(__storage,'neighbor');
+  const repo=new UserRepository(__storage,'filter'),cookie=sessionCookie(__auth,'filter');
+  const path='/api/v1/junk-rules';
+  const put=body=>api(base,cookie,path,'PUT',body);
+  const get=async path=>(await api(base,cookie,path)).body;
+  const add=(sender,subject,direction='received')=>{
+    const value={sender,subject,direction,receivedAt:new Date().toISOString(),content:'body'};
+    return {...value,id:repo.insert('messages',value)};
+  };
+  const mail=add('News <ads@promo.test>','验证码 123456');
+  add('vip@promo.test','Discount');add('a@example.test','DISCOUNT');add('x@sub.promo.test','keep');
+  add('blocked@example.test','hello');add('ads@promo.test','Discount','sent');
+  repo.insert('channels',{type:'telegram',enabled:true,config:{token:'t',chatId:'1'}},{type:'telegram'});
+  let sent=0;
+  const sendFn=async()=>{sent++;throw Error('offline');};
+  await pushTenantNotifications([{userId:'filter',mail}],{sendFn});
+  const meta=()=>JSON.parse(__storage.db.prepare('SELECT status FROM notification_deliveries WHERE message_id=?').get(mail.id).status);
+  const retry=meta().nextRetryAt+1;
+  const data={revision:0,allowed:['vip@promo.test'],senders:['blocked@example.test'],domains:['PROMO.test'],subjects:['Discount']};
+  assert.equal((await put({...data,domains:['*.test']})).response.status,400);
+  const saved=(await put(data)).body;
+  assert.equal((await put(data)).response.status,409);
+  assert.deepEqual((await api(base,sessionCookie(__auth,'neighbor'),path)).body.domains,[]);
+  const inbox=await get('/api/mails?direction=received');
+  assert.equal(inbox.facets['垃圾邮件'],3);assert.equal(inbox.facets['全部'],2);
+  assert.deepEqual(inbox.mails.map(m=>m.sender).sort(),['vip@promo.test','x@sub.promo.test']);
+  assert.equal((await get('/api/mails?direction=sent')).mails.length,1);
+  const junk=await get('/api/mails?category='+encodeURIComponent('垃圾邮件'));
+  assert.equal(junk.mails.length,3);
+  const preview=await api(base,cookie,'/api/v1/notification-rules/preview','POST',{policy:{rules:[]},mailId:mail.id});
+  assert.equal(preview.body.junkReason,'发件域名');
+  assert.equal(preview.body.outcomes[0].state,'local_junk');
+  assert.equal(junk.mails.find(m=>m.id===mail.id).junkReason,'发件域名');
+  assert.equal((await get('/api/v1/codes')).items.length,0);
+  await retryTenantNotifications({now:retry,sendFn});
+  assert.equal(meta().skippedReason,'local_junk');assert.equal(sent,1);
+  await put({...saved,domains:[]});
+  assert.equal((await get('/api/v1/codes')).items[0].id,mail.id);
+  await retryTenantNotifications({now:retry+100000,sendFn});assert.equal(sent,1);
+}));

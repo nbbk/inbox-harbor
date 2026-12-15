@@ -51,7 +51,7 @@ function registerCodes(app,storage){
     res.set("Cache-Control","private, no-store");
     const row=storage.db.prepare("SELECT payload FROM mail_messages WHERE user_id=? AND id=?").get(req.user.id,req.params.id);
     const mail=row&&storage.decrypt(row.payload);
-    const item=mail&&describe(mail,req.params.id);
+    const item=mail&&!require('./junk-rules').matcher(storage,req.user.id)(mail)&&describe(mail,req.params.id);
     if(!item)return res.status(404).json({success:false,message:"邮件不存在或已移除"});
     const links=[];
     for(const raw of (Array.isArray(mail.links)?mail.links:[]).slice(0,8)){
@@ -71,9 +71,12 @@ function registerCodes(app,storage){
     if(selected&&!account)return res.status(400).json({success:false,message:"请重新选择邮箱"});
     const rows=storage.db.prepare("SELECT id,payload FROM mail_messages WHERE user_id=? "+
       (account?"AND account_id=? ":"")+"ORDER BY created_at DESC,rowid DESC LIMIT 500").iterate(...(account?[uid,account.id]:[uid]));
+    const junk=require('./junk-rules').matcher(storage,uid);
     const items=[];
     for(const row of rows){
-      const item=describe(storage.decrypt(row.payload),row.id);
+      const mail=storage.decrypt(row.payload);
+      if(junk(mail))continue;
+      const item=describe(mail,row.id);
       if(item)items.push(item);
     }
     items.sort((a,b)=>b.receivedAt.localeCompare(a.receivedAt));

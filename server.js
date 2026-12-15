@@ -128,6 +128,8 @@ const syncControl=syncPolicy.registerSync(app,authService);
 require("./diagnostics").registerDiagnostics(app,storage,syncControl);
 const backupControl=require("./online-backup").registerBackups(app,storage,authService);
 require("./upgrade-api").registerUpgrade(app,storage,authService,backupControl,authWait,readSessionToken);
+const junkRules=require('./junk-rules');
+junkRules.register(app,storage);
 require("./code-center").registerCodes(app,storage);
 require("./account-organize").registerOrganize(app,storage,authService);
 app.get('/api/auth/config',(req,res)=>res.json({success:true,features:features.values(),ownerInitialized:authService.setting('owner_initialized','0')==='1',allowPublicRegistration:authService.setting('allow_public_registration','false')==='true',user:authService.session(readSessionToken(req))}));
@@ -305,11 +307,11 @@ function deferTenantDelivery(userId, channelId, mail, now, retryAt, reason, key 
     storage.db.exec('COMMIT');
   } catch (error) { storage.db.exec('ROLLBACK'); throw error; }
 }
-function recordDeduplicatedDelivery(userId, channelId, mail, now, key) {
+function recordDeduplicatedDelivery(userId, channelId, mail, now, key, reason='deduplicated') {
   const row = storage.db.prepare('SELECT id,status FROM notification_deliveries WHERE user_id=? AND channel_id=? AND message_id=?').get(userId, channelId, mail.id);
   const prior = row ? parseDeliveryStatus(row.status) : { attempts: 0 };
-  const meta = { ...prior, state: 'skipped', nextRetryAt: null, deferredReason: null, skippedReason: 'deduplicated', dedupeKey: key, updatedAt: new Date(now).toISOString() };
-  if (row) storage.db.prepare('UPDATE notification_deliveries SET status=? WHERE id=? AND user_id=?').run(JSON.stringify(meta), row.id, userId);
+  const meta = { ...prior, state: 'skipped', nextRetryAt: null, deferredReason: null, skippedReason: reason, dedupeKey: key, updatedAt: new Date(now).toISOString() };
+  if (row) storage.db.prepare('UPDATE notification_deliveries SET status=? WHERE id=? AND user_id=? AND status=?').run(JSON.stringify(meta), row.id, userId,row.status);
 }
 function claimTenantDelivery(userId, channelId, messageId, now, claimTtlMs = 120000, dedupeValue = null, dedupeClaimId = null) {
   storage.db.exec('BEGIN IMMEDIATE');
@@ -372,6 +374,13 @@ async function pushTenantNotifications(events, deps = {}) {
     if (!userId || !mail?.id) continue;
     const user = storage.db.prepare('SELECT id,role,enabled FROM users WHERE id=?').get(userId);
     if (!user?.enabled) continue;
+    if(junkRules.matcher(storage,userId)(mail)){
+      if(mail.__retryChannelId){
+        const status=storage.db.prepare('SELECT status FROM notification_deliveries WHERE user_id=? AND channel_id=? AND message_id=?').get(userId,mail.__retryChannelId,mail.id);
+        if(status&&status.status===mail.__retryStatus)recordDeduplicatedDelivery(userId,mail.__retryChannelId,mail,now,null,'local_junk');
+      }
+      continue;
+    }
     const tenant = loadTenantState(storage, userId);
     const policy = readTenantNotificationPolicy(userId, tenant);
     const directChannelId = mail.__retryChannelId;
@@ -380,6 +389,7 @@ async function pushTenantNotifications(events, deps = {}) {
       ? tenant.channels.filter((channel) => channel.enabled && channel.id === directChannelId)
       : tenant.channels.filter((channel) => matchedIds.has(channel.id));
     for (const channel of candidates) {
+      if(junkRules.matcher(storage,userId)(mail))break;
       if(!availablePushChannel(channel))continue;
       if(!features.enabled("notifications"))return;
       const user=storage.db.prepare('SELECT id,role FROM users WHERE id=? AND enabled=1').get(userId);
@@ -441,7 +451,7 @@ async function retryTenantNotifications(deps = {}) {
     const meta = parseDeliveryStatus(row.status);
     const sendingExpired = meta.state === 'sending' && Number(meta.attempts || 0) < 3 && Number(meta.claimedAt || 0) + (deps.claimTtlMs || 120000) <= now;
     const deferredDue = meta.state === 'pending' && ['quiet_hours', 'dedupe_retry'].includes(meta.deferredReason) && Number(meta.nextRetryAt || 0) <= now;
-    if ((meta.state === 'failed' && Number(meta.attempts || 0) < 3 && Number(meta.nextRetryAt || 0) <= now) || sendingExpired || deferredDue) events.push({ userId: row.user_id, mail: { ...storage.decrypt(row.payload), id: row.message_id, __retryChannelId: row.channel_id, __dedupeKey: meta.dedupeKey || null } });
+    if ((meta.state === 'failed' && Number(meta.attempts || 0) < 3 && Number(meta.nextRetryAt || 0) <= now) || sendingExpired || deferredDue) events.push({ userId: row.user_id, mail: { ...storage.decrypt(row.payload), id: row.message_id, __retryChannelId: row.channel_id, __retryStatus:row.status, __dedupeKey: meta.dedupeKey || null } });
   }
   await pushTenantNotifications(events, { ...deps, now });
 }
@@ -1910,12 +1920,13 @@ app.post("/api/v1/notification-rules/preview",(req,res)=>{
   if(policy.dedupeMinutes){
     try{entries=JSON.parse(authService.setting(dedupeSettingKey(req.user.id),'{}'))||{};}catch{}
   }
+  const junkReason=junkRules.matcher(storage,req.user.id)(mail);
   const outcomes=match.channelIds.map(id=>{
     const prior=policy.dedupeMinutes&&entries[deliveryDedupeKey(id,mail)];
-    const state=paused?'paused':quiet?'quiet':duplicateState(prior?.at>now?null:prior,policy.dedupeMinutes,now)||'candidate';
+    const state=junkReason?'local_junk':paused?'paused':quiet?'quiet':duplicateState(prior?.at>now?null:prior,policy.dedupeMinutes,now)||'candidate';
     return {id,state};
   });
-  res.json({success:true,...match,paused,quiet,at:now,outcomes,dedupeMinutes:policy.dedupeMinutes});
+  res.json({success:true,...match,junkReason,paused,quiet,at:now,outcomes,dedupeMinutes:policy.dedupeMinutes});
 });
 app.put("/api/v1/notification-rules", (req, res) => {
   const tenant = loadTenantState(storage, req.user.id);
@@ -2528,7 +2539,8 @@ function syncAndPersistAccount(userId, accountId) {
     } catch (error) { storage.db.exec('ROLLBACK'); throw error; }
     try{
       const fresh=new Set(notifiableMails.map(mail=>mailSourceIdentity(mail,account.id).sourceId));
-      browserAlerts.publish(userId,persistedNewMails.filter(mail=>fresh.has(mail.sourceId)));
+      const junk=junkRules.matcher(storage,userId);
+      browserAlerts.publish(userId,persistedNewMails.filter(mail=>fresh.has(mail.sourceId)&&!junk(mail)));
     }catch{console.warn('Browser alert unavailable');}
     return { persistedNewMails, notifiableMails: notifiableMails.map((mail) => storedBySourceId.get(mailSourceIdentity(mail, account.id).sourceId) || mail), account };
   })().finally(() => { if (accountSyncFlights.get(flightKey) === flight) accountSyncFlights.delete(flightKey); });
@@ -2710,7 +2722,7 @@ app.get("/api/mails", (req, res) => {
   if (unread === undefined || starred === undefined) return res.status(400).json({ success: false, message: "未读和收藏筛选必须为 true 或 false" });
   const tenant = loadTenantState(storage, req.user.id);
   const mails = tenant.mails.filter((mail) => (unread === null || Boolean(!mail.isRead) === unread) && (starred === null || Boolean(mail.isStarred) === starred));
-  const result = queryMails(mails, query, tenant.rules);
+  const result = queryMails(mails, query, tenant.rules,junkRules.matcher(storage,req.user.id));
   res.json({ success: true, ...result, reminders:reminderSummary(req.user.id) });
 });
 
