@@ -247,6 +247,7 @@
   function lock(broadcast=true) {
     clearPrivacy();
     clearTimeout(reminderTimer);reminderStamp=0;
+    stopHealthWatch();
     localAlerts?.stop();localAlerts=null;
     document.querySelectorAll(".ih-compose-dialog,.ih-draft-dialog,.ih-template-dialog,.ih-trash-dialog,.ih-reading-dialog").forEach(node=>node.remove());
     const leaving=currentUser?.id;
@@ -1145,7 +1146,7 @@
     banner.id="ih-reminder-banner";banner.hidden=true;
     banner.setAttribute("aria-live","polite");banner.onclick=()=>showReminders();
     main.append(
-      head,banner,
+      head,banner,healthBanner(),
       overview(),
       workbench(),
       codeCenter(),
@@ -1176,6 +1177,7 @@
     const role=who.querySelector(".ih-role"),roleName=role.textContent;
     head.insertBefore(languageButton(()=>{
       updateNavigation();
+      drawHealth();
       role.textContent=uiText(roleName,roleName==="管理员"?"Admin":roleName==="成员"?"Member":roleName);
       side.querySelector(".ih-local").textContent=uiText("● 本机私有服务","● Self-hosted");
       logout.textContent=uiText("退出","Sign out");
@@ -1190,6 +1192,7 @@
       refresh.textContent=refresh.disabled?uiText("刷新中…","Refreshing…"):uiText("刷新列表","Refresh");
     }),searchAll);
     root.append(shell);
+    startHealthWatch();
     clearTimeout(reminderTimer);
     reminderTimer=setTimeout(checkReminders,30000);
     try{if(sessionStorage.getItem(privacyKey())==="on")coverPrivacy();}catch{}
@@ -1404,6 +1407,7 @@
         n.classList.toggle("active",active);
         if(active)n.setAttribute("aria-current","page");else n.removeAttribute("aria-current");
       });
+    drawHealth();
     revealNavigation();
     scheduleRefresh();
   }
@@ -4121,6 +4125,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       if (loadSequence !== activeLoadSequence || !currentUser) return;
       try { const validAccounts = new Set((accounts.accounts||[]).map(a=>a.username)); if(mailState.account !== "全部" && !validAccounts.has(mailState.account)) mailState.account="全部"; } catch {}
       renderAccounts(accounts.accounts);
+      updateHealth(accounts.accounts);
       mailState.accounts = accounts.accounts || [];
       const linked = authorizedId && mailState.accounts.find(a => a.id === authorizedId);
       if (linked) {
@@ -4344,6 +4349,69 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       alert(e.message);
     }
   }
+  let healthCount=0,healthTimer,healthVersion=0;
+  function stopHealthWatch(){
+    clearInterval(healthTimer);healthVersion++;healthCount=0;
+  }
+  function updateHealth(accounts){
+    healthVersion++;
+    healthCount=accounts.filter(a=>a.attentionRequired).length;
+    drawHealth();
+  }
+  function drawHealth(){
+    const box=root.querySelector("#ih-account-health");
+    if(!box)return;
+    const filtered=statusFilter==="attention"&&root.querySelector("#ih-accounts.active");
+    box.hidden=!healthCount&&!filtered;
+    const copy=healthCount?uiText(healthCount+" 个邮箱需要处理，请检查授权或同步状态。",healthCount+" mailboxes need attention. Check access and sync status."):uiText("当前没有需要处理的邮箱。","No mailbox issues detected.");
+    if(box.firstChild.textContent!==copy)box.firstChild.textContent=copy;
+    box.querySelector("[data-inspect]").textContent=uiText("查看异常","Review issues");
+    box.querySelector("[data-inspect]").hidden=!healthCount&&!filtered;
+    if(filtered)box.querySelector("[data-inspect]").textContent=uiText("刷新异常列表","Refresh issues");
+    box.querySelector("[data-clear]").hidden=!filtered;
+    box.querySelector("[data-clear]").textContent=uiText("显示全部邮箱","Show all mailboxes");
+  }
+  function healthBanner(){
+    const box=element("aside","ih-card ih-org-bar");
+    box.id="ih-account-health";box.hidden=true;
+    const label=element("span"),inspect=element("button","ih-button"),clear=element("button","ih-button ih-button-quiet");
+    label.setAttribute("role","status");
+    inspect.dataset.inspect="";clear.dataset.clear="";
+    box.append(label,inspect,clear);
+    async function view(onlyIssues){
+      const selected=()=>root.querySelector("#ih-accounts-list .ih-org-check:checked");
+      if(selected()&&!confirm(uiText("切换列表会清除已勾选的邮箱，继续吗？","Clear the current mailbox selection?")))return;
+      const sequence=activeLoadSequence,epoch=sessionEpoch,selection=selected(),origin=root.querySelector(".ih-page.active");
+      inspect.disabled=clear.disabled=true;
+      try{
+        const data=await request("/api/accounts");
+        if(epoch!==sessionEpoch||!box.isConnected||sequence!==activeLoadSequence||selection!==selected()||origin!==root.querySelector(".ih-page.active"))return;
+        searchQuery=groupFilter="";providerFilter="all";statusFilter=onlyIssues?"attention":"all";accountPage=1;
+        show("accounts");
+        updateHealth(data.accounts);
+        renderAccounts(data.accounts);
+        window.scrollTo({top:0,behavior:"instant"});
+      }catch(error){if(box.isConnected)label.textContent=uiText("读取失败，请重试。","Unable to load mailboxes. Try again.");}
+      finally{inspect.disabled=clear.disabled=false;}
+    }
+    inspect.onclick=()=>view(true);clear.onclick=()=>view(false);
+    return box;
+  }
+  async function checkHealth(){
+    if(!currentUser||document.hidden||navigator.onLine===false||document.getElementById("ih-privacy-screen")?.open)return;
+    const version=++healthVersion;
+    try{
+      const result=await request("/api/v1/account-health");
+      if(version!==healthVersion||!currentUser)return;
+      healthCount=result.count;drawHealth();
+    }catch{} // Preserve the last known count while offline.
+  }
+  function startHealthWatch(){
+    stopHealthWatch();
+    healthTimer=setInterval(checkHealth,60000);
+  }
+  window.addEventListener("online",checkHealth);
+  document.addEventListener("visibilitychange",checkHealth);
   let allAccounts = [];
   let accountPage = 1;
   let pageSize = 10;
@@ -4698,6 +4766,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
   }
   function renderAccounts(accounts) {
     allAccounts = accounts;
+    drawHealth();
     const box = document.getElementById("ih-accounts-list");
     box.textContent = "";
     const counts = {
@@ -4734,6 +4803,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     status.setAttribute("aria-label", "授权状态");
     [
       ["all", "全部状态"],
+      ["attention", uiText("需要处理","Needs attention")],
       ["active", "已授权"],
       ["pending", "待授权"],
       ["invalid", "授权失效"],
@@ -4759,7 +4829,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     const filtered = allAccounts.filter(
       (a) =>
         (providerFilter === "all" || a.provider === providerFilter) &&
-        (statusFilter === "all" || a.status === statusFilter) &&
+        (statusFilter === "all" || (statusFilter==="attention"?a.attentionRequired:a.status===statusFilter)) &&
         (!groupFilter || (groupFilter==="-"?!a.groupName:groupFilter==="g:"+a.groupName)) &&
         [a.username,a.remark,a.groupName,...(a.tags||[])].some(v=>v?.toLowerCase().includes(searchQuery.toLowerCase())),
     ).sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||(a.sortOrder??100)-(b.sortOrder??100));
