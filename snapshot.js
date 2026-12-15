@@ -17,7 +17,8 @@ function space(dir,size){
   const stat=fs.statfsSync(dir);
   if(stat.bavail*stat.bsize<size+32*1024*1024)throw Error('Insufficient space');
 }
-async function unpack(file,target,key){
+async function unpack(file,target,key,mark=()=>{}){
+  mark('verify');
   const size=fs.lstatSync(file).size;
   if(size<=48||!fs.lstatSync(file).isFile())throw Error('Invalid file');
   space(path.dirname(target),size);
@@ -30,6 +31,7 @@ async function unpack(file,target,key){
   decrypt.setAuthTag(tag);
   await pipeline(fs.createReadStream(file,{start:32,end:size-17}),decrypt,
     fs.createWriteStream(target,{flags:'wx',mode:0o600}));
+  mark('check');
   const db=new DatabaseSync(target,{readOnly:true});
   try{
     if(db.prepare('PRAGMA quick_check').get().quick_check!=='ok'||db.prepare('PRAGMA foreign_key_check').get())throw Error('Invalid DB');
@@ -61,40 +63,60 @@ function counts(db){
     (SELECT count(*) FROM instance_settings WHERE key='backup_schedule') AS schedules,
     (SELECT count(*) FROM instance_settings WHERE key='backup_dav' AND value!='') AS dav`).get()};
 }
-async function run({dir,file,key,source,preview}){
+async function run({dir,file,key,source,preview},mark=()=>{}){
+  mark('prepare');
   const tmp=fs.mkdtempSync(path.join(dir,'.stage-'));
   try{
     const check=path.join(tmp,'check.db');
     if(preview){
-      await unpack(file,check,key);
+      await unpack(file,check,key,mark);
+      mark('preview');
       const before=new DatabaseSync(check,{readOnly:true});
       let summary;
       try{summary=counts(before);}finally{before.close();}
       const restored=sanitize(check);
       const live=new DatabaseSync(preview,{readOnly:true});
-      try{return {summary,restored,current:counts(live)};}finally{live.close();}
+      try{live.exec('PRAGMA busy_timeout=3000');return {summary,restored,current:counts(live)};}finally{live.close();}
     }
-    if(!source)return await unpack(file,check,key);
+    if(!source)return await unpack(file,check,key,mark);
     const plain=path.join(tmp,'snapshot.db'),out=path.join(tmp,'encrypted');
-    const db=new DatabaseSync(source,{readOnly:true});
-    try{
-      space(dir,2*db.prepare('PRAGMA page_size').get().page_size*db.prepare('PRAGMA page_count').get().page_count);
-      await backup(db,plain,{rate:128});
-    }finally{db.close();}
+    mark('snapshot');
+    for(let attempt=0;attempt<3;attempt++){
+      const target=path.join(tmp,'copy-'+attempt);
+      try{
+        const db=new DatabaseSync(source,{readOnly:true});
+        try{
+          db.exec('PRAGMA busy_timeout=3000');
+          space(dir,2*db.prepare('PRAGMA page_size').get().page_size*db.prepare('PRAGMA page_count').get().page_count);
+          await backup(db,target,{rate:128});
+        }finally{db.close();}
+        fs.renameSync(target,plain);
+        break;
+      }catch(error){
+        if(attempt===2||require('./backup-diagnostics').classify(error,'snapshot')!=='BUSY')throw error;
+        fs.rmSync(target,{force:true});
+        await new Promise(resolve=>setTimeout(resolve,150*(attempt+1)));
+      }
+    }
+    mark('encrypt');
     const header=Buffer.concat([Buffer.from('IHB1'),crypto.randomBytes(28)]);
     const encrypt=cipher(header,key,false);
     fs.writeFileSync(out,header,{flag:'wx',mode:0o600});
     await pipeline(fs.createReadStream(plain),encrypt,fs.createWriteStream(out,{flags:'a'}));
     fs.appendFileSync(out,encrypt.getAuthTag(),{flush:true});
     fs.unlinkSync(plain);
-    const summary=await unpack(out,check,key);
+    const summary=await unpack(out,check,key,mark);
+    mark('publish');
     fs.renameSync(out,file);
     if(process.platform!=='win32'){
       const fd=fs.openSync(dir,'r');
       try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
     }
     return summary;
-  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+  }finally{
+    try{fs.rmSync(tmp,{recursive:true,force:true});}
+    catch(error){mark('cleanup');throw error;}
+  }
 }
 async function restore(file,dir,key){
   fs.mkdirSync(dir,{mode:0o700});
@@ -107,7 +129,11 @@ async function restore(file,dir,key){
   }catch(e){fs.rmSync(dir,{recursive:true,force:true});throw e;}
 }
 if(!isMainThread&&workerData?.snapshotJob){
-  run(workerData).then(summary=>parentPort.postMessage(summary)).catch(()=>{process.exitCode=1;});
+  let stage='worker';
+  run(workerData,value=>{stage=value;}).then(summary=>parentPort.postMessage({summary})).catch(error=>{
+    parentPort.postMessage({stage,code:require('./backup-diagnostics').classify(error,stage)});
+    process.exitCode=1;
+  });
 }else if(require.main===module){
   const [file,dir,keyPath]=process.argv.slice(2);
   Promise.resolve().then(()=>restore(file,dir,keyPath?fs.readFileSync(keyPath):require('./storage').decodeMasterKey(process.env.INBOXHARBOR_MASTER_KEY)))
