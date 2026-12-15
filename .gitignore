@@ -37,3 +37,9 @@ Thumbs.db
 .idea/
 *.swp
 *.swo
+
+online-backups/
+*.ihb
+*.db-wal
+*.db-shm
+*.db-journal
