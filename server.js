@@ -118,6 +118,7 @@ require("./version-check").registerVersion(app);
 const syncPolicy=require("./system-sync");
 const syncControl=syncPolicy.registerSync(app,authService);
 require("./diagnostics").registerDiagnostics(app,storage,syncControl);
+const backupControl=require("./online-backup").registerBackups(app,storage,authService);
 require("./code-center").registerCodes(app,storage);
 require("./account-organize").registerOrganize(app,storage,authService);
 app.get('/api/auth/config',(req,res)=>res.json({success:true,features:features.values(),ownerInitialized:authService.setting('owner_initialized','0')==='1',allowPublicRegistration:authService.setting('allow_public_registration','false')==='true',user:authService.session(readSessionToken(req))}));
@@ -2865,6 +2866,7 @@ function startServer(options = {}) {
   console.log(`====================================================`);
   });
   activeServer = server;
+  backupControl.start();
   const close = () => shutdown(server);
   process.once('SIGINT', close); process.once('SIGTERM', close);
   return server;
@@ -2873,11 +2875,13 @@ let shuttingDown = false;
 function shutdown(server, done = () => {}) {
   if (shuttingDown) return done();
   shuttingDown = true;
-  const finish = () => { clearInterval(backgroundPollTimer); try { storage.close(); } finally { try { instanceLock?.release(); } finally { activeServer=null; done(); } } };
+  const pendingBackup=backupControl.stop();
+  let finished=false;
+  const finish = async () => { if(finished)return;finished=true;clearInterval(backgroundPollTimer);if(pendingBackup)await pendingBackup; try { storage.close(); } finally { try { instanceLock?.release(); } finally { activeServer=null; done(); } } };
   if (!server) return finish();
   // stop accepting first; force-close only after a bounded drain period.
   const timer = setTimeout(() => { try { server.closeAllConnections?.(); } catch {} finish(); }, 5000).unref();
   server.close(() => { clearTimeout(timer); finish(); });
 }
 if(require.main===module)startServer();
-module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,closeStorage:()=>{clearInterval(backgroundPollTimer);storage.close();instanceLock?.release();}};
+module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,__backups:backupControl,closeStorage:()=>{backupControl.stop();clearInterval(backgroundPollTimer);storage.close();instanceLock?.release();}};
