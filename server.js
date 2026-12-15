@@ -2698,6 +2698,7 @@ app.post("/api/accounts/send-test-mail", async (req, res) => {
 
 require('./attachments').registerAttachments(app,storage,features,authService,{readSessionToken,imap,checkedImap,verifyGoogleAccount,verifyMicrosoftAccount});
 require('./mail-threads').registerThreads(app,storage,loadTenantState,publicMail);
+const reminderSummary=require('./mail-reminders').register(app,storage);
 app.get("/api/mails", (req, res) => {
   const query = { ...req.query };
   if (query.sender && !query.from) query.from = query.sender;
@@ -2710,7 +2711,7 @@ app.get("/api/mails", (req, res) => {
   const tenant = loadTenantState(storage, req.user.id);
   const mails = tenant.mails.filter((mail) => (unread === null || Boolean(!mail.isRead) === unread) && (starred === null || Boolean(mail.isStarred) === starred));
   const result = queryMails(mails, query, tenant.rules);
-  res.json({ success: true, ...result });
+  res.json({ success: true, ...result, reminders:reminderSummary(req.user.id) });
 });
 
 app.patch("/api/mails/:id/category", (req, res) => {
