@@ -449,3 +449,14 @@ test("Owner disables CSV import and undoes without a restart",async({page})=>{
   await page.locator('[data-page="accounts"]').first().click();
   await expect(page.locator("#ih-csv")).toBeVisible();
 });
+
+test('Owner creates and validates a snapshot from settings',async({page})=>{
+  await unlock(page);
+  await page.locator('[data-page="admin"]').first().click();
+  const box=page.locator('#ih-backups');
+  await box.getByText('立即备份',{exact:true}).click();
+  await expect(box.getByRole('status')).toContainText('备份已生成并校验',{timeout:15000});
+  await expect(box.getByText('下载加密包').first()).toHaveAttribute('href',/\.ihb\/download$/);
+  await box.getByText('校验',{exact:true}).first().click();
+  await expect(box.getByRole('status')).toContainText('校验通过',{timeout:15000});
+});
