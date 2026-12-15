@@ -609,7 +609,10 @@ test('reply and forward use the original account, explicit recipient and safe qu
   await expect(field('body')).toHaveValue('');
   await dialog.getByText('附上可能含敏感信息的原文').click();
   await expect(field('body')).toHaveValue(/验证码 123456/);
+  await expect(dialog.getByRole('status')).toContainText('有未保存修改');
+  page.once('dialog',d=>d.accept());
   await dialog.locator('.ih-compose-cancel').click();
+  await expect(dialog).toHaveCount(0);
   await click('转发');
   await expect(field('subject')).toHaveValue('Fwd: 验证邮件');
   await expect(field('body')).toHaveValue('');
