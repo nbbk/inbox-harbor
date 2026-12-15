@@ -672,7 +672,7 @@
     action("忘记密码", renderRecoveryReset);
     card.append(form, actions, legalLinks()); box.append(card); root.append(box);
   }
-  function confirmPassword(title,description,action){
+  function confirmPassword(title,description,action,withCode=false){
     return new Promise(resolve=>{
       const dialog=element("dialog","ih-recovery-notice");
       dialog.setAttribute("aria-label",title);
@@ -681,6 +681,11 @@
       const input=element("input");
       input.type="password";input.autocomplete="current-password";input.required=true;input.maxLength=1024;
       label.append(input);
+      const otp=element("input");
+      if(withCode){
+        otp.required=true;otp.inputMode="numeric";otp.maxLength=6;otp.autocomplete="one-time-code";
+        otp.placeholder="验证器 6 位动态码";otp.setAttribute("aria-label","恢复码轮换动态码");
+      }
       const controls=element("div","ih-recovery-actions");
       const cancel=element("button","ih-button ih-button-quiet","取消");
       const submit=element("button","ih-button",action);
@@ -693,9 +698,9 @@
       }
       cancel.onclick=()=>finish(null);
       dialog.oncancel=e=>{e.preventDefault();finish(null);};
-      form.onsubmit=e=>{e.preventDefault();finish(input.value);};
+      form.onsubmit=e=>{e.preventDefault();finish(withCode?{currentPassword:input.value,otp:otp.value}:input.value);};
       controls.append(cancel,submit);
-      form.append(element("h2","",title),element("p","ih-muted",description),label,controls);
+      form.append(element("h2","",title),element("p","ih-muted",description),label,...(withCode?[otp]:[]),controls);
       dialog.append(form);root.append(dialog);dialog.showModal();input.focus();
     });
   }
@@ -2631,11 +2636,13 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     const recovery=s.querySelector("#ih-recovery");
     recovery.after(manage);
     recovery.onclick=async()=>{
-      const currentPassword=await confirmPassword("重新生成恢复码","确认后原有恢复码全部失效，新的 8 个恢复码只显示一次。此操作不会退出其他设备。","确认生成");
-      if(!currentPassword||!recovery.isConnected)return;
       recovery.disabled=true;
       try{
-        const result=await request("/api/auth/recovery/regenerate",{method:"POST",body:JSON.stringify({currentPassword})});
+        const {enabled}=await request("/api/auth/totp",{cache:"no-store"});
+        if(!recovery.isConnected)return;
+        const proof=await confirmPassword("重新生成恢复码","确认后原有恢复码全部失效，新的 8 个恢复码只显示一次。此操作不会退出其他设备。","确认生成",enabled===true);
+        if(!proof||!recovery.isConnected)return;
+        const result=await request("/api/auth/recovery/regenerate",{method:"POST",body:JSON.stringify(enabled?proof:{currentPassword:proof})});
         if(!recovery.isConnected)return;
         displayRecoveryCodes(result.recoveryCodes);
         renderRecoveryNotice();
