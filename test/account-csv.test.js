@@ -43,6 +43,11 @@ test("CSV quota, stale preview rollback, pending IMAP verification and duplicate
   const verify=t.mock.method(imap,"verify",async()=>true);
   const input={username:a.username,imapHost:a.imapHost,password:"example-secret",pendingId:a.id,verifyOnly:false};
   await call("/imap",{...input,username:"different@gmail.com"},409);
+  const email="another@example.org";
+  await __auth.acceptInvitation(__auth.createInvitation(owner,email,"user"),email,"another strong password");
+  const other=__auth.db.prepare("SELECT * FROM users WHERE email=?").get(email);
+  const denied=await fetch(base+"/api/accounts/imap",{method:"POST",headers:{cookie:"inboxharbor_session="+__auth.createSession(other),origin:base,"content-type":"application/json",connection:"close"},body:JSON.stringify(input)});
+  assert.equal(denied.status,409);
   assert.equal(verify.mock.calls.length,0);
   assert.equal((await call("/imap",input)).accountId,a.id);
   await call("/imap",input,409);
@@ -51,4 +56,12 @@ test("CSV quota, stale preview rollback, pending IMAP verification and duplicate
   assert.equal(saved.syncEnabled,true);
   assert.equal(saved.password,undefined);
   assert.equal(saved.needsSetup,undefined);
+  const repo=new (require("../repository").UserRepository)(__storage,owner.id);
+  repo.delete("accounts",saved.id);
+  const again=await call("/csv",{csv});
+  await call("/csv",{csv,confirm:true,digest:again.digest});
+  const [replacement]=(await call("")).accounts;
+  verify.mock.mockImplementationOnce(async()=>{repo.delete("accounts",replacement.id);});
+  await call("/imap",{...input,pendingId:replacement.id},409);
+  assert.equal((await call("")).accounts.length,0);
 });
