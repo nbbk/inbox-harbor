@@ -221,6 +221,9 @@ let gData = {
 };
 
 function parseDeliveryStatus(value) { try { const parsed = JSON.parse(value || '{}'); return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}; } catch { return {}; } }
+function availablePushChannel(channel){
+  return !pushServices.supports(channel.type)||pushServices.read(authService)[channel.type].id===channel.serviceId;
+}
 function notificationPolicyKey(userId) { return `user:${userId}:notificationPolicy`; }
 function readTenantNotificationPolicy(userId, tenant) {
   const row = storage.db.prepare('SELECT value FROM instance_settings WHERE key=?').get(notificationPolicyKey(userId));
@@ -361,6 +364,7 @@ async function pushTenantNotifications(events, deps = {}) {
       ? tenant.channels.filter((channel) => channel.enabled && channel.id === directChannelId)
       : tenant.channels.filter((channel) => matchedIds.has(channel.id));
     for (const channel of candidates) {
+      if(!availablePushChannel(channel))continue;
       if(!features.enabled("notifications"))return;
       const user=storage.db.prepare('SELECT id,role FROM users WHERE id=? AND enabled=1').get(userId);
       if(!user)break;
@@ -1861,7 +1865,7 @@ app.post("/api/v1/notification-rules/preview",(req,res)=>{
   if(!req.user)return res.status(401).end();
   const repo=new UserRepository(storage,req.user.id);
   const accounts=new Set(repo.list("accounts").map(row=>row.id));
-  const channels=repo.list("channels").map(row=>({id:row.id,enabled:row.payload.enabled}));
+  const channels=repo.list("channels").map(row=>({id:row.id,enabled:row.payload.enabled&&availablePushChannel({...row.payload,type:row.type})}));
   const {policy:input,sample,mailId,at}=req.body||{};
   let policy;
   try{
