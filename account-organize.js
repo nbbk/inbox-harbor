@@ -21,7 +21,17 @@ function normalize(body){
   }
   return {ids,patch};
 }
+function withOrganization(storage,userId,accounts){
+  const rows=storage.db.prepare("SELECT account_id,payload FROM account_organization WHERE user_id=?").all(userId);
+  const settings=new Map(rows.map(row=>[row.account_id,storage.decrypt(row.payload)]));
+  return accounts.map(account=>({...account,...settings.get(account.id)}));
+}
 function registerOrganize(app,storage,auth){
+  storage.db.exec(`CREATE TABLE IF NOT EXISTS account_organization(
+    user_id TEXT NOT NULL, account_id TEXT NOT NULL, payload TEXT NOT NULL,
+    PRIMARY KEY(user_id,account_id),
+    FOREIGN KEY(account_id,user_id) REFERENCES mail_accounts(id,user_id) ON DELETE CASCADE
+  )`);
   app.put("/api/accounts/organize",(req,res)=>{
     let input;
     try {input=normalize(req.body);}
@@ -35,10 +45,20 @@ function registerOrganize(app,storage,auth){
         storage.db.exec("ROLLBACK");
         return res.status(404).json({success:false,message:"部分账户不存在，未修改任何邮箱。请刷新后重试。"});
       }
+      const {syncEnabled,...metadata}=patch;
+      const read=storage.db.prepare("SELECT payload FROM account_organization WHERE user_id=? AND account_id=?");
+      const write=storage.db.prepare("INSERT INTO account_organization(user_id,account_id,payload) VALUES(?,?,?) ON CONFLICT(user_id,account_id) DO UPDATE SET payload=excluded.payload");
       for(const row of rows){
-        const next={...row.payload,...patch};
-        if(patch.syncEnabled===true && row.payload.syncEnabled===false) next.nextSyncAt=null;
-        if(!repo.updateIfUnchanged("accounts",row.id,next,{},row.updated_at)) throw Error();
+        if(Object.keys(metadata).length){
+          const old=read.get(req.user.id,row.id);
+          const value={...(old?storage.decrypt(old.payload):{}),...metadata};
+          write.run(req.user.id,row.id,storage.encrypt(value));
+        }
+        if(syncEnabled!==undefined && syncEnabled!==row.payload.syncEnabled){
+          const next={...row.payload,syncEnabled};
+          if(syncEnabled) next.nextSyncAt=null;
+          if(!repo.updateIfUnchanged("accounts",row.id,next,{},row.updated_at)) throw Error();
+        }
       }
       auth.audit(req.user,"accounts.organized","mail_account",null,{count:ids.length,fields:Object.keys(patch)});
       storage.db.exec("COMMIT");
@@ -49,4 +69,4 @@ function registerOrganize(app,storage,auth){
     res.json({success:true,count:ids.length});
   });
 }
-module.exports={registerOrganize,normalize};
+module.exports={registerOrganize,normalize,withOrganization};
