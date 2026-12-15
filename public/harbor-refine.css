@@ -325,3 +325,9 @@ body:has(#ih-privacy-screen[open]) dialog:not(#ih-privacy-screen){visibility:hid
 #ih-reminders .ih-board-row{margin-block:10px}
 #ih-reminders summary{cursor:pointer}
 #ih-reminders .ih-card{min-width:0;max-width:100%}
+
+#ih-global-search .ih-simple-list button{width:100%;min-width:0;display:grid;gap:6px;text-align:left;overflow-wrap:anywhere;white-space:normal;cursor:pointer;color:inherit}
+#ih-global-search .ih-simple-list button:hover{border-color:var(--ih-accent,#2185a4)}
+#ih-global-search .ih-board-row{margin-block:10px}
+#ih-global-search [hidden]{display:none}
+@media(max-width:480px){.ih-head:has(#ih-privacy-toggle) .ih-user-menu{flex-basis:100%}}
