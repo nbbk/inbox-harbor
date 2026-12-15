@@ -123,6 +123,55 @@
     for (const [text, href] of [['隐私权政策','/privacy'],['服务条款','/terms']]) { const a = element('a','',text); a.href = href; nav.append(a); }
     return nav;
   }
+  const featureOn=key=>authConfig?.features?.[key]!==false;
+  function applyFeatures(){
+    for(const [selector,key] of [["#ih-compose","sending"],["#ih-add-imap","imap"],["#ih-csv","csvImport"],["#ih-delete-account","selfDelete"],["#ih-invite-form","invitations"]]){
+      const node=root.querySelector(selector);
+      if(node)node.style.display=featureOn(key)?"":"none";
+    }
+    const add=root.querySelector("#ih-add");
+    if(add)add.disabled=!featureOn("google")&&!featureOn("microsoft");
+    root.querySelectorAll(".ih-test").forEach(btn=>btn.disabled=!featureOn("notifications"));
+    root.querySelectorAll("[data-site-feature]").forEach(btn=>btn.disabled=!featureOn(btn.dataset.siteFeature));
+    const notice=root.querySelector("#ih-notification-policy");
+    if(notice)notice.textContent=!featureOn("notifications")?"全站通知已暂停，仍可管理渠道。":!featureOn("sharing")?"公开分享已暂停，通知仅指向登录入口。":"";
+  }
+  function featurePanel(){
+    const panel=element("section","ih-card");
+    panel.id="ih-features";
+    const options=[
+      ["google","新增 Google OAuth 邮箱"],["microsoft","新增 Microsoft OAuth 邮箱"],["imap","新增及完成 IMAP 连接"],
+      ["csvImport","CSV 导入"],["sending","邮箱发信及测试发送"],["notifications","通知推送、测试和重试"],
+      ["sharing","公开邮件分享"],["invitations","创建及接受邀请"],["selfDelete","普通用户自助注销"]
+    ];
+    panel.innerHTML=`<h2>全站功能开关</h2><p class="ih-muted">默认全部开启。保存后服务端立即执行，其他已打开的页面刷新后更新入口。已开始的请求可能继续完成。公开注册在上方单独管理。</p>
+      <fieldset disabled style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px;border:0;padding:12px 0;min-width:0"></fieldset>
+      <p class="ih-muted">关闭新增连接不影响已绑定邮箱的收信与 OAuth 续期。发信与通知渠道分别控制。暂停通知时新邮件不会补推，已有待重试记录恢复后继续处理。</p>
+      <p class="ih-muted">暂停分享后通知指向登录页。重新开启时，未过期且未撤销的旧链接可再次访问。暂停邀请不会撤销已有邀请。</p>
+      <div class="ih-org-bar"><button class="ih-button">保存功能开关</button><button class="ih-button ih-button-quiet">恢复全部开启</button><button class="ih-button ih-button-quiet">撤销上次更改</button><button class="ih-button ih-button-quiet">重新读取开关</button></div><p role="status"></p>`;
+    const fields=panel.querySelector("fieldset"),buttons=[...panel.querySelectorAll("button")],status=panel.querySelector("[role=status]");
+    for(const [id,name] of options){
+      const label=element("label",""),input=element("input","");
+      input.type="checkbox";input.name=id;input.style.cssText="width:16px;height:16px;accent-color:#127ca3;vertical-align:middle";
+      label.append(input," "+name);fields.append(label);
+    }
+    let revision,canUndo;
+    async function run(action){
+      if(action!=="read"&&!confirm("确认更改全站设置？恢复公开分享会让有效的旧链接重新可用。"))return;
+      const values=Object.fromEntries(options.map(([key])=>[key,fields.elements[key].checked]));
+      fields.disabled=true;buttons.forEach(b=>b.disabled=true);
+      try{
+        const data=await request("/api/v1/system/features",action==="read"?{}:{method:"PUT",body:JSON.stringify({action,revision,values})});
+        revision=data.revision;canUndo=data.canUndo;authConfig.features=data.values;
+        for(const [key] of options)fields.elements[key].checked=data.values[key];
+        status.textContent=(action==="read"?"已读取":"已保存")+" · 版本 "+revision+(data.updatedAt?" · "+new Date(data.updatedAt).toLocaleString():" · 系统默认");
+        applyFeatures();
+      }catch(error){status.textContent=error.message;}
+      finally{fields.disabled=revision===undefined;buttons.forEach((b,i)=>b.disabled=i!==3&&revision===undefined||i===2&&!canUndo);}
+    }
+    ["save","reset","undo","read"].forEach((name,i)=>buttons[i].onclick=()=>run(name));
+    run("read");return panel;
+  }
   function diagnosticsPanel(){
     const box=element("section","ih-card");
     box.id="ih-diagnostics";
@@ -322,7 +371,7 @@
     };
     if (!authConfig.ownerInitialized) action("首次设置 Owner", renderBootstrap);
     if (authConfig.allowPublicRegistration) action("创建账号", () => renderRegistration());
-    if (pendingInviteToken) action("接受邀请", () => renderRegistration(pendingInviteToken));
+    if (pendingInviteToken && featureOn("invitations")) action("接受邀请", () => renderRegistration(pendingInviteToken));
     action("忘记密码", renderRecoveryReset);
     card.append(form, actions, legalLinks()); box.append(card); root.append(box);
   }
@@ -451,6 +500,7 @@
       .forEach((b) => (b.onclick = () => show(b.dataset.page)));
     let savedPage = "overview";
     try { savedPage = sessionStorage.getItem(`inboxharbor.active-page.${currentUser.id}`) || savedPage; } catch {}
+    applyFeatures();
     show(savedPage);
     let authorizedId;
     try {
@@ -1055,7 +1105,7 @@
   function notifications() {
     const s = element("section", "ih-page");
     s.id = "ih-notifications";
-    s.innerHTML = '<div class="ih-section-head"><div><h2>通知渠道</h2><p class="ih-section-copy">配置推送渠道与共享阅读规则。</p></div></div><div class="ih-layout"><div><section class="ih-share-settings" aria-labelledby="ih-share-title"><div class="ih-share-icon" aria-hidden="true">🔗</div><div class="ih-share-copy"><h3 id="ih-share-title">共享阅读链接</h3><p>通知中的“查看邮件”链接免登录、只读，过期后自动失效。</p></div><label class="ih-share-field" for="ih-share-days"><span>有效期</span><span class="ih-share-input"><input id="ih-share-days" type="number" min="1" max="365" value="30" inputmode="numeric" aria-label="查看链接有效期（天）" aria-describedby="ih-share-hint"><b>天</b></span><small id="ih-share-hint">1–365 天，默认 30 天</small></label></section><div class="ih-channels" id="ih-channel-list"></div><div class="ih-save-row"><button id="ih-save" class="ih-button">保存通知设置</button><span>保存后对新生成的链接生效</span></div></div><aside class="ih-card ih-guide" id="ih-channel-guide"><p>选择一个渠道</p><h3>配置说明</h3><p>所有渠道只推送摘要与免登录只读链接；凭据不会回显。</p></aside></div><section class="ih-card ih-notification-rules"><div class="ih-section-head"><div><h3>通知规则与免打扰</h3><p class="ih-section-copy">规则按账户、发件人和关键词同时满足；发件人和关键词按包含文字匹配，不区分大小写。没有启用规则时使用所有启用渠道；多条规则命中同一邮件时，同一渠道只投递一次。</p></div><button id="ih-rules-save" class="ih-button">保存规则</button></div><div id="ih-rules-list"></div><button id="ih-rules-add" type="button" class="ih-button ih-button-quiet">添加规则</button><fieldset class="ih-quiet-hours"><legend>免打扰时段</legend><label><input id="ih-quiet-enabled" type="checkbox"> 启用</label><label>开始 <input id="ih-quiet-start" type="time"></label><label>结束 <input id="ih-quiet-end" type="time"></label><label>时区 <input id="ih-quiet-timezone" placeholder="Asia/Shanghai"></label></fieldset><p class="ih-section-copy">免打扰期间保存待发通知，结束后自动投递；开始与结束相同表示不静音。渠道测试会立即发送，不受规则和免打扰限制。</p><label class="ih-field-label">重复通知抑制（分钟）<input id="ih-dedupe-minutes" type="number" min="0" max="60" value="0"></label><p class="ih-section-copy">0 表示关闭。相同邮箱、发件人、主题和验证码在同一渠道成功投递后，窗口内不再重复通知；不同邮件正文不会合并。</p><p id="ih-rules-status" role="status" class="ih-section-copy"></p><button id="ih-rules-reload" type="button" class="ih-button ih-button-quiet">重新加载已保存规则</button></section><section class="ih-card ih-delivery-history"><div class="ih-section-head"><div><h3>通知历史</h3><p class="ih-section-copy">仅展示当前账户的投递状态，不包含凭据。</p></div><button id="ih-history-refresh" class="ih-button ih-button-quiet">刷新历史</button></div><div id="ih-delivery-history" class="ih-simple-list">正在加载…</div></section>';
+    s.innerHTML = '<div class="ih-section-head"><div><h2>通知渠道</h2><p class="ih-section-copy">配置推送渠道与共享阅读规则。</p><p id="ih-notification-policy"></p></div></div><div class="ih-layout"><div><section class="ih-share-settings" aria-labelledby="ih-share-title"><div class="ih-share-icon" aria-hidden="true">🔗</div><div class="ih-share-copy"><h3 id="ih-share-title">共享阅读链接</h3><p>通知中的“查看邮件”链接免登录、只读，过期后自动失效。</p></div><label class="ih-share-field" for="ih-share-days"><span>有效期</span><span class="ih-share-input"><input id="ih-share-days" type="number" min="1" max="365" value="30" inputmode="numeric" aria-label="查看链接有效期（天）" aria-describedby="ih-share-hint"><b>天</b></span><small id="ih-share-hint">1–365 天，默认 30 天</small></label></section><div class="ih-channels" id="ih-channel-list"></div><div class="ih-save-row"><button id="ih-save" class="ih-button">保存通知设置</button><span>保存后对新生成的链接生效</span></div></div><aside class="ih-card ih-guide" id="ih-channel-guide"><p>选择一个渠道</p><h3>配置说明</h3><p>所有渠道只推送摘要与免登录只读链接；凭据不会回显。</p></aside></div><section class="ih-card ih-notification-rules"><div class="ih-section-head"><div><h3>通知规则与免打扰</h3><p class="ih-section-copy">规则按账户、发件人和关键词同时满足；发件人和关键词按包含文字匹配，不区分大小写。没有启用规则时使用所有启用渠道；多条规则命中同一邮件时，同一渠道只投递一次。</p></div><button id="ih-rules-save" class="ih-button">保存规则</button></div><div id="ih-rules-list"></div><button id="ih-rules-add" type="button" class="ih-button ih-button-quiet">添加规则</button><fieldset class="ih-quiet-hours"><legend>免打扰时段</legend><label><input id="ih-quiet-enabled" type="checkbox"> 启用</label><label>开始 <input id="ih-quiet-start" type="time"></label><label>结束 <input id="ih-quiet-end" type="time"></label><label>时区 <input id="ih-quiet-timezone" placeholder="Asia/Shanghai"></label></fieldset><p class="ih-section-copy">免打扰期间保存待发通知，结束后自动投递；开始与结束相同表示不静音。渠道测试会立即发送，不受规则和免打扰限制。</p><label class="ih-field-label">重复通知抑制（分钟）<input id="ih-dedupe-minutes" type="number" min="0" max="60" value="0"></label><p class="ih-section-copy">0 表示关闭。相同邮箱、发件人、主题和验证码在同一渠道成功投递后，窗口内不再重复通知；不同邮件正文不会合并。</p><p id="ih-rules-status" role="status" class="ih-section-copy"></p><button id="ih-rules-reload" type="button" class="ih-button ih-button-quiet">重新加载已保存规则</button></section><section class="ih-card ih-delivery-history"><div class="ih-section-head"><div><h3>通知历史</h3><p class="ih-section-copy">仅展示当前账户的投递状态，不包含凭据。</p></div><button id="ih-history-refresh" class="ih-button ih-button-quiet">刷新历史</button></div><div id="ih-delivery-history" class="ih-simple-list">正在加载…</div></section>';
     const historyControls = element("div","ih-history-controls");
     const historyState = document.createElement("select"); historyState.id="ih-history-state"; historyState.setAttribute("aria-label","通知状态");
     [["","全部状态"],["pending","等待发送"],["skipped","重复已抑制"],["failed","失败"],["delivered","渠道已接受"],["sending","发送中"]].forEach(([v,l])=>historyState.add(new Option(l,v)));
@@ -1174,7 +1224,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');danger.id='ih-delete-account';danger.type='button';s.append(danger);}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});alert('密码已更新，请重新登录');lock();}catch(error){alert(error.message);}};
     s.querySelector('#ih-logout-all').onclick=async()=>{await request('/api/auth/logout-all',{method:'POST'});lock();}; return s;
   }
-  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(versionPanel(),diagnosticsPanel(),syncPanel(),imapSettings(),brandingSettings(),legalSettings());return s;}
+  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(featurePanel(),versionPanel(),diagnosticsPanel(),syncPanel(),imapSettings(),brandingSettings(),legalSettings());return s;}
   function brandingSettings() {
     const section = element("section", "ih-card ih-branding-settings");
     section.append(element("h2", "", "站点品牌"), element("p", "ih-section-copy", "站点名称会显示在登录页、侧边栏和浏览器标题中。名称支持 1–60 个 Unicode 字符；留空恢复默认名称。"));
@@ -1601,7 +1651,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       );
       const actions = element("div", "ih-channel-actions");
       const test = element("button", "ih-test", "测试");
-      test.type = "button";
+      test.type = "button";test.disabled=!featureOn("notifications");
       const on = document.createElement("input");
       on.type = "checkbox";
       on.checked = !!saved?.enabled;
@@ -1717,6 +1767,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     const wrap = element("label", "ih-switch");
     const input = document.createElement("input");
     input.type = "checkbox";
+    if(field==="sendEnabled"){input.dataset.siteFeature="sending";input.disabled=!featureOn("sending");}
     input.checked =
       field === "readEnabled"
         ? account[field] !== false
@@ -1830,8 +1881,8 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       const domain=username.value.trim().toLowerCase().split("@")[1];
       const pair=Object.hasOwn(servers,domain)?servers[domain]:[];
       imapHost.value=pair[0]||"";smtpHost.value=pair[1]||"";
-      sendEnabled.disabled=!pair[1];
-      if(!pair[1])sendEnabled.checked=false;
+      sendEnabled.disabled=!pair[1]||!featureOn("sending");
+      if(sendEnabled.disabled)sendEnabled.checked=false;
       status.textContent=domain&&!pair[0]?"尚未配置此域名，请联系站点所有者。":"";
     }
     if(pending){username.value=pending.username;username.readOnly=true;}
@@ -1864,6 +1915,8 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     form.method = "dialog";
     form.innerHTML =
       '<div class="ih-dialog-head"><div><h2>添加邮箱</h2><p>同一服务商可一次添加多个邮箱，每个账户分别完成 OAuth 授权。</p></div><button type="button" class="ih-dialog-close" aria-label="关闭">×</button></div><label class="ih-field-label">授权服务商<select name="provider" required><option value="google">Google / Gmail</option><option value="microsoft">Microsoft / Outlook</option></select></label><label class="ih-field-label">邮箱地址<textarea name="emails" rows="7" placeholder="name@gmail.com&#10;another@company.com" required></textarea></label><p class="ih-dialog-help">支持换行、逗号或分号分隔。Google Workspace 和 Microsoft 365 自定义域请按实际登录平台选择。</p><div class="ih-dialog-actions"><button type="button" class="ih-button ih-button-quiet">取消</button><button type="submit" class="ih-button">添加账户</button></div>';
+    for(const opt of form.elements.provider.options)opt.disabled=!featureOn(opt.value);
+    if(!featureOn("google"))form.elements.provider.value="microsoft";
     dialog.append(form);
     document.body.append(dialog);
     const close = () => {
@@ -2200,7 +2253,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       };
       if(a.needsSetup){
         const connect=element("button","ih-button","完成连接");
-        connect.onclick=()=>openImap(a);
+        connect.dataset.siteFeature="imap";connect.disabled=!featureOn("imap");connect.onclick=()=>openImap(a);
         actions.append(connect);
         checked.replaceChildren(element("span","ih-muted","请填写专用密码"));
       }else actions.append(fetchButton);
