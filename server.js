@@ -300,7 +300,6 @@ function deferTenantDelivery(userId, channelId, mail, now, retryAt, reason, key 
     const row = storage.db.prepare('SELECT id,status FROM notification_deliveries WHERE user_id=? AND channel_id=? AND message_id=?').get(userId, channelId, mail.id);
     const prior = row ? parseDeliveryStatus(row.status) : { attempts: 0 };
     const meta = { ...prior, state: 'pending', nextRetryAt: retryAt, deferredReason: reason, skippedReason: null, dedupeKey: key, updatedAt: new Date(now).toISOString() };
-    if(!ok&&meta.cancelRetry){meta.state='skipped';meta.skippedReason='account_muted';meta.nextRetryAt=null;}
     delete meta.claimId; delete meta.claimedAt;
     if (row) storage.db.prepare('UPDATE notification_deliveries SET status=? WHERE id=? AND user_id=?').run(JSON.stringify(meta), row.id, userId);
     else storage.db.prepare('INSERT INTO notification_deliveries VALUES (?,?,?,?,?,?)').run(crypto.randomUUID(), userId, channelId, mail.id, JSON.stringify(meta), new Date(now).toISOString());
@@ -344,6 +343,7 @@ function finishTenantDelivery(userId, delivery, ok, now, failure = null) {
     meta.nextRetryAt = ok || attempts >= 3 ? null : now + Math.min(900000, 30000 * 2 ** (attempts - 1));
     meta.updatedAt = new Date(now).toISOString();
     meta.error = ok ? null : safeFailure(failure);
+    if(!ok&&meta.cancelRetry){meta.state='skipped';meta.skippedReason='account_muted';meta.nextRetryAt=null;}
     delete meta.claimId; delete meta.claimedAt;
     storage.db.prepare('UPDATE notification_deliveries SET status=? WHERE id=? AND user_id=?').run(JSON.stringify(meta), delivery.id, userId);
     storage.db.exec('COMMIT');
