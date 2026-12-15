@@ -119,6 +119,7 @@
       headers: {
         "Content-Type": "application/json",
         ...(opts.headers || {}),
+        ...(currentUser?{"X-InboxHarbor-User":currentUser.id}:{}),
       },
       credentials: "same-origin",
     }).then(async (r) => {
@@ -131,13 +132,17 @@
         body = { message: `服务返回异常（HTTP ${r.status}）` };
       }
       if (!r.ok) {
-        if (r.status === 401 && !url.startsWith("/api/auth/")) lock();
+        if (r.status === 401 && (body.sessionChanged||!url.startsWith("/api/auth/"))) lock(!body.sessionChanged);
         throw new Error([body.message || body.error?.label || "请求失败", body.error?.hint].filter(Boolean).join("："));
       }
       return body;
     });
   }
-  function lock() {
+  window.addEventListener("storage",event=>{
+    if(currentUser&&(event.key===null||event.key==="inboxharbor.active-user")&&event.newValue!==currentUser.id)lock(false);
+  });
+  function lock(broadcast=true) {
+    const leaving=currentUser?.id;
     stopRefresh();mailLoading=0;
     try{if(currentUser)sessionStorage.removeItem(readingKey());}catch{}
     codesController?.stop();codesController=null;
@@ -145,7 +150,7 @@
     currentUser = null;
     pendingRecoveryCodes = null;
     resetMailState();
-    try { localStorage.removeItem("inboxharbor.active-user"); } catch {}
+    try { if(broadcast&&leaving&&localStorage.getItem("inboxharbor.active-user")===leaving)localStorage.removeItem("inboxharbor.active-user"); } catch {}
     root.querySelector(".ih-recovery-notice")?.remove();
     renderLock();
   }
@@ -702,6 +707,7 @@
   function render() {
     codesController?.stop();
     ++sessionEpoch;
+    try{localStorage.setItem("inboxharbor.active-user",currentUser.id);}catch{}
     restorePreferences();
     root.innerHTML = "";
     const shell = element("div", "ih-shell");
