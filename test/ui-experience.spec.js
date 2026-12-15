@@ -914,3 +914,84 @@ test('Owner sees backup failure advice and refreshed history without a reload',a
   await box.getByText('近期备份失败记录（1）').click();
   await expect(box.locator('.ih-backup-history p')).toContainText(message);
 });
+
+test('browser alerts are opt-in and expose only counts, close on account switch',async({page})=>{
+  await unlock(page);
+  await page.addInitScript(()=>{
+    const stats=window.alertStats={permission:0,notes:[],sounds:0,connections:0,closed:0};
+    window.Notification=class {
+      static permission='default';
+      static async requestPermission(){stats.permission++;return this.permission='granted';}
+      constructor(title,options){stats.notes.push({title,options});}
+      close(){}
+    };
+    window.AudioContext=class {
+      state='running';currentTime=0;destination={};
+      async close(){}
+      createGain(){return {gain:{setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}};}
+      createOscillator(){return {frequency:{},connect(){},start(){stats.sounds++;},stop(){}};}
+    };
+    const original=window.fetch;
+    window.fetch=(url,opts)=>{
+      if(url!=='/api/v1/browser-alerts')return original(url,opts);
+      stats.connections++;
+      const stream=new ReadableStream({start(controller){
+        window.sendCount=()=>{
+          const encoder=new TextEncoder();
+          controller.enqueue(encoder.encode('data: {"cou'));
+          controller.enqueue(encoder.encode('nt":2}'+String.fromCharCode(10,10)));
+        };
+        opts.signal.addEventListener('abort',()=>{stats.closed++;controller.close();});
+      }});
+      return Promise.resolve(new Response(stream,{headers:{'content-type':'text/event-stream'}}));
+    };
+  });
+  await mockMailExperience(page);
+  await page.locator('[data-page=notifications]').first().click();
+  const panel=page.locator('#ih-browser-alerts');
+  const stats=()=>page.evaluate(()=>window.alertStats);
+  expect(await stats()).toEqual({permission:0,notes:[],sounds:0,connections:0,closed:0});
+  await panel.getByText('开启浏览器通知').click();
+  await panel.getByText('开启声音提醒').click();
+  await expect.poll(async()=> (await stats()).connections).toBe(2);
+  await page.evaluate(()=>window.sendCount());
+  await expect.poll(async()=> (await stats()).sounds).toBe(1);
+  const after=await stats();
+  expect(after.permission).toBe(1);
+  expect(after.notes).toHaveLength(1);
+  expect(after.notes[0].options.body).toContain('2 封新邮件');
+  expect(JSON.stringify(after.notes)).not.toMatch(/验证码|123456|example.com/);
+  await page.evaluate(()=>window.dispatchEvent(new StorageEvent('storage',{key:'inboxharbor.active-user',newValue:'other'})));
+  await expect(panel).toHaveCount(0);
+  expect((await stats()).closed).toBe(2);
+});
+
+test('a standby tab takes over the alert stream when its peer closes',async({page,context})=>{
+  await unlock(page);
+  await context.addInitScript(()=>{
+    window.Notification=class {
+      static permission='granted';
+      static async requestPermission(){return 'granted';}
+    };
+    window.streams=0;
+    const original=window.fetch;
+    window.fetch=(url,opts)=>{
+      if(url!=='/api/v1/browser-alerts')return original(url,opts);
+      window.streams++;
+      return Promise.resolve(new Response(new ReadableStream({start(c){
+        opts.signal.addEventListener('abort',()=>c.close());
+      }}),{headers:{'content-type':'text/event-stream'}}));
+    };
+  });
+  await page.reload();
+  await page.locator('[data-page=notifications]').first().click();
+  await page.getByText('开启浏览器通知',{exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.streams)).toBe(1);
+  const other=await context.newPage();
+  await other.goto('/');
+  await expect(other.locator('#ih-browser-alerts [role=status]')).toContainText('待命');
+  expect(await other.evaluate(()=>window.streams)).toBe(0);
+  await page.close();
+  await expect.poll(()=>other.evaluate(()=>window.streams)).toBe(1);
+  await other.close();
+});
