@@ -732,3 +732,44 @@ test('personal template and signature insert at cursor, preserve content and aut
   await expect(body).toHaveValue(text);
   await expect(title).toHaveValue(subject);
 });
+
+test('trash supports undo and explicit restore without provider writes',async({page})=>{
+  await unlock(page);
+  await mockMailExperience(page);
+  let trashed=false;
+  const calls=[];
+  const mail={id:'mail-a',subject:'测试回收站',content:'body',account:'a@example.com',sender:'alice@example.org',category:'通知'};
+  await page.route('**/api/mails?*',r=>r.fulfill({json:{mails:trashed?[]:[mail],pagination:{page:1,total:trashed?0:1,totalPages:1}}}));
+  await page.route('**/api/mails/mail-a',r=>{
+    expect(r.request().method()).toBe('DELETE');
+    calls.push('move');trashed=true;
+    return r.fulfill({json:{success:true}});
+  });
+  await page.route('**/api/v1/trash**',r=>{
+    const req=r.request();
+    if(req.method()==='POST'){
+      const action=new URL(req.url()).pathname.split('/').pop();
+      calls.push(action);trashed=action==='move';
+      return r.fulfill({json:{success:true}});
+    }
+    return r.fulfill({json:{items:trashed?[{...mail,removed:Date.now()}]:[],total:trashed?1:0,page:1,pages:1}});
+  });
+  await page.reload();
+  await expect(page.locator('#ih-mail-reader h2')).toHaveText(mail.subject);
+  page.on('dialog',d=>d.accept());
+  await page.locator('#ih-mail-reader').getByText('删除邮件').click();
+  await expect(page.locator('#ih-mail-list')).toContainText('暂无收件');
+  await page.getByText('撤销移入').click();
+  await expect(page.locator('#ih-mail-reader h2')).toHaveText(mail.subject);
+  await page.locator('#ih-mail-select-page').check();
+  await page.locator('#ih-trash-selected').click();
+  await expect(page.locator('#ih-mail-list')).toContainText('暂无收件');
+  await page.locator('#ih-trash').click();
+  const box=page.locator('.ih-trash-dialog');
+  await box.getByText(mail.subject).click();
+  await box.getByText('恢复所选').click();
+  await expect(box).toContainText('回收站为空');
+  await box.getByLabel('关闭回收站').click();
+  await expect(page.locator('#ih-mail-reader h2')).toHaveText(mail.subject);
+  expect(calls).toEqual(['move','restore','move','restore']);
+});

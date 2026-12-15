@@ -106,7 +106,9 @@ for (const provider of ['google', 'microsoft']) {
         assert.ok(tombstones.has(id));
         const index = localIds.indexOf(id);
         assert.ok(tombstones.has(`${accountId}:${provider}:${originals[index].id}`));
-        assert.ok([...tombstones].some(value => value.startsWith('fp_') && value.endsWith(`___${originals[index].id}`)));
+        const fp=['fp_alice@example.test','receipts@example.test',originals[index].subject.toLowerCase(),'',originals[index].id].join('___');
+        assert.ok(tombstones.has('trash:'+require('node:crypto').createHash('sha256').update(fp).digest('hex')));
+        assert.ok(!tombstones.has(fp));
         const share = shares[index];
         assert.equal((await h.call(`/shared/mail/${share.token}`)).status, 404);
       }

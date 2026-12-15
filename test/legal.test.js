@@ -17,6 +17,8 @@ test('public legal pages, owner-only atomic settings and persistent escaped cont
  const body={operatorName:'<script>operator</script>',contactEmail:'privacy@example.com'};
  try{
   const initial=await(await call('/api/auth/branding')).json();assert.equal(initial.legal.contactEmail,'nianbaa@gmail.com');assert.equal(initial.legal.operatorName,'');
+  const retention=await(await call('/privacy')).text();
+  for(const phrase of ['回收站默认不自动清空','确认永久删除','已有备份不会随之删除','保留去重标识'])assert.ok(retention.includes(phrase));
   for(const route of ['/privacy','/terms']){const response=await call(route);assert.equal(response.status,200);assert.match(response.headers.get('content-type'),/text\/html/);assert.equal(response.headers.get('cache-control'),'no-store');assert.match(response.headers.get('content-security-policy'),/frame-ancestors 'none'/);const html=await response.text();assert.match(html,/nianbaa@gmail.com/);assert.match(html,/href="\/privacy"/);assert.match(html,/href="\/terms"/);}
   assert.equal((await call('/api/v1/legal-settings',{method:'PUT',body:JSON.stringify(body)})).status,401);
   for(const cookie of cookies.slice(1))assert.equal((await call('/api/v1/legal-settings',{method:'PUT',headers:{cookie},body:JSON.stringify(body)})).status,403);
