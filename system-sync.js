@@ -56,7 +56,7 @@ function registerSync(app,auth){
   const metrics={running:false,active:0,last:null};
   function output(){
     const {values,source,revision,updatedAt,previous}=current;
-    return {success:true,idleMaxSeconds:idle.limit,defaults,values,source,revision,updatedAt,canUndo:!!previous,metrics};
+    return {success:true,imapIdleEnabled:idle.watch===true,idleMaxSeconds:idle.limit,defaults,values,source,revision,updatedAt,canUndo:!!previous,metrics};
   }
   function owner(req,res,next){
     res.set("Cache-Control","no-store");
@@ -65,7 +65,9 @@ function registerSync(app,auth){
   }
   app.get("/api/v1/system/sync",owner,(req,res)=>res.json(output()));
   app.put("/api/v1/system/sync",owner,(req,res)=>{
-    const {action,revision,values,idleMaxSeconds}=req.body||{};
+    const {action,revision,values,idleMaxSeconds,imapIdleEnabled}=req.body||{};
+    if(action==="save"&&imapIdleEnabled!==undefined&&typeof imapIdleEnabled!=="boolean")
+      return res.status(400).json({message:"请检查 IMAP IDLE 开关"});
     if(action==="save"&&idleMaxSeconds!==undefined&&idleMaxSeconds!==0&&
       (!Number.isInteger(idleMaxSeconds)||idleMaxSeconds<values?.minSeconds||idleMaxSeconds>3600))
       return res.status(400).json({message:"空闲上限须为 0 或介于最短同步间隔和 3600 秒之间"});
@@ -83,9 +85,11 @@ function registerSync(app,auth){
         previous:action==="undo"?null:{values:before.values,source:before.source}};
       const prior=idleFor(before.revision);
       const nextIdle={revision:saved.revision,limit:action==="undo"?prior.previous:action==="reset"?0:(idleMaxSeconds??prior.limit),previous:action==="undo"?0:prior.limit};
+      nextIdle.watch=action==="undo"?prior.previousWatch===true:action==="reset"?false:(imapIdleEnabled??prior.watch===true);
+      nextIdle.previousWatch=prior.watch===true;
       auth.setSetting(idleKey,JSON.stringify(nextIdle));
       auth.setSetting(key,JSON.stringify(saved));
-      auth.audit(req.user,"sync.settings."+action,"instance",null,{revision:saved.revision,values:saved.values,idleMaxSeconds:nextIdle.limit});
+      auth.audit(req.user,"sync.settings."+action,"instance",null,{revision:saved.revision,values:saved.values,imapIdleEnabled:nextIdle.watch,idleMaxSeconds:nextIdle.limit});
       auth.db.exec("COMMIT");
       current=saved;idle=nextIdle;
     }catch{
@@ -94,10 +98,10 @@ function registerSync(app,auth){
     }
     res.json(output());
   });
-  return {settings:()=>current.values,idleLimit:()=>idle.limit,metrics};
+  return {watching:()=>current.values.enabled&&idle.watch===true,settings:()=>current.values,idleLimit:()=>idle.limit,metrics};
 }
 
-async function poll(control,{list,sync,notify,retry}){
+async function poll(control,{list,sync,notify,retry,wake}){
   const {metrics}=control;
   if(metrics.running)return;
   metrics.running=true;
@@ -106,7 +110,7 @@ async function poll(control,{list,sync,notify,retry}){
   try{
     if(settings.enabled){
       const jobs=list().filter(({account:a})=>!a.needsSetup&&a.readEnabled!==false&&a.syncEnabled!==false&&
-        (!a.nextSyncAt||Date.parse(a.nextSyncAt)<=started));
+        (!a.nextSyncAt||Date.parse(a.nextSyncAt)<=started||wake?.(a)));
       report.total=jobs.length;
       const events=[];
       await runBatch(jobs,settings.concurrency,async({userId,account})=>{
