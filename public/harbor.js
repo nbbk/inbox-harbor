@@ -587,7 +587,7 @@
       <label class="ih-field-label">最短同步间隔（30–3600 秒）<input type="number" name="minSeconds" min="30" max="3600" required></label>
       <label class="ih-field-label">重试上限（30–86400 秒）<input type="number" name="maxRetrySeconds" min="30" max="86400" required></label>
       <label class="ih-field-label">空闲轮询上限（秒，0 关闭）<input type="number" name="idleMaxSeconds" min="0" max="3600" required></label>
-      </div><p class="ih-muted">自适应轮询默认关闭。设置高于基础间隔的上限后，连续 3 次、6 次成功空收时，间隔分别延长至 2 倍、4 倍且不超过上限。收取到邮件后恢复。等待验证码可能变长，可手动取件。</p><p class="ih-muted">实际间隔不短于各邮箱的独立设置。失败后逐次加倍，重试上限不会缩短正常间隔。</p>
+      </div><label><input type="checkbox" name="imapIdleEnabled"> 启用 IMAP IDLE 新邮件监听</label><p class="ih-muted">默认关闭。自动收信开启后，已成功同步的 IMAP 邮箱可额外使用只读连接，最多同时监听后台并发数个邮箱（上限 8），每 20 分钟轮换。收到新邮件信号后可提前取件，最短约 5 秒。断线或不支持时仍按计划轮询。保存后约 5 秒生效。</p><p class="ih-muted">自适应轮询默认关闭。设置高于基础间隔的上限后，连续 3 次、6 次成功空收时，间隔分别延长至 2 倍、4 倍且不超过上限。收取到邮件后恢复。等待验证码可能变长，可手动取件。</p><p class="ih-muted">常规轮询间隔不短于各邮箱的独立设置。失败后逐次加倍，重试上限不会缩短正常间隔。</p>
       <p data-info class="ih-muted"></p>
       <div class="ih-org-bar"><button class="ih-button" type="submit">保存同步设置</button>
       <button type="button" data-reset class="ih-button ih-button-quiet">恢复默认</button>
@@ -605,6 +605,7 @@
       const problems={scan:"扫描失败",notify:"通知处理失败",retry:"通知重试异常"};
       q("[data-report]").textContent=(data.values.enabled?"自动收信已开启":"自动收信已暂停")+" · 当前并发 "+m.active+" · "+(m.checkedAt?"最近检查 "+time(m.checkedAt):"等待首次检查")+
         (last?"。上次有任务或异常的轮次 "+time(last.startedAt)+"，共 "+last.total+" 个，完成 "+last.finished+" 个，失败或状态变化 "+last.failed+" 个，耗时 "+last.durationMs+" 毫秒。"+last.issues.map(i=>problems[i]).join("、"):"。本次启动后暂无任务记录。");
+      if(data.imapIdleEnabled&&m.imapIdle)q("[data-report]").textContent+=" · IMAP IDLE 已连接 "+m.imapIdle.connected+"，连接中 "+m.imapIdle.waiting+"，仅轮询 "+m.imapIdle.fallback;
       if(!full){
         if(revision!==data.revision)status.textContent="其他窗口已修改设置，请重新读取。";
         return;
@@ -612,6 +613,7 @@
       revision=data.revision;
       const d=data.defaults;
       q("[data-info]").textContent="当前来源："+(data.source==="default"?"系统默认":"站点所有者")+" · 版本 "+revision+(data.updatedAt?" · "+time(data.updatedAt):"")+"。默认开启，并发 "+d.concurrency+"，最短 "+d.minSeconds+" 秒，重试上限 "+d.maxRetrySeconds+" 秒。";
+      fields.imapIdleEnabled.checked=data.imapIdleEnabled===true;
       fields.idleMaxSeconds.value=data.idleMaxSeconds??0;
       fields.enabled.checked=data.values.enabled;
       for(const key of ["concurrency","minSeconds","maxRetrySeconds"])fields[key].value=data.values[key];
@@ -625,7 +627,7 @@
       const values={enabled:fields.enabled.checked,concurrency:fields.concurrency.valueAsNumber,minSeconds:fields.minSeconds.valueAsNumber,maxRetrySeconds:fields.maxRetrySeconds.valueAsNumber};
       busy=true;fieldset.disabled=true;
       try{
-        const data=await request(url,write?{method:"PUT",body:JSON.stringify({action,revision,values,idleMaxSeconds:fields.idleMaxSeconds.valueAsNumber})}:{});
+        const data=await request(url,write?{method:"PUT",body:JSON.stringify({action,revision,values,imapIdleEnabled:fields.imapIdleEnabled.checked,idleMaxSeconds:fields.idleMaxSeconds.valueAsNumber})}:{});
         status.textContent=write?"已保存，无需重启。":"";
         update(data,action!=="refresh"||revision===undefined);
       }catch(error){status.textContent=error.message;}
