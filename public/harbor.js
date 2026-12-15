@@ -322,7 +322,7 @@
       <div class="ih-mail-categories" id="ih-mail-categories" aria-label="邮件分类"></div>
       <div class="ih-mail-tools">
         <label class="ih-mail-search"><span>搜索</span><input id="ih-mail-search" placeholder="搜索主题、发件人或正文"></label>
-        <label><span>发件人</span><input id="ih-mail-sender" placeholder="例如 alerts@example.com"></label>
+        <label><span>发件人</span><input id="ih-mail-sender" type="search" autocomplete="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true" placeholder="按来信地址筛选"></label>
         <label><span>邮箱账户</span><select id="ih-mail-account"><option value="全部">全部账户</option></select></label>
         <label><span>起始日期</span><input id="ih-mail-date-from" type="date"></label>
         <label><span>结束日期</span><input id="ih-mail-date-to" type="date"></label>
@@ -345,7 +345,14 @@
     s.querySelector("#ih-compose").onclick = openCompose;
     const scheduleFilter = () => { ++mailRequestSequence; mailState.selectedIds = []; renderBatchToolbar(mailState.mails); writePreferences(); clearTimeout(mailState.searchTimer); mailState.searchTimer = setTimeout(() => loadMailPage(1), 250); };
     s.querySelector("#ih-mail-search").oninput = (event) => { mailState.query = event.target.value.trim(); scheduleFilter(); };
-    s.querySelector("#ih-mail-sender").oninput = (event) => { mailState.sender = event.target.value.trim(); scheduleFilter(); };
+    s.querySelector("#ih-mail-sender").oninput = ({ target }) => {
+      if (target !== document.activeElement || target.matches(":is(:autofill, :-webkit-autofill)")) {
+        target.value = mailState.sender;
+        return;
+      }
+      mailState.sender = target.value.trim();
+      scheduleFilter();
+    };
     s.querySelector("#ih-mail-account").onchange = (event) => { mailState.account = event.target.value; writePreferences(); loadMailPage(1); };
     s.querySelector("#ih-mail-date-from").onchange = (event) => { mailState.dateFrom = event.target.value; writePreferences(); loadMailPage(1); };
     s.querySelector("#ih-mail-date-to").onchange = (event) => { mailState.dateTo = event.target.value; writePreferences(); loadMailPage(1); };
@@ -452,7 +459,15 @@
     list.replaceChildren();
     if (!filtered.length) {
       const empty = element("div", "ih-mail-empty");
-      empty.append(element("b", "", "没有符合条件的邮件"), element("span", "", "换个分类或搜索词试试。"));
+      const hasFilters = mailState.category !== "全部" || mailState.account !== "全部" || mailState.sender || mailState.query || mailState.dateFrom || mailState.dateTo || mailState.unread || mailState.starred;
+      if (hasFilters) {
+        const clear = element("button", "ih-button ih-button-quiet", "清除筛选并查看全部邮件");
+        clear.type = "button";
+        clear.onclick = () => document.getElementById("ih-mail-reset").click();
+        empty.append(element("b", "", "没有符合条件的邮件"), element("span", "", mailState.sender ? "正在按发件人筛选。查看某个收件箱请使用“邮箱账户”。" : "尝试清除筛选条件或切换分类。"), clear);
+      } else {
+        empty.append(element("b", "", "暂无收件"), element("span", "", "请前往“邮箱账户”检查连接和同步状态。"));
+      }
       list.append(empty);
       renderMailReader(null);
       renderBatchToolbar(filtered);
