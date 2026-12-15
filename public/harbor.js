@@ -2072,9 +2072,22 @@
       if(!featureOn("notifications")){status.textContent="全站通知已暂停";return;}
       if(!opts.desktop&&!opts.sound){status.textContent="本机提醒已关闭";return;}
       const controller=abort=new AbortController();
+      const audio=ctx?.state==="running";
+      if(navigator.locks?.request){
+        status.textContent="等待本机监听，其他标签已连接时自动待命";
+        try{
+          // Separate audio-capable pages so a muted background tab cannot take over sound.
+          await navigator.locks.request(key+(audio?".audio":".silent"),{signal:controller.signal},()=>listen(controller,audio));
+          return;
+        }catch{if(controller.signal.aborted)return;}
+      }
+      await listen(controller,audio);
+    }
+    async function listen(controller,audio){
+      if(controller.signal.aborted||!valid())return;
       try{
         const res=await fetch("/api/v1/browser-alerts",{credentials:"same-origin",cache:"no-store",signal:controller.signal,
-          headers:{"X-InboxHarbor-User":user,"X-Alert-Audio":ctx?.state==="running"?"1":"0"}});
+          headers:{"X-InboxHarbor-User":user,"X-Alert-Audio":audio?"1":"0"}});
         if(!valid()||controller.signal.aborted)return;
         if(res.status===401){lock(false);return;}
         if(res.status===403){status.textContent="提醒不可用，请刷新页面检查全站设置。";abort=null;return;}
