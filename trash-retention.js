@@ -20,6 +20,10 @@ function register(app,auth,check,readToken){
     const {enabled,days,revision,previous,startAt,last}=read();
     return {enabled,days,revision,previous,startAt,last,defaults};
   }
+  app.get('/api/v1/trash-retention',(req,res)=>{
+    const {enabled,days,startAt}=read();
+    res.set('Cache-Control','no-store').json({enabled,days,startAt});
+  });
   app.use(url,(req,res,next)=>{
     res.set('Cache-Control','private, no-store');
     if(req.user?.role!=='owner')return res.status(403).json({message:'仅 Owner 可管理回收站保留策略'});
