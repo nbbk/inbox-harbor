@@ -399,3 +399,36 @@ test('disabling a user during the first delivery prevents the next share and pus
   assert.deepEqual(sent,[first.id]);
   assert.equal(__storage.db.prepare('SELECT count(*) n FROM share_links').get().n,0);
 }));
+
+test('Owner controls push service destinations and rotation invalidates prior tokens',()=>withHttp(async({base,__storage,__auth})=>{
+  const path='/api/v1/notifications',url='/api/v1/system/push-services';
+  user(__storage,'root','owner');user(__storage,'alice');
+  const owner=sessionCookie(__auth,'root','owner'),member=sessionCookie(__auth,'alice');
+  const input={revision:0,ntfy:'https://ntfy.example.org',gotify:'https://push.example.org'};
+  assert.equal((await api(base,member,url,'PUT',input)).response.status,403);
+  const initial=await api(base,owner,url,'PUT',input);
+  assert.equal(initial.response.status,200);
+  const channels=['ntfy','gotify'].map(type=>({type,serviceId:initial.body[type].id,enabled:true,config:{token:'private-'+type,...(type==='ntfy'?{topic:'my-topic'}:{})}}));
+  const save=items=>api(base,member,path,'PUT',{channels:items});
+  const saved=await save(channels);
+  assert.equal(saved.response.status,200);
+  const info=(await api(base,member,path)).body;
+  for(const c of channels){
+    const row=info.configuration.channels.find(x=>x.type===c.type);
+    assert.equal(row.disclosure,'private');
+    assert.equal(row.configured.token,true);
+    assert.ok(!JSON.stringify([saved.body,info]).includes(c.config.token));
+  }
+  assert.equal((await save([{...channels[0],config:{serverUrl:'https://other.example.org'}}])).response.status,400);
+  const edited=await save(channels.map(c=>({...c,config:{}})));
+  assert.equal(edited.response.status,200);
+  const next=await api(base,owner,url,'PUT',{...input,revision:1,gotify:'https://different.example.org'});
+  assert.equal(next.response.status,200);
+  assert.equal(next.body.ntfy.id,initial.body.ntfy.id);
+  assert.notEqual(next.body.gotify.id,initial.body.gotify.id);
+  assert.equal((await save(channels)).response.status,400);
+  const old=new UserRepository(__storage,'alice').list('channels').find(c=>c.type==='gotify');
+  assert.throws(()=>require('../push-services').resolve(__auth,old.payload));
+  assert.equal((await save([{...channels[1],serviceId:next.body.gotify.id,config:{}}])).response.status,400);
+  assert.equal((await save([{...channels[1],serviceId:next.body.gotify.id,config:{token:'replacement'}}])).response.status,200);
+}));
