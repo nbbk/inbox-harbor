@@ -11,6 +11,7 @@ function expiry(text,received){
 }
 function platform(sender){
   const address=String(sender||"").trim();
+  if((address.match(/</g)||[]).length>1)return "未知来源";
   const mailbox=address.match(/<([^<>]+)>$/)?.[1]||address;
   const host=mailbox.match(/^[^<>\s@]+@([a-z0-9.-]+\.[a-z]{2,})$/i)?.[1]?.toLowerCase();
   if(!host)return "未知来源";
@@ -24,12 +25,12 @@ function describe(mail,id){
   const received=Date.parse(mail.receivedAt);
   if(!Number.isFinite(received))return null;
   const text=String(mail.subject||"").slice(0,500)+"\n"+String(mail.content||mail.preview||"").slice(0,8192);
-  const plain=text.replace(/https?:\/\/[^\s]+/gi," ");
+  const plain=text.replace(/(?<!one[ -]time )\bpassword\b(?:\s+is)?[ :：]+[^\s]+/gi," ").replace(/https?:\/\/[^\s]+/gi," ");
   const context=/(?:验证码|校验码|动态码|安全码|安全代码|登录码|一次性密码|\botp\b|\bpin\b|verification code|security code|one[ -]time (?:passcode|password|code)|login code|sign[ -]in code|your (?:\w+ )?code)/i;
   const valid=value=>typeof value==="string" && /^(?:[a-z0-9]{4,10}|[a-z0-9]{3,4}[- ][a-z0-9]{3,4})$/i.test(value)&&/\d/.test(value);
   let code="";
   if(context.test(plain)){
-    const direct=plain.match(/(?:验证码|校验码|动态码|安全码|安全代码|登录码|一次性密码|\botp\b|\bpin\b|\bcode\b|\bpasscode\b|\bpassword\b)(?:\s*(?:is|为|是))?[\s:：-]{0,10}(\d{3}[- ]\d{3}|[a-z0-9]{3,4}-[a-z0-9]{3,4}|[a-z0-9]{4,10})(?![a-z0-9])/i)?.[1];
+    const direct=plain.match(/(?:验证码|校验码|动态码|安全码|安全代码|登录码|一次性密码|\botp\b|\bpin\b|\bcode\b|\bpasscode\b|\bone[ -]time password\b)(?:\s*(?:is|为|是))?[\s:：-]{0,10}(\d{3}[- ]\d{3}|[a-z0-9]{3,4}-[a-z0-9]{3,4}|[a-z0-9]{4,10})(?![a-z0-9])/i)?.[1];
     if(valid(direct))code=direct;
     else if(valid(mail.code)&&plain.includes(mail.code))code=mail.code;
     else code=plain.match(/\b\d{4,8}\b/)?.[0]||"";
