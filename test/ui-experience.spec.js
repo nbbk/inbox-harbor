@@ -459,4 +459,10 @@ test('Owner creates and validates a snapshot from settings',async({page})=>{
   await expect(box.getByText('下载加密包').first()).toHaveAttribute('href',/\.ihb\/download$/);
   await box.getByText('校验',{exact:true}).first().click();
   await expect(box.getByRole('status')).toContainText('校验通过',{timeout:15000});
+  await box.getByText('恢复预览',{exact:true}).first().click();
+  await expect(box.getByRole('status')).toContainText('恢复演练完成',{timeout:15000});
+  await expect(box.getByRole('table')).toContainText('恢复后');
+  await expect(box.getByRole('row').filter({hasText:'会话'}).locator('td').last()).toHaveText('0');
+  await box.getByText('关闭预览',{exact:true}).click();
+  await expect(box.getByRole('table')).toBeHidden();
 });
