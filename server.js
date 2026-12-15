@@ -2031,7 +2031,7 @@ app.put("/api/v1/notifications", (req, res) => {
     const tenant = loadTenantState(storage, req.user.id);
     const incoming = Array.isArray(req.body.channels) ? req.body.channels : [];
     const previous = tenant.channels;
-    const channels = incoming.map((channel, index) => {
+    const channels = incoming.filter(c=>c.id||c.enabled||Object.keys(c.config||{}).length).map((channel, index) => {
       if (!Object.hasOwn(CHANNELS, channel.type))
         throw new Error(`未知通知渠道: ${channel.type}`);
       const old = previous.find(
@@ -2055,8 +2055,8 @@ app.put("/api/v1/notifications", (req, res) => {
     // Keep service-bound rows when an older client or disabled service hides the card.
     for(const old of previous)if(pushServices.supports(old.type)&&!channels.some(c=>c.type===old.type))channels.push(old);
     const quota = storage.db.prepare('SELECT notification_limit FROM quotas WHERE user_id=?').get(req.user.id)?.notification_limit;
-    const additions = channels.filter((channel) => !previous.some((old) => old.id === channel.id)).length;
-    if (Number.isInteger(quota) && quota >= 0 && previous.length + additions > quota) throw new Error('已达到当前账户配额');
+    const used=rows=>rows.filter(c=>!pushServices.supports(c.type)||availablePushChannel(c)&&(c.enabled||Object.keys(c.config||{}).length)).length;
+    if (Number.isInteger(quota) && quota >= 0 && used(channels)>Math.max(quota,used(previous))) throw new Error('已达到当前账户配额');
     storage.db.exec('BEGIN IMMEDIATE');
     try{
     for (const channel of channels) { const old = previous.find((item) => item.id === channel.id); if (old) tenant.repo.update('channels', old.id, channel, { type: channel.type }); else channel.id = tenant.repo.insert('channels', channel, { type: channel.type }); }
