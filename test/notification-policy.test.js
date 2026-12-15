@@ -557,3 +557,40 @@ test('background push is session bound, encrypted and revocation survives DNS ra
   assert.equal(count,2);
   assert.equal(db.prepare('SELECT count(*) AS n FROM web_push').get().n,0);
 }));
+
+test('manual timed links are independent, capped, private to manage and expire',()=>withHttp(async({base,__storage,__auth,getOrCreateShare})=>{
+  user(__storage,'alpha');user(__storage,'beta');
+  const mine=sessionCookie(__auth,'alpha'),other=sessionCookie(__auth,'beta');
+  const id=new UserRepository(__storage,'alpha').insert('messages',{subject:'shared title',sender:'alice@example.test',content:'body <script>unsafe</script>'});
+  const path='/api/mails/'+id+'/share-links',body={minutes:15,maxAccesses:1,confirmed:true};
+  const post=(data,cookie=mine)=>api(base,cookie,path,'POST',data);
+  assert.equal((await post(body,other)).response.status,404);
+  for(const invalid of [{confirmed:false},{minutes:0},{minutes:9999999},{maxAccesses:-1},{days:1}]){
+    assert.equal((await post({...body,...invalid})).response.status,400);
+  }
+  assert.equal((await post({minutes:15,confirmed:true})).body.maxAccesses,1);
+  const previous=getOrCreateShare('alpha',id,30);
+  const start=Date.now(),first=await post(body);
+  assert.equal(first.response.status,201);
+  const one=first.body,two=(await post({...body,maxAccesses:null})).body;
+  assert.notEqual(one.id,two.id);assert.notEqual(one.id,previous.id);
+  assert.equal(getOrCreateShare('alpha',id).id,previous.id);
+  const end=Date.parse(one.expiresAt);
+  assert.ok(end>=start+900000&&end<=Date.now()+900000);
+  const view=share=>fetch(base+new URL(share.url).pathname);
+  const res=await view(one);
+  assert.equal(res.status,200);
+  const html=await res.text();
+  assert.match(html,/shared title/);assert.match(html,/body &lt;script&gt;/);
+  assert.equal((await view(one)).status,404);
+  const links=(await api(base,mine,'/api/share-links')).body.links;
+  assert.equal(links.find(l=>l.id===one.id).access_count,1);
+  assert.ok(!JSON.stringify(links).includes(one.url.split('/').pop()));
+  assert.equal((await api(base,other,'/api/share-links/'+two.id+'/revoke','POST')).response.status,404);
+  assert.equal((await view(two)).status,200);
+  __storage.db.prepare('UPDATE share_links SET expires_at=? WHERE id=?').run(new Date(start-1).toISOString(),two.id);
+  assert.equal((await view(two)).status,404);
+  const daily=(await post({days:1})).body;
+  assert.equal((await api(base,mine,'/api/share-links/'+daily.id+'/revoke','POST')).response.status,200);
+  assert.equal((await view(daily)).status,404);
+}));

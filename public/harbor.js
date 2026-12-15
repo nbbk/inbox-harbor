@@ -1210,6 +1210,7 @@
     const allowed = new Set([...root.querySelectorAll("[data-page]")].map(button => button.dataset.page));
     if (!allowed.has(page)) page = "overview";
     if(page==="admin")root.querySelector("#ih-audit")?.dispatchEvent(new Event("audit-open"));
+    if(page==="profile")refreshShares();
     if(page==="profile")root.querySelector("#ih-session-devices").dispatchEvent(new Event("refresh-devices"));
     if(page!=="profile")root.querySelector("#ih-totp")?.dispatchEvent(new Event("clear-setup"));
     if(page==="guide")refreshGuide();
@@ -1724,9 +1725,79 @@
     changeTextSize();
     dialog.showModal();
   }
+  function shareMail(mail){
+    const dialog=element("dialog","ih-dialog"),box=element("section","ih-dialog-card");
+    dialog.id="ih-timed-share";
+    box.innerHTML='<div class="ih-dialog-head"><h2>限时分享</h2><button type="button" class="ih-dialog-close" aria-label="关闭">×</button></div><p style="overflow-wrap:anywhere"></p><p>持链接者无需登录即可查看主题、发件人和完整正文，可能含验证码或重置链接。撤销无法收回副本。聊天软件预览也可能消耗访问次数。</p><label class="ih-field-label">有效时长<select><option value="15">15 分钟</option><option value="60">1 小时</option><option value="1440">1 天</option><option value="10080">7 天</option></select></label><label class="ih-field-label">最多访问<select><option value="1">1 次</option><option value="5">5 次</option><option value="10">10 次</option><option value="">不限次数</option></select></label><label><input type="checkbox"> 我已检查邮件内容，同意通过链接公开</label><div class="ih-dialog-actions"><button class="ih-button" disabled>生成链接</button></div><p role="status"></p>';
+    box.querySelector("p").textContent=mail.subject||"（无主题）";
+    const [close,create]=box.querySelectorAll("button"),[duration,limit]=box.querySelectorAll("select");
+    const confirm=box.querySelector("input"),status=box.querySelector("[role=status]");
+    let busy=false;
+    close.onclick=()=>dialog.close();
+    dialog.onclose=()=>dialog.remove();
+    dialog.oncancel=e=>{if(busy)e.preventDefault();};
+    confirm.onchange=()=>create.disabled=!confirm.checked;
+    create.onclick=async()=>{
+      if(!confirm.checked||busy)return;
+      busy=true;
+      for(const item of [close,create,confirm,duration,limit])item.disabled=true;
+      status.textContent="正在生成…";
+      try{
+        const out=await request("/api/mails/"+encodeURIComponent(mail.id)+"/share-links",{method:"POST",body:JSON.stringify({minutes:Number(duration.value),maxAccesses:Number(limit.value)||null,confirmed:true})});
+        if(!dialog.isConnected)return;
+        const input=element("input"),copy=element("button","ih-button","复制链接"),revoke=element("button","ih-button ih-button-quiet","立即撤销");
+        input.value=out.url;input.readOnly=true;input.setAttribute("aria-label","分享地址");input.style.width="100%";
+        copy.onclick=async()=>{if(!await copyText(input.value,copy))input.select();};
+        revoke.onclick=async()=>{
+          revoke.disabled=true;
+          try{
+            await request("/api/share-links/"+encodeURIComponent(out.id)+"/revoke",{method:"POST"});
+            input.remove();copy.remove();revoke.remove();status.textContent="链接已撤销";
+            refreshShares();
+          }catch(e){status.textContent=e.message;revoke.disabled=false;}
+        };
+        status.textContent="到期时间 "+new Date(out.expiresAt).toLocaleString()+" · "+(out.maxAccesses?"最多访问 "+out.maxAccesses+" 次":"不限次数")+"。地址只显示一次，可在个人中心撤销。";
+        const actions=element("div","ih-dialog-actions");
+        actions.append(copy,revoke);
+        box.replaceChildren(box.firstElementChild,status,input,actions);
+        copy.focus();refreshShares();
+      }catch(e){
+        status.textContent=e.message+"。若网络中断，请先在个人中心检查是否已生成。";
+        for(const item of [create,confirm,duration,limit])item.disabled=false;
+      }finally{busy=false;close.disabled=false;}
+    };
+    dialog.append(box);root.append(dialog);dialog.showModal();
+  }
+  let shareSequence=0;
+  async function refreshShares(){
+    const box=document.getElementById("ih-shares"),seq=++shareSequence;
+    if(!box)return;
+    try{
+      const data=await request("/api/share-links");
+      if(!box.isConnected||seq!==shareSequence)return;
+      box.replaceChildren();
+      for(const link of data.links||[]){
+        const row=element("div","ih-simple-row"),expiry=Date.parse(link.expiresAt);
+        const status=link.revokedAt?"已撤销":!Number.isFinite(expiry)?"状态未知":expiry<=(Number.isFinite(data.serverTime)?data.serverTime:Date.now())?"已过期":link.max_accesses&&link.access_count>=link.max_accesses?"次数已用完":"有效";
+        const date=Number.isFinite(expiry)?new Date(expiry).toLocaleString("zh-CN"):"有效期未知";
+        const label=element("span","",(link.mailSubject||"邮件")+" · "+date+" · "+status+" · 已访问 "+(link.access_count||0)+" / "+(link.max_accesses||"不限"));
+        label.style.overflowWrap="anywhere";
+        const revoke=element("button","ih-button ih-button-quiet","撤销");
+        revoke.disabled=status!=="有效";
+        revoke.onclick=async()=>{
+          revoke.disabled=true;
+          try{await request("/api/share-links/"+encodeURIComponent(link.id)+"/revoke",{method:"POST"});refreshShares();}
+          catch(e){revoke.disabled=false;label.textContent=e.message;}
+        };
+        row.append(label,revoke);box.append(row);
+      }
+      if(!box.childElementCount)box.textContent="暂无共享链接。";
+    }catch(e){if(seq===shareSequence)box.textContent=e.message;}
+  }
   function addReadingTools(reader,mail){
     const {bar,make}=readingControls();
     make("独立阅读","独立阅读",()=>openReading(mail));
+    if(featureOn("sharing"))make("限时分享","限时分享",()=>shareMail(mail));
     const label=element("label"),enable=element("input");
     enable.type="checkbox";enable.className="ih-key-toggle";enable.checked=!!mailState.readerKeys;
     const help=element("span","ih-muted","J 下一封 · K 上一封 · O 独立阅读 · / 搜索");
@@ -3241,7 +3312,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     actions.append(save,reset); section.append(nameLabel,nameActions,nameStatus,preview,logoLabel,actions,status); return section;
   }
   async function loadUserAreas(){
-    const profileIdentity=document.getElementById('ih-profile-identity'); if(profileIdentity){profileIdentity.textContent=`${currentUser.email} · ${currentUser.role}`;const quota=await request(`/api/auth/users/${encodeURIComponent(currentUser.id)}/quota`).catch(()=>({quota:null}));const q=quota.quota||{};document.getElementById('ih-profile-quota').textContent=`邮箱账户：${q.mail_account_limit??'未限制'} · 通知渠道：${q.notification_limit??'未限制'}`;const links=await request('/api/share-links').catch(()=>({links:[]}));const box=document.getElementById('ih-shares');box.replaceChildren();(links.links||[]).forEach(link=>{const row=element('div','ih-simple-row');const expiry=Date.parse(link.expiresAt||'');const dateLabel=Number.isFinite(expiry)?new Date(expiry).toLocaleString('zh-CN'):'有效期未知';const status=link.revokedAt?'已撤销':!Number.isFinite(expiry)?'状态未知':expiry<=Date.now()?'已过期':'有效';row.append(element('span','',`${link.mailSubject||'邮件'} · ${dateLabel} · ${status}`));const revoke=element('button','ih-button ih-button-quiet','撤销');revoke.disabled=status!=='有效';revoke.onclick=async()=>{await request(`/api/share-links/${link.id}/revoke`,{method:'POST'});loadUserAreas();};row.append(revoke);box.append(row);});if(!(links.links||[]).length)box.textContent='暂无共享链接。';}
+    const profileIdentity=document.getElementById('ih-profile-identity'); if(profileIdentity){profileIdentity.textContent=`${currentUser.email} · ${currentUser.role}`;const quota=await request(`/api/auth/users/${encodeURIComponent(currentUser.id)}/quota`).catch(()=>({quota:null}));const q=quota.quota||{};document.getElementById('ih-profile-quota').textContent=`邮箱账户：${q.mail_account_limit??'未限制'} · 通知渠道：${q.notification_limit??'未限制'}`;refreshShares();}
     if(!(currentUser.role==='owner'||currentUser.role==='admin'))return;
     const [users,invites]=await Promise.all([request('/api/auth/users'),request('/api/auth/invitations')]);const userBox=document.getElementById('ih-users');if(!userBox)return;userBox.replaceChildren();users.users.forEach(user=>{const row=element('div','ih-simple-row');row.append(element('span','',`${user.email} · ${user.role} · ${user.enabled?'启用':'已停用'}`));if(user.role!=='owner'){const toggle=element('button','ih-button ih-button-quiet',user.enabled?'停用':'启用');toggle.onclick=async()=>{await request(`/api/auth/users/${user.id}`,{method:'PATCH',body:JSON.stringify({enabled:!user.enabled})});loadUserAreas();};row.append(toggle);if(currentUser.role==='owner'){const role=element('select');role.append(new Option('成员','user'),new Option('管理员','admin'));role.value=user.role;role.onchange=async()=>{await request(`/api/auth/users/${user.id}`,{method:'PATCH',body:JSON.stringify({role:role.value})});loadUserAreas();};const erase=element('button','ih-button ih-button-danger','删除');erase.onclick=async()=>{const currentPassword=await confirmPassword("删除成员",`将永久删除 ${user.email} 及其站内数据。请输入 Owner 密码。`,"继续删除");if(!currentPassword||!confirm(`永久删除 ${user.email} 及其全部数据？`))return;try{await request(`/api/auth/users/${user.id}`,{method:'DELETE',body:JSON.stringify({currentPassword})});loadUserAreas();}catch(error){alert(error.message);}};row.append(role,erase);}}userBox.append(row);});
     const inviteBox=document.getElementById('ih-invites');inviteBox.replaceChildren();invites.invitations.forEach(invite=>{const row=element('div','ih-simple-row');row.append(element('span','',`${invite.email||'通用邀请'} · ${invite.role} · ${invite.accepted_at?'已接受':invite.revoked_at?'已撤销':'有效'}`));if(!invite.accepted_at&&!invite.revoked_at){const cancel=element('button','ih-button ih-button-quiet','撤销');cancel.onclick=async()=>{await request(`/api/auth/invitations/${invite.id}`,{method:'DELETE'});loadUserAreas();};row.append(cancel);}inviteBox.append(row);});
