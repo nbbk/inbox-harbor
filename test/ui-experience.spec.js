@@ -936,7 +936,11 @@ test('browser alerts are opt-in and expose only counts, close on account switch'
       if(url!=='/api/v1/browser-alerts')return original(url,opts);
       stats.connections++;
       const stream=new ReadableStream({start(controller){
-        window.sendCount=()=>controller.enqueue(new TextEncoder().encode('data: {"count":2}\\n\\n'));
+        window.sendCount=()=>{
+          const encoder=new TextEncoder();
+          controller.enqueue(encoder.encode('data: {"cou'));
+          controller.enqueue(encoder.encode('nt":2}'+String.fromCharCode(10,10)));
+        };
         opts.signal.addEventListener('abort',()=>{stats.closed++;controller.close();});
       }});
       return Promise.resolve(new Response(stream,{headers:{'content-type':'text/event-stream'}}));
