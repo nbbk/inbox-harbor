@@ -69,7 +69,7 @@ function registerTrash(app,storage,auth,identity,fingerprint){
           const data=unpack(row);
           const account=data.account&&db.prepare('SELECT id FROM mail_accounts WHERE user_id=? AND id=?').get(user,data.account);
           db.prepare('INSERT INTO mail_messages(id,user_id,account_id,payload,created_at) VALUES(?,?,?,?,?)')
-            .run(randomUUID(),user,account?.id||null,storage.encrypt(data.mail),data.created);
+            .run(randomUUID(),user,account?.id||null,storage.encrypt({...data.mail,threadLocalId:data.mail.threadLocalId||row.id}),data.created);
           for(const marker of data.markers)db.prepare('DELETE FROM mail_tombstones WHERE user_id=? AND id=?').run(user,marker);
         }
         db.prepare('DELETE FROM mail_trash WHERE user_id=? AND id=?').run(user,row.id);
