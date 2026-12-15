@@ -1447,13 +1447,11 @@ test("install entry and offline root never replay private API data",async({page,
 test('background alerts require opt in and allow server-side cancellation',async({page})=>{
   await page.addInitScript(()=>{
     Object.defineProperty(window,'Notification',{value:{permission:'granted',requestPermission:async()=>'granted'}});
-    Object.defineProperty(window,'PushManager',{value:class {}});
     let sub=null;
-    Object.defineProperty(navigator,'serviceWorker',{value:{register:async()=>({}),ready:Promise.resolve({pushManager:{
-      getSubscription:async()=>sub,subscribe:async options=>sub={options,endpoint:'https://fcm.googleapis.com/fcm/send/abcdefghijklmnopqrst'}
-    }})}});
+    PushManager.prototype.getSubscription=async()=>sub;
+    PushManager.prototype.subscribe=async options=>sub={options,endpoint:'https://fcm.googleapis.com/fcm/send/abcdefghijklmnopqrst'};
   });
-  await mockMailExperience(page);
+  await unlock(page);
   const calls=[];
   await page.route('**/api/v1/web-push',route=>{
     calls.push(route.request().method());
