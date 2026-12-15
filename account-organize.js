@@ -16,7 +16,7 @@ function normalize(body){
     else if(key==="tags"&&Array.isArray(value)&&value.length<=10)
       patch.tags=[...new Set(value.map(v=>clean(v,24)).filter(Boolean))];
     else if(key==="sortOrder"&&Number.isInteger(value)&&value>=0&&value<=9999) patch.sortOrder=value;
-    else if(["pinned","syncEnabled"].includes(key)&&typeof value==="boolean") patch[key]=value;
+    else if(["pinned","syncEnabled","notificationsEnabled"].includes(key)&&typeof value==="boolean") patch[key]=value;
     else throw Error();
   }
   return {ids,patch};
@@ -25,6 +25,26 @@ function withOrganization(storage,userId,accounts){
   const rows=storage.db.prepare("SELECT account_id,payload FROM account_organization WHERE user_id=?").all(userId);
   const settings=new Map(rows.map(row=>[row.account_id,storage.decrypt(row.payload)]));
   return accounts.map(account=>({...account,...settings.get(account.id)}));
+}
+function muted(storage,user,account){
+  if(!account)return false;
+  const row=storage.db.prepare("SELECT payload FROM account_organization WHERE user_id=? AND account_id=?").get(user,account);
+  return !!row&&storage.decrypt(row.payload).notificationsEnabled===false;
+}
+function cancelQueued(db,user,ids){
+  const selected=new Set(ids);
+  const write=db.prepare("UPDATE notification_deliveries SET status=? WHERE user_id=? AND id=?");
+  const rows=db.prepare("SELECT d.id,d.status,m.account_id FROM notification_deliveries d JOIN mail_messages m ON m.id=d.message_id AND m.user_id=d.user_id WHERE d.user_id=?").all(user);
+  for(const row of rows){
+    if(!selected.has(row.account_id))continue;
+    let meta;
+    try{meta=JSON.parse(row.status);}catch{continue;}
+    if(meta?.state==="sending")meta.cancelRetry=true;
+    else if(meta?.state==="pending"||(meta?.state==="failed"&&meta.attempts<3)){
+      Object.assign(meta,{state:"skipped",deferredReason:null,skippedReason:"account_muted",nextRetryAt:null,updatedAt:new Date().toISOString()});
+    }else continue;
+    write.run(JSON.stringify(meta),user,row.id);
+  }
 }
 function registerOrganize(app,storage,auth){
   storage.db.exec(`CREATE TABLE IF NOT EXISTS account_organization(
@@ -64,6 +84,7 @@ function registerOrganize(app,storage,auth){
           if(!repo.updateIfUnchanged("accounts",row.id,next,{},row.updated_at)) throw Error();
         }
       }
+      if(metadata.notificationsEnabled===false)cancelQueued(storage.db,req.user.id,ids);
       auth.audit(req.user,"accounts.organized","mail_account",null,{count:ids.length,fields:Object.keys(patch)});
       storage.db.exec("COMMIT");
     } catch {
@@ -73,4 +94,4 @@ function registerOrganize(app,storage,auth){
     res.json({success:true,count:ids.length});
   });
 }
-module.exports={registerOrganize,normalize,withOrganization};
+module.exports={muted,registerOrganize,normalize,withOrganization};

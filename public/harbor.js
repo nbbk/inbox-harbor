@@ -3293,13 +3293,14 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
           const c=config.channels.find(c=>c.id===id);
           return catalog[c?.type]?.name||c?.type||"渠道已变更，请刷新";
         };
+        if(data.muted)line("该邮箱已暂停通知。");
         if(data.paused)line("全站通知已暂停，以下仅显示规则匹配结果。");
         if(data.fallback)line("没有启用规则，将匹配所有启用渠道。");
         if(data.quiet)line("处于免打扰时段，结束时间 "+policy.quietHours.end+"（"+policy.quietHours.timeZone+"）。");
         for(const rule of data.rules)line("规则 "+rule.number+" · "+(rule.reasons.join("、")||"命中"));
         for(const id of data.disabled)line(label(id)+" · 渠道已停用");
         if(data.junkReason)line("本地垃圾规则已拦截："+data.junkReason);
-        for(const item of data.outcomes)line(label(item.id)+" · "+({local_junk:"垃圾规则跳过",candidate:"预计投递",quiet:"免打扰延后",paused:"全站暂停",duplicate:"重复已抑制",sending:"相同通知发送中，稍后判断"}[item.state]));
+        for(const item of data.outcomes)line(label(item.id)+" · "+({account_muted:"邮箱已暂停通知",local_junk:"垃圾规则跳过",candidate:"预计投递",quiet:"免打扰延后",paused:"全站暂停",duplicate:"重复已抑制",sending:"相同通知发送中，稍后判断"}[item.state]));
         if(!data.outcomes.length)line("没有匹配的启用渠道。");
         line("预览按新邮件计算，未测试渠道连通性。重复抑制 "+data.dedupeMinutes+" 分钟，仅参考现有记录。模拟邮件不提取验证码。");
       }catch(error){if(seq===version)result.textContent=error.message;}
@@ -3334,7 +3335,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         detail.append(element("small","", "最近尝试："+formatMailTime(item.updatedAt||item.createdAt)+" · 尝试 "+(item.attempts||0)+" 次"));
         if(item.mail?.account)detail.append(element("small","",item.mail.account));
         if(item.error)detail.append(element("small","ih-delivery-error",item.error.label+"："+item.error.hint));
-        if(item.deferredReason)detail.append(element("small","",({local_junk:"命中本站垃圾规则，已跳过",quiet_hours:"免打扰期间暂缓投递",dedupe_retry:"等待相同通知的投递结果后重试",deduplicated:"窗口内相同通知已成功投递，本条不重复发送"})[item.deferredReason]||""));
+        if(item.deferredReason)detail.append(element("small","",({account_muted:"邮箱已暂停通知",local_junk:"命中本站垃圾规则，已跳过",quiet_hours:"免打扰期间暂缓投递",dedupe_retry:"等待相同通知的投递结果后重试",deduplicated:"窗口内相同通知已成功投递，本条不重复发送"})[item.deferredReason]||""));
         if(item.nextRetryAt)detail.append(element("small","","预计重试："+formatMailTime(item.nextRetryAt)));
         else if(item.state==="failed")detail.append(element("small","",item.kind==="test"?"测试不会自动重试，请修正配置后再次测试。":"暂无自动重试计划，请检查渠道配置。"));
         row.append(detail,element("span","ih-delivery-state",stateLabels[item.state]||"状态未知"));box.append(row);
@@ -4366,7 +4367,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     input.type = "checkbox";
     if(field==="sendEnabled"){input.dataset.siteFeature="sending";input.disabled=!featureOn("sending");}
     input.checked =
-      field === "readEnabled"
+      (field === "readEnabled" || field==="notificationsEnabled")
         ? account[field] !== false
         : account[field] === true;
     input.setAttribute("aria-label", `${label} ${account.username}`);
@@ -4375,7 +4376,8 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     input.onchange = async () => {
       input.disabled = true;
       try {
-        await request(
+        if(field==="notificationsEnabled")await organize([account.id],{notificationsEnabled:input.checked});
+        else await request(
           `/api/accounts/${encodeURIComponent(account.id)}/permissions`,
           { method: "PUT", body: JSON.stringify({ [field]: input.checked }) },
         );
@@ -4647,8 +4649,8 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       buttons.forEach(b=>b.disabled=!n);
     };
     master.onchange=()=>{for(const c of checks.values())c.checked=master.checked;update();};
-    bar.append(label,count);
-    for(const [name,action] of [["调整分组","group"],["暂停同步","pause"],["恢复同步","resume"],["立即取件","fetch"],["检测连接","check"],["导出资料","export"]]){
+    bar.append(label,count,element("small","ih-muted","暂停通知会停止该邮箱的新邮件提醒并取消待重试通知，已发出的请求无法撤回。"));
+    for(const [name,action] of [["调整分组","group"],["暂停同步","pause"],["恢复同步","resume"],["暂停通知","mute"],["恢复通知","unmute"],["立即取件","fetch"],["检测连接","check"],["导出资料","export"]]){
       const button=element("button","ih-button ih-button-quiet",name);
       buttons.push(button);
       button.type="button";
@@ -4667,7 +4669,10 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         count.textContent="正在处理 "+ids.length+" 个邮箱…";
         const status=document.getElementById("ih-fetch-summary");
         try{
-          if(action==="pause"||action==="resume"){
+          if(action==="mute"||action==="unmute"){
+            await organize(ids,{notificationsEnabled:action==="unmute"});
+            status.textContent=ids.length+" 个邮箱已"+name+"，收信设置不变";
+          }else if(action==="pause"||action==="resume"){
             await organize(ids,{syncEnabled:action==="resume"});
             status.textContent=ids.length+" 个邮箱已"+name;
           }else{
@@ -4808,6 +4813,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
           createSwitch(a, "readEnabled", "读取"),
           a.provider==="imap"&&!a.smtpHost ? element("span","ih-muted","未配置发信") : createSwitch(a, "sendEnabled", "发信"),
           createSwitch(a, "syncEnabled", "同步"),
+          createSwitch(a, "notificationsEnabled", "通知"),
         );
       } else {
         permissions.append(element("span", "ih-muted", "仅可清理"));

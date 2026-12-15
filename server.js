@@ -343,6 +343,7 @@ function finishTenantDelivery(userId, delivery, ok, now, failure = null) {
     meta.nextRetryAt = ok || attempts >= 3 ? null : now + Math.min(900000, 30000 * 2 ** (attempts - 1));
     meta.updatedAt = new Date(now).toISOString();
     meta.error = ok ? null : safeFailure(failure);
+    if(!ok&&meta.cancelRetry){meta.state='skipped';meta.skippedReason='account_muted';meta.nextRetryAt=null;}
     delete meta.claimId; delete meta.claimedAt;
     storage.db.prepare('UPDATE notification_deliveries SET status=? WHERE id=? AND user_id=?').run(JSON.stringify(meta), delivery.id, userId);
     storage.db.exec('COMMIT');
@@ -366,6 +367,7 @@ function recordTenantTestDelivery(userId, channelId, type, ok, failure = null) {
   );
 }
 
+const accountMuted=(uid,id)=>require("./account-organize").muted(storage,uid,id);
 async function pushTenantNotifications(events, deps = {}) {
   if(!features.enabled("notifications"))return;
   const now = deps.now || Date.now(), sendFn = deps.sendFn || send, messageFn = deps.messageForFn || messageFor, claimTtlMs = deps.claimTtlMs || 120000;
@@ -373,10 +375,12 @@ async function pushTenantNotifications(events, deps = {}) {
     if (!userId || !mail?.id) continue;
     const user = storage.db.prepare('SELECT id,role,enabled FROM users WHERE id=?').get(userId);
     if (!user?.enabled) continue;
-    if(junkRules.matcher(storage,userId)(mail)){
+    const accountId=storage.db.prepare("SELECT account_id FROM mail_messages WHERE user_id=? AND id=?").get(userId,mail.id)?.account_id||mail.accountId;
+    const muted=accountMuted(userId,accountId);
+    if(muted||junkRules.matcher(storage,userId)(mail)){
       if(mail.__retryChannelId){
         const status=storage.db.prepare('SELECT status FROM notification_deliveries WHERE user_id=? AND channel_id=? AND message_id=?').get(userId,mail.__retryChannelId,mail.id);
-        if(status&&status.status===mail.__retryStatus)recordDeduplicatedDelivery(userId,mail.__retryChannelId,mail,now,null,'local_junk');
+        if(status&&status.status===mail.__retryStatus)recordDeduplicatedDelivery(userId,mail.__retryChannelId,mail,now,null,muted?'account_muted':'local_junk');
       }
       continue;
     }
@@ -388,7 +392,7 @@ async function pushTenantNotifications(events, deps = {}) {
       ? tenant.channels.filter((channel) => channel.enabled && channel.id === directChannelId)
       : tenant.channels.filter((channel) => matchedIds.has(channel.id));
     for (const channel of candidates) {
-      if(junkRules.matcher(storage,userId)(mail))break;
+      if(accountMuted(userId,accountId)||junkRules.matcher(storage,userId)(mail))break;
       if(!availablePushChannel(channel))continue;
       if(!features.enabled("notifications"))return;
       const user=storage.db.prepare('SELECT id,role FROM users WHERE id=? AND enabled=1').get(userId);
@@ -449,6 +453,10 @@ async function retryTenantNotifications(deps = {}) {
   for (const row of rows) {
     const meta = parseDeliveryStatus(row.status);
     const sendingExpired = meta.state === 'sending' && Number(meta.attempts || 0) < 3 && Number(meta.claimedAt || 0) + (deps.claimTtlMs || 120000) <= now;
+    if(sendingExpired&&meta.cancelRetry){
+      recordDeduplicatedDelivery(row.user_id,row.channel_id,{id:row.message_id},now,null,'account_muted');
+      continue;
+    }
     const deferredDue = meta.state === 'pending' && ['quiet_hours', 'dedupe_retry'].includes(meta.deferredReason) && Number(meta.nextRetryAt || 0) <= now;
     if ((meta.state === 'failed' && Number(meta.attempts || 0) < 3 && Number(meta.nextRetryAt || 0) <= now) || sendingExpired || deferredDue) events.push({ userId: row.user_id, mail: { ...storage.decrypt(row.payload), id: row.message_id, __retryChannelId: row.channel_id, __retryStatus:row.status, __dedupeKey: meta.dedupeKey || null } });
   }
@@ -1914,6 +1922,7 @@ app.post("/api/v1/notification-rules/preview",(req,res)=>{
     mail={accountId:sample.accountId||null,sender:sample.sender,subject:sample.subject,content:sample.content};
   }
   const match=explainMatches(policy,mail,channels);
+  const muted=accountMuted(req.user.id,mail.accountId);
   const quiet=isQuiet(policy,now),paused=!features.enabled("notifications");
   let entries={};
   if(policy.dedupeMinutes){
@@ -1922,10 +1931,10 @@ app.post("/api/v1/notification-rules/preview",(req,res)=>{
   const junkReason=junkRules.matcher(storage,req.user.id)(mail);
   const outcomes=match.channelIds.map(id=>{
     const prior=policy.dedupeMinutes&&entries[deliveryDedupeKey(id,mail)];
-    const state=junkReason?'local_junk':paused?'paused':quiet?'quiet':duplicateState(prior?.at>now?null:prior,policy.dedupeMinutes,now)||'candidate';
+    const state=muted?'account_muted':junkReason?'local_junk':paused?'paused':quiet?'quiet':duplicateState(prior?.at>now?null:prior,policy.dedupeMinutes,now)||'candidate';
     return {id,state};
   });
-  res.json({success:true,...match,junkReason,paused,quiet,at:now,outcomes,dedupeMinutes:policy.dedupeMinutes});
+  res.json({success:true,...match,muted,junkReason,paused,quiet,at:now,outcomes,dedupeMinutes:policy.dedupeMinutes});
 });
 app.put("/api/v1/notification-rules", (req, res) => {
   const tenant = loadTenantState(storage, req.user.id);
@@ -2540,7 +2549,7 @@ function syncAndPersistAccount(userId, accountId) {
     try{
       const fresh=new Set(notifiableMails.map(mail=>mailSourceIdentity(mail,account.id).sourceId));
       const junk=junkRules.matcher(storage,userId);
-      browserAlerts.publish(userId,persistedNewMails.filter(mail=>fresh.has(mail.sourceId)&&!junk(mail)));
+      if(!accountMuted(userId,account.id))browserAlerts.publish(userId,persistedNewMails.filter(mail=>fresh.has(mail.sourceId)&&!junk(mail)));
     }catch{console.warn('Browser alert unavailable');}
     return { persistedNewMails, notifiableMails: notifiableMails.map((mail) => storedBySourceId.get(mailSourceIdentity(mail, account.id).sourceId) || mail), account };
   })().finally(() => { if (accountSyncFlights.get(flightKey) === flight) accountSyncFlights.delete(flightKey); });
