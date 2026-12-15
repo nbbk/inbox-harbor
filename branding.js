@@ -26,6 +26,33 @@ function readSiteName(auth) {
   return auth.setting('branding_site_name', DEFAULT_SITE_NAME) || DEFAULT_SITE_NAME;
 }
 function registerBrandingRoutes(app, auth) {
+  const readNotice = () => JSON.parse(auth.setting("site_notice",'{"revision":0,"text":""}'));
+  app.get("/api/v1/notice",(req,res)=>{
+    res.set("Cache-Control","no-store").json(readNotice());
+  });
+  app.put("/api/v1/notice",(req,res)=>{
+    if(req.user?.role!=="owner")return res.status(403).json({message:"仅 Owner 可以发布公告"});
+    const body=req.body;
+    if(typeof body?.text!=="string"||!Number.isSafeInteger(body.revision)||
+       [...body.text].length>500||/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(body.text))
+      return res.status(400).json({message:"公告最多 500 个字符，请移除控制字符"});
+    const text=body.text.trim();
+    try {
+      auth.db.exec("BEGIN IMMEDIATE");
+      try {
+        const current=readNotice();
+        if(current.revision!==body.revision){
+          auth.db.exec("ROLLBACK");
+          return res.status(409).json({message:"公告已变更，请重新加载并核对后再发布"});
+        }
+        const next={text,revision:current.revision+1};
+        auth.setSetting("site_notice",JSON.stringify(next));
+        auth.audit(req.user,text?"instance.notice.published":"instance.notice.removed","instance",null,{revision:next.revision});
+        auth.db.exec("COMMIT");
+        return res.json(next);
+      } catch(error){auth.db.exec("ROLLBACK");throw error;}
+    } catch {return res.status(500).json({message:"公告保存失败，请重新加载后核对"});}
+  });
   registerLegalRoutes(app, auth, readSiteName);
   const read = () => ({ success: true, logoDataUrl: auth.setting('branding_logo', ''), siteName: readSiteName(auth), legal: readLegalSettings(auth) });
   app.get('/api/auth/branding', (req,res) => { res.set('Cache-Control','no-store'); res.json(read()); });
