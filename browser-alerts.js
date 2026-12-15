@@ -3,6 +3,7 @@ const {hashToken}=require('./auth');
 const {isQuiet,explainMatches}=require('./notification-policy');
 
 function registerAlerts(app,storage,features,readToken,policyFor){
+  const push=require('./web-push').register(app,storage,features,readToken,policyFor);
   const clients=new Set();
   const valid=storage.db.prepare('SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.user_id=? AND u.enabled=1 AND s.expires_at>?');
   const alive=c=>valid.get(c.hash,c.user,new Date().toISOString());
@@ -34,20 +35,21 @@ function registerAlerts(app,storage,features,readToken,policyFor){
     }
   },25000).unref();
   function publish(user,mails){
-    if(!mails.length||!clients.size||!features.enabled('notifications'))return;
+    if(!mails.length||!features.enabled('notifications'))return;
     const devices=new Map();
     for(const c of clients){
       if(c.user!==user)continue;
       if(!alive(c)){close(c);continue;}
       if(!devices.has(c.hash)||c.audio)devices.set(c.hash,c);
     }
-    if(!devices.size)return;
+
     const policy=policyFor(user);
     if(isQuiet(policy))return;
     const count=mails.filter(mail=>{
       const result=explainMatches(policy,mail,[]);
       return result.fallback||result.rules.some((r,i)=>!r.reasons.length&&policy.rules[i].channelIds.length>0);
     }).length;
+    if(count)void push(user,devices);
     if(count)for(const c of devices.values())write(c,'data: '+JSON.stringify({count})+'\n\n');
   }
   return {publish,stop(){clearInterval(timer);for(const c of clients)close(c);}};
