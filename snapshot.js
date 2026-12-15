@@ -37,10 +37,12 @@ async function unpack(file,target,key){
   }finally{db.close();}
 }
 function sanitize(target){
+
     const db=new DatabaseSync(target);
     try{
       if(db.prepare('PRAGMA journal_mode=DELETE').get().journal_mode!=='delete')throw Error('Journal active');
       db.exec("BEGIN;DELETE FROM sessions;DELETE FROM invitations;DELETE FROM share_links;DELETE FROM recovery_codes;DELETE FROM instance_settings WHERE key IN ('backup_schedule','backup_dav');COMMIT;");
+      require('./scheduled-send').suspendOutbox(db);
       return counts(db);
     }finally{db.close();}
 }
