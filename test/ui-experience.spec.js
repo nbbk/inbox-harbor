@@ -180,7 +180,7 @@ test("ignore background sender autofill and recover an empty filtered list", asy
 
 test("Owner version card checks only on demand and handles offline upstream", async ({page}) => {
   let checks = 0;
-  await page.route("**/api/v1/system/version?check=release",route=>route.fulfill({json:{tag:"v1.2.0",state:"newer",notes:"<b>更新说明</b>"}}));
+  await page.route("**/api/v1/system/version?check=release",route=>route.fulfill({json:{tag:"v1.2.0",state:"newer",signature:{status:"invalid"},notes:"<b>更新说明</b>"}}));
   await page.route("**/api/v1/system/version?check=1", route => {
     checks++;
     return route.fulfill({json:{success:true,version:"1.0.0",revision:null,status:"unavailable",checkedAt:Date.now()}});
@@ -194,6 +194,7 @@ test("Owner version card checks only on demand and handles offline upstream", as
   await expect(panel).toContainText("无法获取版本");
   await expect(panel).toContainText("<b>更新说明</b>");
   await expect(panel).toContainText("发现更高版本号");
+  await expect(panel).toContainText("签名无效或清单与标签不符，不可自动安装");
   expect(checks).toBe(1);
 });
 
