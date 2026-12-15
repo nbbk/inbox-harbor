@@ -1721,7 +1721,7 @@
         <label><span>收藏</span><select id="ih-mail-starred"><option value="">全部</option><option value="true">仅收藏</option><option value="false">未收藏</option></select></label>
         <button id="ih-mail-reset" class="ih-button ih-button-quiet" type="button">重置筛选</button>
       </div>
-      <div id="ih-trash-undo" aria-live="polite"></div><div class="ih-batch-toolbar" id="ih-mail-batch" aria-live="polite"><label><input id="ih-mail-select-page" type="checkbox"> 选择当前页</label><span id="ih-mail-selected-count">已选择 0 封</span><button data-batch-state="isRead:true" type="button" disabled>标记已读</button><button data-batch-state="isRead:false" type="button" disabled>标记未读</button><button data-batch-state="isStarred:true" type="button" disabled>收藏</button><button data-batch-state="isStarred:false" type="button" disabled>取消收藏</button><button type="button" id="ih-trash-selected" disabled>移入回收站</button><small>站内状态只影响本站，不会同步到邮箱服务商。</small></div>
+      <div id="ih-state-undo" aria-live="polite"></div><div id="ih-trash-undo" aria-live="polite"></div><div class="ih-batch-toolbar" id="ih-mail-batch" aria-live="polite"><label><input id="ih-mail-select-page" type="checkbox"> 选择当前页</label><span id="ih-mail-selected-count">已选择 0 封</span><button data-batch-state="isRead:true" type="button" disabled>标记已读</button><button data-batch-state="isRead:false" type="button" disabled>标记未读</button><button data-batch-state="isStarred:true" type="button" disabled>收藏</button><button data-batch-state="isStarred:false" type="button" disabled>取消收藏</button><button data-batch-state="isPinned:true" type="button" disabled>批量置顶</button><button data-batch-state="isPinned:false" type="button" disabled>批量取消置顶</button><button type="button" id="ih-trash-selected" disabled>移入回收站</button><small>站内状态只影响本站，不会同步到邮箱服务商。</small></div>
       <div class="ih-mail-workspace"><div class="ih-mail-list" id="ih-mail-list"></div><article class="ih-mail-reader" id="ih-mail-reader"><div class="ih-mail-empty"><b>选择一封邮件</b><span>正文会在这里清晰呈现。</span></div></article></div><div class="ih-mail-pager" id="ih-mail-pager"></div>`;
     const interval=s.querySelector("#ih-auto-refresh");
     interval.value=String(mailState.interval);
@@ -1806,6 +1806,32 @@
     try{return await request(url,options);}
     finally{state.writing--;}
   }
+  function offerStateUndo(result){
+    const box=document.getElementById("ih-state-undo");
+    if(!box)return;
+    box.replaceChildren();
+    if(!result.undoToken)return;
+    const undo=element("button","ih-button ih-button-quiet",uiText("撤销批量操作","Undo batch"));
+    const note=element("span","ih-muted",uiText("已修改 "+result.changedCount+" 封邮件，60 秒内可撤销。","Changed "+result.changedCount+" messages. Undo within 60 seconds."));
+    box.append(note,undo);
+    const timeout=setTimeout(()=>{if(box.contains(undo)&&!undo.disabled)box.replaceChildren();},60000);
+    undo.onclick=async()=>{
+      if(batchBusy)return;
+      clearTimeout(timeout);
+      const epoch=sessionEpoch;
+      batchBusy=true;undo.disabled=true;renderBatchToolbar(mailState.mails);
+      try{
+        await mailMutation("/api/mails/undo-state",{method:"POST",body:JSON.stringify({token:result.undoToken})});
+        if(epoch!==sessionEpoch)return;
+        box.replaceChildren();
+        await loadMailPage(mailState.page||1);
+      }catch(error){
+        if(epoch===sessionEpoch)box.textContent=error.message;
+      }finally{
+        if(epoch===sessionEpoch){batchBusy=false;renderBatchToolbar(mailState.mails);}
+      }
+    };
+  }
   async function batchUpdateMailState(state) {
     const ids = [...new Set(mailState.selectedIds)].filter(id => mailState.mails.some(mail => mail.id === id));
     if (!ids.length || batchBusy) return;
@@ -1816,11 +1842,13 @@
     buttons.forEach(button => { button.disabled = true; });
     try {
       const result = await request("/api/mails/batch-state", {method:"POST", body:JSON.stringify({ids,state})});
+      if(epoch!==sessionEpoch)return;
+      offerStateUndo(result);
       const changed = new Map((result.mails || []).map(mail => [mail.id, mail]));
       mailState.mails = mailState.mails.map(mail => changed.get(mail.id) || mail);
       mailState.selectedIds = [];
-      await loadMailPage(mailState.page || 1);
-    } catch (error) { alert(error.message); renderMailCenter(); }
+      await loadMailPage(state.isPinned?1:mailState.page || 1);
+    } catch (error) { if(epoch===sessionEpoch){alert(error.message);renderMailCenter();} }
     finally { if(epoch===sessionEpoch){batchBusy=false;renderBatchToolbar(mailState.mails);} }
   }
   function renderBatchToolbar(filtered) {
@@ -1910,6 +1938,7 @@
       const subject = element("strong", "", mail.subject || "无主题");
       const preview = element("span", "ih-mail-preview", mail.preview || mail.content || "无正文内容");
       const meta = element("span", "ih-mail-row-meta");
+      if(mail.isPinned)meta.append(element("em","ih-mail-tag",uiText("已置顶","Pinned")));
       meta.append(
         element("em", `ih-mail-tag ih-mail-tag-${mail.category}`, mail.category || "其他"),
         element("small", "", mail.account || ""),
@@ -2426,7 +2455,8 @@
       });
       Object.assign(mail, result.mail);
       if(mail.junkReason)mail.category="垃圾邮件";
-      if (rerender) renderMailCenter();
+      if (rerender&&Object.hasOwn(changes,"isPinned"))await loadMailPage(changes.isPinned?1:mailState.page||1,"manual");
+      else if (rerender) renderMailCenter();
     } catch (error) {
       alert(error.message);
     }

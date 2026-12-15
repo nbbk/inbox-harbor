@@ -1785,3 +1785,27 @@ test("mailbox health alerts preserve selections and open only actionable account
   await expect(rows).toHaveCount(4);
   await expect(banner).toBeHidden();
 });
+
+test('bulk pin undo restores mixed original states',async({page})=>{
+  await unlock(page);await mockMailExperience(page);
+  const mails=['already','fresh','other'].map((id,i)=>({id,subject:id,account:'a@example.com',sender:'alerts@example.com',content:id,isRead:true,isPinned:i===0,direction:'received'}));
+  await page.route('**/api/mails?*',r=>r.fulfill({json:{mails,pagination:{page:1,pageSize:50,total:3,totalPages:1},facets:{全部:3}}}));
+  await page.route('**/api/mails/batch-state',r=>{
+    const {ids,state}=r.request().postDataJSON();
+    for(const m of mails)if(ids.includes(m.id))Object.assign(m,state);
+    return r.fulfill({json:{success:true,mails,changedCount:1,undoToken:'fixture'}});
+  });
+  await page.route('**/api/mails/undo-state',r=>{
+    if(r.request().postDataJSON().token==='fixture')mails[1].isPinned=false;
+    return r.fulfill({json:{success:true,restored:1}});
+  });
+  await page.reload();
+  for(const name of ['already','fresh'])await page.getByLabel('选择邮件 '+name,{exact:true}).check();
+  const pinned=page.locator('#ih-mail-list').getByText('已置顶',{exact:true});
+  await expect(pinned).toHaveCount(1);
+  await page.locator('#ih-mail-batch').getByText('批量置顶',{exact:true}).click();
+  await expect(pinned).toHaveCount(2);
+  await page.getByRole('button',{name:'撤销批量操作',exact:true}).click();
+  await expect(pinned).toHaveCount(1);
+  expect(mails.map(m=>m.isPinned)).toEqual([true,false,false]);
+});

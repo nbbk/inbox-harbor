@@ -2775,22 +2775,76 @@ app.patch("/api/mails/:id/state", (req, res) => {
   res.json({ success: true, mail: publicMail(mail, tenant.rules) });
 });
 
+// Keep only changed flags and ciphertext fingerprints, never message bodies.
+// A later edit or deletion invalidates the entire undo operation.
+const stateUndo=new Map();
+const stateDigest=payload=>crypto.createHash("sha256").update(payload).digest("hex");
+function rememberState(user,changes){
+  if(!changes.length)return null;
+  const token=crypto.randomUUID(),expires=Date.now()+60000;
+  for(const [key,entry] of stateUndo)if(entry.expires<=Date.now())stateUndo.delete(key);
+  while(stateUndo.size>=256)stateUndo.delete(stateUndo.keys().next().value);
+  stateUndo.set(token,{user,changes,expires});
+  return token;
+}
+app.post("/api/mails/undo-state",(req,res)=>{
+  res.set("Cache-Control","private, no-store");
+  const token=req.body?.token,entry=stateUndo.get(token);
+  if(!entry||entry.user!==req.user.id||entry.expires<=Date.now())
+    return res.status(409).json({message:"撤销已失效，请刷新邮件列表。"});
+  const repo=new UserRepository(storage,req.user.id);
+  const read=storage.db.prepare("SELECT payload FROM mail_messages WHERE user_id=? AND id=?");
+  storage.db.exec("BEGIN IMMEDIATE");
+  try{
+    for(const {id,hash,prior} of entry.changes){
+      const row=read.get(req.user.id,id);
+      if(!row||stateDigest(row.payload)!==hash)throw Error();
+      const mail=storage.decrypt(row.payload);
+      for(const [key,value] of Object.entries(prior)){
+        if(value===undefined)delete mail[key];else mail[key]=value;
+      }
+      if(!repo.update("messages",id,mail))throw Error();
+    }
+    authService.audit(req.user,"mail.state.undo","mail",null,{count:entry.changes.length});
+    storage.db.exec("COMMIT");
+  }catch{
+    storage.db.exec("ROLLBACK");
+    return res.status(409).json({message:"邮件已变化或无法保存，未撤销任何邮件。请刷新列表。"});
+  }
+  stateUndo.delete(token);
+  res.json({success:true,restored:entry.changes.length});
+});
 app.post("/api/mails/batch-state", (req, res) => {
   const ids = req.body?.ids, state = req.body?.state;
-  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 200 || new Set(ids).size !== ids.length || ids.some((id) => typeof id !== "string")) return res.status(400).json({ success: false, message: "请选择 1–200 封不同的邮件" });
-  if (!state || typeof state !== "object" || (typeof state.isRead !== "boolean" && typeof state.isStarred !== "boolean")) return res.status(400).json({ success: false, message: "请提供已读或收藏状态" });
-  const tenant = loadTenantState(storage, req.user.id), mails = tenant.mails.filter((mail) => ids.includes(mail.id));
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 200 || new Set(ids).size !== ids.length || ids.some(id=>typeof id!=="string"||!id.length||id.length>256)) return res.status(400).json({success:false,message:"请选择 1–200 封不同的邮件"});
+  if(!state||typeof state!=="object"||!Object.keys(state).length||Object.entries(state).some(([k,v])=>!["isRead","isStarred","isPinned"].includes(k)||typeof v!=="boolean"))
+    return res.status(400).json({success:false,message:"请提供有效的已读、收藏或置顶状态"});
+  const tenant=loadTenantState(storage,req.user.id),mails=[],changes=[];
+  const read=storage.db.prepare("SELECT payload FROM mail_messages WHERE user_id=? AND id=?");
   storage.db.exec("BEGIN IMMEDIATE");
-  try {
-    for (const mail of mails) {
-      if (typeof state.isRead === "boolean") mail.isRead = state.isRead;
-      if (typeof state.isStarred === "boolean") mail.isStarred = state.isStarred;
-      if (!tenant.repo.update("messages", mail.id, mail, { account_id: mail.accountId || null })) throw new Error("邮件状态已变更");
+  try{
+    for(const id of ids){
+      const row=tenant.repo.get("messages",id);
+      if(!row)continue;
+      const prior={};
+      for(const [key,value] of Object.entries(state)){
+        if(row.payload[key]===value)continue;
+        prior[key]=row.payload[key];
+        row.payload[key]=value;
+      }
+      if(Object.keys(prior).length){
+        if(!tenant.repo.update("messages",id,row.payload))throw Error();
+        changes.push({id,prior,hash:stateDigest(read.get(req.user.id,id).payload)});
+      }
+      mails.push(require("./tenant-state").projectMail(row));
     }
+    authService.audit(req.user,"mail.state.batch_updated","mail",null,{count:mails.length});
     storage.db.exec("COMMIT");
-  } catch (error) { storage.db.exec("ROLLBACK"); return res.status(409).json({ success: false, message: "邮件状态未能保存，请刷新后重试" }); }
-  authService.audit(req.user, "mail.state.batch_updated", "mail", null, { count: mails.length });
-  res.json({ success: true, updatedCount: mails.length, localOnly: true, message: "仅更新本地状态，不会同步到邮箱提供商。", mails: mails.map((mail) => publicMail(mail, tenant.rules)) });
+  }catch{
+    storage.db.exec("ROLLBACK");return res.status(409).json({success:false,message:"邮件状态未能保存，请刷新后重试"});
+  }
+  res.set("Cache-Control","private, no-store").json({success:true,updatedCount:mails.length,changedCount:changes.length,
+    undoToken:rememberState(req.user.id,changes),localOnly:true,message:"仅更新本地状态，不会同步到邮箱提供商。",mails:mails.map(mail=>publicMail(mail,tenant.rules))});
 });
 
 app.get("/api/classification-rules", (req, res) => {
