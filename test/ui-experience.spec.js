@@ -282,7 +282,7 @@ test("IMAP verifies before save and syncs only the new account",async({page})=>{
 test("organize accounts, filter and pause only the selected page",async({page})=>{
   await unlock(page);
   await page.locator('[data-page="accounts"]').first().click();
-  const names=["alpha","bravo"].map(n=>n+Date.now()+"@gmail.com");
+  const names=["alpha","bravo","charlie"].map(n=>n+Date.now()+"@gmail.com");
   for(const username of names)await page.evaluate(async username=>{
     const res=await fetch("/api/accounts/add",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({username,provider:"google"})});
     if(!res.ok)throw Error("fixture");
@@ -308,7 +308,22 @@ test("organize accounts, filter and pause only the selected page",async({page})=
     const {accounts}=await(await fetch("/api/accounts")).json();
     return names.map(n=>accounts.find(a=>a.username===n).syncEnabled);
   },names);
-  expect(enabled).toEqual([false,true]);
+  expect(enabled).toEqual([false,true,true]);
+  const pick=async()=>{for(const name of names.slice(0,2))await page.getByLabel('选择 '+name,{exact:true}).check();};
+  const batch=name=>page.locator('.ih-org-bar').getByRole('button',{name,exact:true});
+  const states=()=>page.evaluate(async names=>{
+    const {accounts}=await (await fetch('/api/accounts')).json();
+    return names.map(n=>{const a=accounts.find(x=>x.username===n);return [a.groupName||'',a.notificationsEnabled!==false,a.syncEnabled];});
+  },names);
+  await pick();await batch('调整分组').click();
+  await dialog.locator('[name=groupName]').fill('联络组');
+  await dialog.getByText('保存整理').click();await expect(dialog).toHaveCount(0);
+  await expect(row).toContainText('主账户');await expect(row).toContainText('#订单');
+  await pick();await batch('暂停通知').click();
+  await expect.poll(states).toEqual([['联络组',false,false],['联络组',false,true],['',true,true]]);
+  await page.reload();await pick();await batch('恢复通知').click();
+  await expect.poll(states).toEqual([['联络组',true,false],['联络组',true,true],['',true,true]]);
+  await expect(page.locator('#ih-fetch-summary')).toContainText('2 个邮箱已恢复通知');
 });
 
 test("CSV preview skips duplicates and invalid rows without writing before confirmation",async({page})=>{
