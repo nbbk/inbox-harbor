@@ -28,6 +28,26 @@ test('only owner changes branding; public endpoint survives restart and reset us
       await __auth.acceptInvitation(__auth.createInvitation(owner,email,'user'),email,'branding safe password');
       const user=__auth.db.prepare('SELECT * FROM users WHERE email=?').get(email);
       const member='inboxharbor_session='+__auth.createSession(user);
+      {
+        const path='/api/v1/site-help';
+        const get=session=>call(path,{headers:{cookie:session}});
+        const put=(session,data)=>call(path,{method:'PUT',headers:{cookie:session},body:JSON.stringify(data)});
+        assert.equal((await call(path)).status,401);
+        const help={revision:0,member:'用户帮助',owner:'owner-only-fixture'};
+        for(const member of ['a'.repeat(4001),'bad\u202e',null])
+          assert.equal((await put(cookie,{...help,member})).status,400);
+        assert.equal((await put(cookie,help)).status,200);
+        for(const session of [member,admin]){
+          const response=await get(session);
+          assert.match(response.headers.get('cache-control'),/no-store/);
+          assert.deepEqual(await response.json(),{member:help.member});
+          assert.equal((await put(session,{...help,revision:1,owner:'overwrite'})).status,403);
+        }
+        assert.equal((await put(cookie,{...help,owner:'stale'})).status,409);
+        assert.deepEqual(await (await get(cookie)).json(),{...help,revision:1});
+        assert.equal((await put(cookie,{revision:1,owner:'',member:''})).status,200);
+        assert.deepEqual(await (await get(member)).json(),{member:''});
+      }
       const read=session=>call(url,{headers:{cookie:session}});
       const put=(session,revision,groups)=>call(url,{method:'PUT',headers:{cookie:session},body:JSON.stringify({revision,groups})});
       const group={name:'标准组',accounts:0,notifications:0,members:[user.id]};
