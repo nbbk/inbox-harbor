@@ -142,7 +142,7 @@
     if(currentUser&&(event.key===null||event.key==="inboxharbor.active-user")&&event.newValue!==currentUser.id)lock(false);
   });
   function lock(broadcast=true) {
-    document.querySelectorAll(".ih-compose-dialog").forEach(node=>node.remove());
+    document.querySelectorAll(".ih-compose-dialog,.ih-draft-dialog").forEach(node=>node.remove());
     const leaving=currentUser?.id;
     stopRefresh();mailLoading=0;
     try{if(currentUser)sessionStorage.removeItem(readingKey());}catch{}
@@ -923,7 +923,7 @@
   function overview() {
     const s = element("section", "ih-page active");
     s.id = "ih-overview";
-    s.innerHTML = `<div class="ih-mail-head"><div><h1>邮件中心</h1><p>聚合查看所有账户的重要邮件与验证码。</p></div><div class="ih-mail-head-actions"><label class="ih-muted">自动刷新 <select id="ih-auto-refresh" aria-label="自动刷新间隔"><option value="0">关闭</option><option value="30">30 秒</option><option value="60">1 分钟</option><option value="120">2 分钟</option><option value="300">5 分钟</option></select></label><span id="ih-mail-summary">0 封邮件</span><button id="ih-mail-refresh" class="ih-button ih-button-quiet">刷新列表</button><button id="ih-compose" class="ih-button">写邮件</button></div></div>
+    s.innerHTML = `<div class="ih-mail-head"><div><h1>邮件中心</h1><p>聚合查看所有账户的重要邮件与验证码。</p></div><div class="ih-mail-head-actions"><label class="ih-muted">自动刷新 <select id="ih-auto-refresh" aria-label="自动刷新间隔"><option value="0">关闭</option><option value="30">30 秒</option><option value="60">1 分钟</option><option value="120">2 分钟</option><option value="300">5 分钟</option></select></label><span id="ih-mail-summary">0 封邮件</span><button id="ih-mail-refresh" class="ih-button ih-button-quiet">刷新列表</button><button id="ih-drafts" class="ih-button ih-button-quiet">草稿箱</button><button id="ih-compose" class="ih-button">写邮件</button></div></div>
       <div role="status" id="ih-refresh-notice" class="ih-muted"></div><div class="ih-mail-categories" id="ih-mail-categories" aria-label="邮件分类"></div>
       <div class="ih-mail-tools">
         <label class="ih-mail-search"><span>搜索</span><input id="ih-mail-search" placeholder="搜索主题、发件人或正文"></label>
@@ -950,6 +950,7 @@
       } catch (error) { alert(error.message); }
       finally { button.disabled = false; button.textContent = "刷新列表"; }
     };
+    s.querySelector("#ih-drafts").onclick=openDrafts;
     s.querySelector("#ih-compose").onclick = ()=>openCompose();
     const scheduleFilter = () => { ++mailRequestSequence; mailState.selectedIds = []; renderBatchToolbar(mailState.mails); writePreferences(); clearTimeout(mailState.searchTimer); mailState.searchTimer = setTimeout(() => loadMailPage(1), 250); };
     s.querySelector("#ih-mail-search").oninput = (event) => { mailState.query = event.target.value.trim(); scheduleFilter(); };
@@ -1342,8 +1343,51 @@
     const address=match?match[1]:raw;
     return address.length<=254&&/^[a-z0-9.!#$%&'*+/=?^_{}|~-]+@[a-z0-9.-]+\.[a-z]{2,63}$/i.test(address)?address:"";
   }
-  function openCompose(source=null,mode="new") {
-    if(!featureOn("sending"))return;
+  const draftUrl="/api/v1/drafts";
+  function openDrafts(){
+    const dialog=element("dialog","ih-dialog ih-draft-dialog"),box=element("section","ih-dialog-card");
+    const header=element("div","ih-dialog-head"),close=element("button","ih-dialog-close","×");
+    close.setAttribute("aria-label","关闭草稿箱");
+    close.onclick=()=>dialog.close();
+    header.append(element("h2","","草稿箱"),close);
+    const list=element("div","ih-simple-list"),status=element("p","ih-muted","正在加载…");
+    box.append(header,element("p","ih-muted","本站加密保存，最多 50 份。不会同步至邮箱服务商。"),status,list);
+    dialog.append(box);document.body.append(dialog);
+    dialog.onclose=()=>dialog.remove();
+    dialog.showModal();
+    async function loadDrafts(){
+      try{
+        const {items}=await request(draftUrl);
+        list.replaceChildren();
+        status.textContent=items.length?"共 "+items.length+" 份":"暂无草稿";
+        for(const item of items){
+          const row=element("div","ih-draft-row"),buttons=element("div","ih-org-bar");
+          row.style.cssText="padding:12px 0;overflow-wrap:anywhere";
+          const edit=element("button","ih-button","继续编辑"),remove=element("button","ih-button ih-button-danger","删除草稿");
+          const url=draftUrl+"/"+encodeURIComponent(item.id);
+          edit.onclick=async()=>{
+            edit.disabled=true;
+            try{
+              const data=await request(url);
+              if(dialog.open){dialog.close();openCompose(null,"draft",data);}
+            }catch(error){status.textContent=error.message;edit.disabled=false;}
+          };
+          remove.onclick=async()=>{
+            if(!confirm("永久删除这份本站草稿？"))return;
+            remove.disabled=true;
+            try{await request(url,{method:"DELETE",body:JSON.stringify({revision:item.revision})});await loadDrafts();}
+            catch(error){status.textContent=error.message;remove.disabled=false;}
+          };
+          buttons.append(edit,remove);
+          row.append(element("strong","",item.subject||"未填写主题"),element("p","ih-muted",(item.to||"未填写收件人")+" · "+new Date(item.updatedAt).toLocaleString()),buttons);
+          list.append(row);
+        }
+      }catch(error){status.textContent=error.message;}
+    }
+    loadDrafts();
+  }
+  function openCompose(source=null,mode="new",draft=null) {
+    if(!featureOn("sending")&&!draft)return;
 
     const eligible = mailState.accounts.filter((account) => {
       if(account.provider === "imap")return account.sendEnabled === true && account.status === "active";
@@ -1416,30 +1460,97 @@
       }
       help.textContent=notes.join(" ")||"发送前请核对发件账户、收件人和引用内容。";
     }
+    if(draft){
+      form.querySelector("h2").textContent="编辑草稿";
+      select.value=draft.accountId;
+      if(!select.value)select.value="";
+      for(const name of ["to","subject","body"])form.elements[name].value=draft[name];
+      if(draft.accountId&&!select.value)help.textContent="原账户不可发信，请重新选择。";
+    }
+    const save=element("button","ih-button ih-button-quiet","保存草稿");
+    save.type="button";
+    const copy=element("button","ih-button ih-button-quiet","另存副本");
+    copy.type="button";copy.hidden=true;
+    const actions=form.querySelector(".ih-dialog-actions");
+    actions.prepend(save,copy);actions.style.flexWrap="wrap";
+    const notice=element("p","ih-muted");
+    notice.setAttribute("role","status");actions.before(notice);
+    const values=()=>Object.fromEntries(new FormData(form));
+    let saved=JSON.stringify(values()),timer,pending=null,busy=false;
+    const dirty=()=>saved!==JSON.stringify(values());
+    async function persist(asCopy=false){
+      clearTimeout(timer);
+      if(pending)await pending;
+      if(!dialog.isConnected)throw Error("编辑窗口已关闭");
+      const payload=values(),snapshot=JSON.stringify(payload);
+      if(!asCopy&&draft&&snapshot===saved)return;
+      const existing=asCopy?null:draft;
+      notice.textContent="正在保存草稿…";
+      pending=request(existing?draftUrl+"/"+encodeURIComponent(existing.id):draftUrl,{
+        method:existing?"PUT":"POST",body:JSON.stringify({...payload,revision:existing?.revision})
+      }).then(result=>{
+        draft=result;saved=snapshot;copy.hidden=true;
+        notice.textContent=dirty()?"有未保存修改":"草稿已保存 · "+new Date(result.updatedAt).toLocaleTimeString();
+      }).catch(error=>{
+        notice.textContent=error.message;
+        if(existing)copy.hidden=false;
+        throw error;
+      }).finally(()=>{pending=null;});
+      return pending;
+    }
+    function changed(){
+      clearTimeout(timer);
+      notice.textContent="有未保存修改";
+      timer=setTimeout(()=>{if(!busy&&dialog.isConnected&&dirty())persist().catch(()=>{});},1800);
+    }
+    form.addEventListener("input",changed);
+    async function finishSave(asCopy){
+      if(busy)return;
+      busy=true;
+      try{
+        await persist(asCopy);
+        if(!dirty())close();
+      }catch{}finally{busy=false;}
+    }
+    save.onclick=()=>finishSave(false);
+    copy.onclick=()=>finishSave(true);
+    if(!featureOn("sending"))form.querySelector('[type="submit"]').disabled=true;
     dialog.append(form);
     document.body.append(dialog);
     const close = () => {
+      clearTimeout(timer);
       dialog.close();
       dialog.remove();
     };
-    form.querySelector(".ih-dialog-close").onclick = close;
-    form.querySelector(".ih-compose-cancel").onclick = close;
+    function dismiss(){
+      if(busy||pending)return;
+      if(dirty()&&!confirm("仍有未保存的修改，放弃这些修改并关闭？"))return;
+      close();
+    }
+    form.querySelector(".ih-dialog-close").onclick = dismiss;
+    form.querySelector(".ih-compose-cancel").onclick = dismiss;
     form.onsubmit = async (event) => {
       event.preventDefault();
       const submit = form.querySelector('[type="submit"]');
-      if(submit.disabled||!dialog.isConnected)return;
-      if(source){
+      if(busy||submit.disabled||!dialog.isConnected||!featureOn("sending"))return;
+      if(source||mode==="draft"){
         const sender=eligible.find(a=>a.id===select.value);
         if(!sender||!singleAddress(form.elements.to.value)){help.textContent="请核对发件账户与唯一收件人";return;}
         if(!confirm("确认从 "+sender.username+" 发往 "+form.elements.to.value+"？请检查主题和正文中的敏感内容。"))return;
       }
+      busy=true;clearTimeout(timer);
+      form.inert=true;
       submit.disabled = true;
       submit.textContent = "正在发送…";
       try {
-        const values = new FormData(form);
+        if(pending)await pending;
+        if(draft&&dirty())await persist();
+        if(!dialog.isConnected)return;
+        const outgoing=values();
+        if(draft)Object.assign(outgoing,{draftId:draft.id,revision:draft.revision});
         const result = await request("/api/mails/send", {
           method: "POST",
-          body: JSON.stringify(Object.fromEntries(values)),
+          body: JSON.stringify(outgoing),
         });
         if (result.mail) {
           ++mailRequestSequence;
@@ -1456,13 +1567,14 @@
         alert(result.message || "邮件已发送");
       } catch (error) {
         form.querySelector(".ih-dialog-help").textContent = error.message;
+        busy=false;form.inert=false;
         submit.disabled = false;
         submit.textContent = "发送邮件";
       }
     };
     dialog.addEventListener("cancel", (event) => {
       event.preventDefault();
-      close();
+      dismiss();
     });
     dialog.showModal();
     if(source){
