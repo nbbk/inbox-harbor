@@ -1783,7 +1783,7 @@
         const label=element("span","",(link.mailSubject||"邮件")+" · "+date+" · "+status+" · 已访问 "+(link.access_count||0)+" / "+(link.max_accesses||"不限"));
         label.style.overflowWrap="anywhere";
         const revoke=element("button","ih-button ih-button-quiet","撤销");
-        revoke.disabled=status!=="有效";
+        revoke.disabled=!!link.revokedAt;
         revoke.onclick=async()=>{
           revoke.disabled=true;
           try{await request("/api/share-links/"+encodeURIComponent(link.id)+"/revoke",{method:"POST"});refreshShares();}
