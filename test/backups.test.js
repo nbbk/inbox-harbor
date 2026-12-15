@@ -138,8 +138,35 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
     }
     assert.equal(db.prepare("SELECT value FROM instance_settings WHERE key='backup_schedule'").get(),undefined);
   }finally{db.close();}
-  bytes[50]^=1;fs.writeFileSync(file,bytes);
-  await call(mine,'POST',prefix+'/verify',{},500);
-  await call(mine,'POST',prefix+'/preview',{},500);
-  assert.ok(!fs.readdirSync(folder).some(n=>n.startsWith('.stage-')));
+  const changed=Buffer.from(bytes);changed[50]^=1;
+  const badHeader=Buffer.from(bytes);badHeader[0]^=1;
+  const tag=Buffer.from(bytes);tag[tag.length-1]^=1;
+  for(const [corruptBytes,code] of [[changed,'AUTH'],[badHeader,'FORMAT'],[tag,'AUTH'],[bytes.subarray(0,40),'FORMAT']]){
+    fs.writeFileSync(file,corruptBytes);
+    const result=await (await call(mine,'POST',prefix+'/verify',{},500)).json();
+    assert.equal(result.stage,'verify');
+    assert.equal(result.code,code);
+    const error=await (await call(mine,'POST',prefix+'/preview',{},500)).json();
+    assert.equal(error.code,code);
+    const state=await get();
+    assert.equal(state.busy,false);
+    assert.equal(state.failures[0].code,code);
+    for(const secret of [dir,'owner@example.com',__storage.key.toString('hex'),id]){
+      assert.ok(!JSON.stringify([result,error,state.failures]).includes(secret));
+    }
+    assert.deepEqual(fs.readFileSync(file),corruptBytes);
+    assert.ok(!fs.readdirSync(folder).some(n=>n.startsWith('.stage-')));
+  }
+  assert.equal((await get()).failures.length,5);
+  fs.writeFileSync(file,bytes);
+  assert.deepEqual((await (await call(mine,'POST',prefix+'/verify',{})).json()).summary,summary);
+  assert.equal((await get()).failures.length,5);
+});
+
+test('backup errors allowlist only stage and safe reason',()=>{
+  const {classify,describe}=require('../backup-diagnostics');
+  for(const [input,code] of [[{errcode:5},'BUSY'],[{errcode:262},'BUSY'],[{code:'ENOSPC'},'SPACE'],[{code:'EROFS'},'ACCESS'],[{code:'EIO'},'IO'],[Error('private-path'),'UNKNOWN']]){
+    assert.equal(classify(input,'snapshot'),code);
+  }
+  assert.deepEqual(describe('private-path','private-key'),describe('worker','UNKNOWN'));
 });
