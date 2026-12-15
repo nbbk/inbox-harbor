@@ -120,6 +120,7 @@ const pushServices=require('./push-services');
 pushServices.register(app,authService);
 const features=require("./features").registerFeatures(app,authService);
 registerBrandingRoutes(app, authService);
+require("./quota-groups").register(app,authService);
 require("./version-check").registerVersion(app,storage);
 const syncPolicy=require("./system-sync");
 const syncControl=syncPolicy.registerSync(app,authService);
@@ -2055,7 +2056,7 @@ app.put("/api/v1/notifications", (req, res) => {
     const shareLinkDays = Math.min(365, Math.max(1, Number(req.body.shareLinkDays) || 30));
     // Keep service-bound rows when an older client or disabled service hides the card.
     for(const old of previous)if(pushServices.supports(old.type)&&!channels.some(c=>c.type===old.type))channels.push(old);
-    const quota = storage.db.prepare('SELECT notification_limit FROM quotas WHERE user_id=?').get(req.user.id)?.notification_limit;
+    const quota = authService.quota(req.user.id).notification_limit;
     const used=rows=>rows.filter(c=>!pushServices.supports(c.type)||availablePushChannel(c)&&(c.enabled||Object.keys(c.config||{}).length)).length;
     if (Number.isInteger(quota) && quota >= 0 && used(channels)>Math.max(quota,used(previous))) throw new Error('已达到当前账户配额');
     storage.db.exec('BEGIN IMMEDIATE');
