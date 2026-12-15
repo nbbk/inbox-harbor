@@ -50,6 +50,10 @@ test("TOTP enrollment, password gate, replay rejection and recovery",async()=>{
     assert.deepEqual(results.map(r=>r.status).sort(),[200,401]);
     const next=results.find(r=>r.ok).headers.get("set-cookie").split(";")[0];
     assert.equal((await setup("disable",code(bytes,step+1),next)).status,400);
+    for(const otp of [undefined,"invalid",code(bytes,step+1)]){
+      const attempt=await call("recovery/regenerate",{currentPassword:password,otp},next);
+      assert.equal(attempt.status,400);
+    }
     const reset=code=>call("recovery/reset",{email,code,newPassword:"replacement safe password"});
     assert.equal((await reset(user.recoveryCodes[0])).status,400);
     assert.equal((await reset(recoveryCodes[0])).status,200);
