@@ -2012,7 +2012,7 @@
   function notifications() {
     const s = element("section", "ih-page");
     s.id = "ih-notifications";
-    s.innerHTML = '<div class="ih-section-head"><div><h2>通知渠道</h2><p class="ih-section-copy">配置推送渠道与共享阅读规则。</p><p id="ih-notification-policy"></p></div></div><div class="ih-layout"><div><section class="ih-share-settings" aria-labelledby="ih-share-title"><div class="ih-share-icon" aria-hidden="true">🔗</div><div class="ih-share-copy"><h3 id="ih-share-title">共享阅读链接</h3><p>通知中的“查看邮件”链接免登录、只读，过期后自动失效。</p></div><label class="ih-share-field" for="ih-share-days"><span>有效期</span><span class="ih-share-input"><input id="ih-share-days" type="number" min="1" max="365" value="30" inputmode="numeric" aria-label="查看链接有效期（天）" aria-describedby="ih-share-hint"><b>天</b></span><small id="ih-share-hint">1–365 天，默认 30 天</small></label></section><div class="ih-channels" id="ih-channel-list"></div><div class="ih-save-row"><button id="ih-save" class="ih-button">保存通知设置</button><span>保存后对新生成的链接生效</span></div></div><aside class="ih-card ih-guide" id="ih-channel-guide"><p>选择一个渠道</p><h3>配置说明</h3><p>所有渠道只推送摘要与免登录只读链接；凭据不会回显。</p></aside></div><section class="ih-card ih-notification-rules"><div class="ih-section-head"><div><h3>通知规则与免打扰</h3><p class="ih-section-copy">规则按账户、发件人和关键词同时满足；发件人和关键词按包含文字匹配，不区分大小写。没有启用规则时使用所有启用渠道；多条规则命中同一邮件时，同一渠道只投递一次。</p></div><button id="ih-rules-save" class="ih-button">保存规则</button></div><div id="ih-rules-list"></div><button id="ih-rules-add" type="button" class="ih-button ih-button-quiet">添加规则</button><fieldset class="ih-quiet-hours"><legend>免打扰时段</legend><label><input id="ih-quiet-enabled" type="checkbox"> 启用</label><label>开始 <input id="ih-quiet-start" type="time"></label><label>结束 <input id="ih-quiet-end" type="time"></label><label>时区 <input id="ih-quiet-timezone" placeholder="Asia/Shanghai"></label></fieldset><p class="ih-section-copy">免打扰期间保存待发通知，结束后自动投递；开始与结束相同表示不静音。渠道测试会立即发送，不受规则和免打扰限制。</p><label class="ih-field-label">重复通知抑制（分钟）<input id="ih-dedupe-minutes" type="number" min="0" max="60" value="0"></label><p class="ih-section-copy">0 表示关闭。相同邮箱、发件人、主题和验证码在同一渠道成功投递后，窗口内不再重复通知；不同邮件正文不会合并。</p><p id="ih-rules-status" role="status" class="ih-section-copy"></p><button id="ih-rules-reload" type="button" class="ih-button ih-button-quiet">重新加载已保存规则</button></section><section class="ih-card ih-delivery-history"><div class="ih-section-head"><div><h3>通知历史</h3><p class="ih-section-copy">仅展示当前账户的投递状态，不包含凭据。</p></div><button id="ih-history-refresh" class="ih-button ih-button-quiet">刷新历史</button></div><div id="ih-delivery-history" class="ih-simple-list">正在加载…</div></section>';
+    s.innerHTML = '<div class="ih-section-head"><div><h2>通知渠道</h2><p class="ih-section-copy">配置推送渠道与共享阅读规则。</p><p id="ih-notification-policy"></p></div></div><div class="ih-layout"><div><section class="ih-share-settings" aria-labelledby="ih-share-title"><div class="ih-share-icon" aria-hidden="true">🔗</div><div class="ih-share-copy"><h3 id="ih-share-title">共享阅读链接</h3><p>默认仅提醒。仅选择带链接的渠道才会自动分享全文。改回仅提醒不会撤销旧链接，请到个人中心撤销。</p></div><label class="ih-share-field" for="ih-share-days"><span>有效期</span><span class="ih-share-input"><input id="ih-share-days" type="number" min="1" max="365" value="30" inputmode="numeric" aria-label="查看链接有效期（天）" aria-describedby="ih-share-hint"><b>天</b></span><small id="ih-share-hint">1–365 天，默认 30 天</small></label></section><div class="ih-channels" id="ih-channel-list"></div><div class="ih-save-row"><button id="ih-save" class="ih-button">保存通知设置</button><span>保存后对新生成的链接生效</span></div></div><aside class="ih-card ih-guide" id="ih-channel-guide"><p>选择一个渠道</p><h3>配置说明</h3><p>每个渠道可单独设置通知内容。仅提醒不附邮件详情，凭据不会回显。</p></aside></div><section class="ih-card ih-notification-rules"><div class="ih-section-head"><div><h3>通知规则与免打扰</h3><p class="ih-section-copy">规则按账户、发件人和关键词同时满足；发件人和关键词按包含文字匹配，不区分大小写。没有启用规则时使用所有启用渠道；多条规则命中同一邮件时，同一渠道只投递一次。</p></div><button id="ih-rules-save" class="ih-button">保存规则</button></div><div id="ih-rules-list"></div><button id="ih-rules-add" type="button" class="ih-button ih-button-quiet">添加规则</button><fieldset class="ih-quiet-hours"><legend>免打扰时段</legend><label><input id="ih-quiet-enabled" type="checkbox"> 启用</label><label>开始 <input id="ih-quiet-start" type="time"></label><label>结束 <input id="ih-quiet-end" type="time"></label><label>时区 <input id="ih-quiet-timezone" placeholder="Asia/Shanghai"></label></fieldset><p class="ih-section-copy">免打扰期间保存待发通知，结束后自动投递；开始与结束相同表示不静音。渠道测试会立即发送，不受规则和免打扰限制。</p><label class="ih-field-label">重复通知抑制（分钟）<input id="ih-dedupe-minutes" type="number" min="0" max="60" value="0"></label><p class="ih-section-copy">0 表示关闭。相同邮箱、发件人、主题和验证码在同一渠道成功投递后，窗口内不再重复通知；不同邮件正文不会合并。</p><p id="ih-rules-status" role="status" class="ih-section-copy"></p><button id="ih-rules-reload" type="button" class="ih-button ih-button-quiet">重新加载已保存规则</button></section><section class="ih-card ih-delivery-history"><div class="ih-section-head"><div><h3>通知历史</h3><p class="ih-section-copy">仅展示当前账户的投递状态，不包含凭据。</p></div><button id="ih-history-refresh" class="ih-button ih-button-quiet">刷新历史</button></div><div id="ih-delivery-history" class="ih-simple-list">正在加载…</div></section>';
     installRulePreview(s.querySelector(".ih-notification-rules"));
     const historyControls = element("div","ih-history-controls");
     const historyState = document.createElement("select"); historyState.id="ih-history-state"; historyState.setAttribute("aria-label","通知状态");
@@ -2663,7 +2663,17 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         catch(error) { status.textContent=error.message; status.className="ih-inline-feedback error"; }
         finally { test.disabled=false; test.textContent="测试"; if(test.isConnected)loadNotificationHistory(1); }
       };
-      card.append(top, fields);
+      const privacy=element("label","ih-field-label","通知内容");
+      const mode=element("select","ih-disclosure");
+      mode.setAttribute("aria-label",meta.name+" 通知内容");
+      for(const [key,label] of [["private","仅提醒（默认）"],["summary","邮件摘要"],["link","邮件摘要与免登录全文链接"]])mode.append(new Option(label,key));
+      mode.value=saved?.disclosure||"private";
+      const hint=element("small","ih-muted");
+      const explain=()=>{hint.textContent=mode.value==="private"?"仅显示站点名称、新邮件提示和登录入口。":mode.value==="link"?"链接持有者可免登录查看全文。全站暂停分享时仅发送摘要。":"包含账户、发件人、时间、主题和最多 240 字摘要，可能含验证码。";};
+      mode.onchange=explain;explain();
+      privacy.append(mode,hint);
+      privacy.onclick=e=>e.stopPropagation();
+      card.append(top, fields,privacy);
       card.onclick = () => {
         const guide = document.getElementById("ih-channel-guide");
         guide.textContent = "";
@@ -2702,12 +2712,19 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       id: config.channels.find((c) => c.type === card.dataset.type)?.id,
       type: card.dataset.type,
       enabled: card.querySelector(".ih-channel-top input").checked,
+      disclosure:card.querySelector(".ih-disclosure").value||"private",
       config: Object.fromEntries(
         [...card.querySelectorAll(".ih-field input")]
           .filter((x) => x.value)
           .map((x) => [x.dataset.key, x.value]),
       ),
     }));
+    const exposed=channels.filter(c=>c.disclosure!=="private");
+    if(exposed.length){
+      const names=exposed.map(c=>catalog[c.type].name+"（"+(c.disclosure==="link"?"摘要及免登录全文链接":"摘要")+"）").join("、");
+      if(!confirm("以下渠道将收到邮件信息，包括待重试通知："+names+"。账户、发件人、主题及摘要可能包含验证码。免登录链接持有者可查看全文。确认保存？"))return;
+      for(const channel of exposed)channel.confirmDisclosure=true;
+    }
     try {
       await request("/api/v1/notifications", {
         method: "PUT",
