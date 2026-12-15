@@ -1,0 +1,84 @@
+'use strict';
+const fs=require('node:fs');
+const path=require('node:path');
+const crypto=require('node:crypto');
+const {pipeline}=require('node:stream/promises');
+const {DatabaseSync,backup}=require('node:sqlite');
+const {parentPort,workerData,isMainThread}=require('node:worker_threads');
+
+function cipher(header,key,open){
+  if(header.toString('hex',0,4)!=='49484231'||key.length!==32)throw Error('Invalid archive');
+  const sub=crypto.hkdfSync('sha256',key,header.subarray(4,20),'InboxHarbor snapshot v1',32);
+  const ctx=(open?crypto.createDecipheriv:crypto.createCipheriv)('aes-256-gcm',sub,header.subarray(20));
+  ctx.setAAD(header);
+  return ctx;
+}
+function space(dir,size){
+  const stat=fs.statfsSync(dir);
+  if(stat.bavail*stat.bsize<size+32*1024*1024)throw Error('Insufficient space');
+}
+async function unpack(file,target,key){
+  const size=fs.lstatSync(file).size;
+  if(size<=48||!fs.lstatSync(file).isFile())throw Error('Invalid file');
+  space(path.dirname(target),size);
+  const header=Buffer.alloc(32),tag=Buffer.alloc(16);
+  const fd=fs.openSync(file,'r');
+  try{
+    if(fs.readSync(fd,header,0,32,0)!==32||fs.readSync(fd,tag,0,16,size-16)!==16)throw Error('Truncated');
+  }finally{fs.closeSync(fd);}
+  const decrypt=cipher(header,key,true);
+  decrypt.setAuthTag(tag);
+  await pipeline(fs.createReadStream(file,{start:32,end:size-17}),decrypt,
+    fs.createWriteStream(target,{flags:'wx',mode:0o600}));
+  const db=new DatabaseSync(target,{readOnly:true});
+  try{
+    if(db.prepare('PRAGMA quick_check').get().quick_check!=='ok'||db.prepare('PRAGMA foreign_key_check').get())throw Error('Invalid DB');
+    return {...db.prepare('SELECT (SELECT count(*) FROM users) users,(SELECT count(*) FROM mail_accounts) accounts,(SELECT count(*) FROM mail_messages) messages').get()};
+  }finally{db.close();}
+}
+async function run({dir,file,key,source}){
+  const tmp=fs.mkdtempSync(path.join(dir,'.stage-'));
+  try{
+    const check=path.join(tmp,'check.db');
+    if(!source)return await unpack(file,check,key);
+    const plain=path.join(tmp,'snapshot.db'),out=path.join(tmp,'encrypted');
+    const db=new DatabaseSync(source,{readOnly:true});
+    try{
+      space(dir,2*db.prepare('PRAGMA page_size').get().page_size*db.prepare('PRAGMA page_count').get().page_count);
+      await backup(db,plain,{rate:128});
+    }finally{db.close();}
+    const header=Buffer.concat([Buffer.from('IHB1'),crypto.randomBytes(28)]);
+    const encrypt=cipher(header,key,false);
+    fs.writeFileSync(out,header,{flag:'wx',mode:0o600});
+    await pipeline(fs.createReadStream(plain),encrypt,fs.createWriteStream(out,{flags:'a'}));
+    fs.appendFileSync(out,encrypt.getAuthTag(),{flush:true});
+    fs.unlinkSync(plain);
+    const summary=await unpack(out,check,key);
+    fs.renameSync(out,file);
+    if(process.platform!=='win32'){
+      const fd=fs.openSync(dir,'r');
+      try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+    }
+    return summary;
+  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+}
+async function restore(file,dir,key){
+  fs.mkdirSync(dir,{mode:0o700});
+  try{
+    const target=path.join(dir,'inboxharbor.db');
+    const summary=await unpack(file,target,key);
+    const db=new DatabaseSync(target);
+    try{
+      db.exec("BEGIN;DELETE FROM sessions;DELETE FROM invitations;DELETE FROM share_links;DELETE FROM recovery_codes;DELETE FROM instance_settings WHERE key='backup_schedule';COMMIT;");
+    }finally{db.close();}
+    return summary;
+  }catch(e){fs.rmSync(dir,{recursive:true,force:true});throw e;}
+}
+if(!isMainThread&&workerData?.snapshotJob){
+  run(workerData).then(summary=>parentPort.postMessage(summary)).catch(()=>{process.exitCode=1;});
+}else if(require.main===module){
+  const [file,dir,keyPath]=process.argv.slice(2);
+  Promise.resolve().then(()=>restore(file,dir,keyPath?fs.readFileSync(keyPath):require('./storage').decodeMasterKey(process.env.INBOXHARBOR_MASTER_KEY)))
+    .then(console.log).catch(()=>{console.error('恢复失败，请检查备份、原主密钥、磁盘空间和目标目录（必须不存在）');process.exitCode=1;});
+}
+module.exports={restore};
