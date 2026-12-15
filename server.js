@@ -3004,15 +3004,28 @@ app.post("/api/mails/clear", (req,res)=>{
 });
 
 // Polling and manual fetches share the per-account single-flight guard.
+const imapIdle=require("./imap-idle").createIdle({validate:checkedImap});
+syncControl.metrics.imapIdle=imapIdle.stats;
+function refreshIdle(){
+  if(!syncControl.watching())return imapIdle.stop();
+  try{
+    const rows=storage.db.prepare("SELECT a.id,a.user_id,a.address,a.payload FROM mail_accounts a JOIN users u ON u.id=a.user_id WHERE a.provider='imap' AND u.enabled=1").all();
+    imapIdle.reconcile(rows.map(r=>({userId:r.user_id,account:{...storage.decrypt(r.payload),id:r.id,username:r.address,provider:"imap"}})),Math.min(8,syncControl.settings().concurrency));
+  }catch{imapIdle.stop();}
+}
+const idleTimer=setInterval(refreshIdle,5000).unref();
+const wake=a=>syncControl.watching()&&imapIdle.due(a);
 const runBackgroundPoll=()=>syncPolicy.poll(syncControl,{
+  wake,
   list:()=>listAllAccountsWithUser(storage),
   sync:async(userId,id)=>{
     // A queued mailbox may have been paused, removed, disabled or fetched manually.
     const current=storage.db.prepare("SELECT a.payload FROM mail_accounts a JOIN users u ON u.id=a.user_id WHERE a.user_id=? AND a.id=? AND u.enabled=1").get(userId,id);
     const a=current&&storage.decrypt(current.payload);
-    if(!a||a.needsSetup||a.readEnabled===false||a.syncEnabled===false||
-       (a.nextSyncAt&&Date.parse(a.nextSyncAt)>Date.now()))
+    if(!syncControl.settings().enabled||!a||a.needsSetup||a.readEnabled===false||a.syncEnabled===false||
+       (a.nextSyncAt&&Date.parse(a.nextSyncAt)>Date.now()&&!wake({...a,id})))
       return {stale:true,notifiableMails:[]};
+    imapIdle.consume(id);
     return syncAndPersistAccount(userId,id);
   },
   notify:pushTenantNotifications,
@@ -3042,7 +3055,7 @@ let shuttingDown = false;
 function shutdown(server, done = () => {}) {
   if (shuttingDown) return done();
   shuttingDown = true;
-  browserAlerts.stop();retention.stop();
+  clearInterval(idleTimer);imapIdle.stop();clearInterval(backgroundPollTimer);browserAlerts.stop();retention.stop();
   const pendingBackup=Promise.all([backupControl.stop(),outbox.stop()]);
   let finished=false;
   const finish = async () => { if(finished)return;finished=true;clearInterval(backgroundPollTimer);if(pendingBackup)await pendingBackup; try { mailPager.clear();searchIndex.close();storage.close(); } finally { try { instanceLock?.release(); } finally { activeServer=null; done(); } } };
@@ -3052,4 +3065,4 @@ function shutdown(server, done = () => {}) {
   server.close(() => { clearTimeout(timer); finish(); });
 }
 if(require.main===module)startServer();
-module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__retention:retention,__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,__sendOnce:sendOnce,__outbox:outbox,__backups:backupControl,closeStorage:()=>{browserAlerts.stop();retention.stop();backupControl.stop();clearInterval(backgroundPollTimer);mailPager.clear();searchIndex.close();storage.close();instanceLock?.release();}};
+module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__retention:retention,__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,__sendOnce:sendOnce,__outbox:outbox,__backups:backupControl,closeStorage:()=>{clearInterval(idleTimer);imapIdle.stop();clearInterval(backgroundPollTimer);browserAlerts.stop();retention.stop();backupControl.stop();clearInterval(backgroundPollTimer);mailPager.clear();searchIndex.close();storage.close();instanceLock?.release();}};
