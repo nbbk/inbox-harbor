@@ -25,7 +25,7 @@ function registerBackups(app,storage,auth){
     const action='backup.'+kind;
     active=new Promise((resolve,reject)=>{
       const worker=new Worker(require.resolve('./snapshot'),{workerData:{
-        snapshotJob:true,dir,file:path.join(dir,id),key:storage.key,source:existing?null:storage.dbPath
+        snapshotJob:true,preview:kind==='preview'?storage.dbPath:null,dir,file:path.join(dir,id),key:storage.key,source:existing?null:storage.dbPath
       }});
       let summary;
       worker.once('message',result=>{summary=result;});
@@ -40,7 +40,7 @@ function registerBackups(app,storage,auth){
         }
       }
       auth.audit(actor,action,'instance',id);
-      return {success:true,id,summary};
+      return kind==='preview'?{success:true,id,...summary}:{success:true,id,summary};
     }).catch(error=>{
       auth.audit(actor,action+'.failed','instance',id);
       throw error;
@@ -71,6 +71,7 @@ function registerBackups(app,storage,auth){
     res.json({success:true});
   }));
   app.post(url,route(async(req,res)=>res.json(await job(req.user,'manual'))));
+  app.post(url+'/:id/preview',route(async(req,res)=>res.json(await job(req.user,'preview',req.params.id))));
   app.post(url+'/:id/verify',route(async(req,res)=>res.json(await job(req.user,'verify',req.params.id))));
   app.get(url+'/:id/download',route((req,res)=>{
     const id=req.params.id;
