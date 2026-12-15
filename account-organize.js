@@ -1,0 +1,52 @@
+"use strict";
+const {UserRepository}=require("./repository");
+const limits={groupName:40,remark:120};
+function clean(value,max){
+  if(typeof value!=="string" || /[\u0000-\u001f\u007f]/.test(value) || [...value].length>max) throw Error();
+  return value.trim();
+}
+function normalize(body){
+  const {ids,changes}=body;
+  if(!Array.isArray(ids)||!ids.length||ids.length>100||new Set(ids).size!==ids.length||
+    ids.some(id=>typeof id!=="string"||!id.trim()||id.length>100)) throw Error();
+  if(!changes||typeof changes!=="object"||Array.isArray(changes)||!Object.keys(changes).length) throw Error();
+  const patch={};
+  for(const [key,value] of Object.entries(changes)){
+    if(Object.hasOwn(limits,key)) patch[key]=clean(value,limits[key]);
+    else if(key==="tags"&&Array.isArray(value)&&value.length<=10)
+      patch.tags=[...new Set(value.map(v=>clean(v,24)).filter(Boolean))];
+    else if(key==="sortOrder"&&Number.isInteger(value)&&value>=0&&value<=9999) patch.sortOrder=value;
+    else if(["pinned","syncEnabled"].includes(key)&&typeof value==="boolean") patch[key]=value;
+    else throw Error();
+  }
+  return {ids,patch};
+}
+function registerOrganize(app,storage,auth){
+  app.put("/api/accounts/organize",(req,res)=>{
+    let input;
+    try {input=normalize(req.body);}
+    catch {return res.status(400).json({success:false,message:"请选择 1–100 个不同邮箱，并检查备注、标签和排序值。"});}
+    const {ids,patch}=input;
+    const repo=new UserRepository(storage,req.user.id);
+    storage.db.exec("BEGIN IMMEDIATE");
+    try {
+      const rows=ids.map(id=>repo.get("accounts",id));
+      if(rows.some(row=>!row)){
+        storage.db.exec("ROLLBACK");
+        return res.status(404).json({success:false,message:"部分账户不存在，未修改任何邮箱。请刷新后重试。"});
+      }
+      for(const row of rows){
+        const next={...row.payload,...patch};
+        if(patch.syncEnabled===true && row.payload.syncEnabled===false) next.nextSyncAt=null;
+        if(!repo.updateIfUnchanged("accounts",row.id,next,{},row.updated_at)) throw Error();
+      }
+      auth.audit(req.user,"accounts.organized","mail_account",null,{count:ids.length,fields:Object.keys(patch)});
+      storage.db.exec("COMMIT");
+    } catch {
+      storage.db.exec("ROLLBACK");
+      return res.status(409).json({success:false,message:"更改未保存，请刷新账户后重试。"});
+    }
+    res.json({success:true,count:ids.length});
+  });
+}
+module.exports={registerOrganize,normalize};
