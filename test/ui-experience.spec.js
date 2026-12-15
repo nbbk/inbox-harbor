@@ -1512,3 +1512,15 @@ test('privacy screen covers the viewport, survives reload and preserves dialogs'
   await expect(page.getByLabel('切到后台自动遮挡')).toHaveValue('on');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
+
+test('switching accounts removes covered OAuth input before showing login',async({page})=>{
+  await unlock(page);
+  await page.locator('.ih-nav [data-page=accounts]').click();
+  await page.locator('#ih-add').click();
+  await page.locator('dialog[open] textarea[name=emails]').fill('private@example.com');
+  await page.keyboard.press('Alt+Shift+h');
+  await expect(page.locator('#ih-privacy-screen')).toBeVisible();
+  await page.evaluate(()=>window.dispatchEvent(new StorageEvent('storage',{key:'inboxharbor.active-user',newValue:'another'})));
+  await expect(page.getByPlaceholder('邮箱地址')).toBeVisible();
+  await expect(page.locator('dialog textarea[name=emails],#ih-privacy-screen')).toHaveCount(0);
+});
