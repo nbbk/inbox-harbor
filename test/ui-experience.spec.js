@@ -391,3 +391,38 @@ test("Owner updates sync settings, refreshes metrics without losing edits and un
   await panel.getByText("撤销上次修改").click();
   await expect(concurrency).toHaveValue(previous);
 });
+
+test('Owner loads diagnostics on demand and exports a JSON report in memory',async({page})=>{
+  let reads=0;
+  const isRead=req=>req.method()==='GET' && new URL(req.url()).pathname==='/api/v1/system/diagnostics';
+  page.on('request',req=>{if(isRead(req))reads++;});
+  await unlock(page);
+  await page.locator('[data-page="admin"]').first().click();
+  const panel=page.locator('#ih-diagnostics');
+  await expect(panel).toBeVisible();
+  expect(reads).toBe(0);
+  const loaded=page.waitForResponse(res=>isRead(res.request()));
+  await panel.getByRole('button',{name:'读取运行状态',exact:true}).click();
+  const res=await loaded;
+  expect(res.ok()).toBe(true);
+  for(const label of ['数据库','可用空间','邮箱账户'])await expect(panel).toContainText(label);
+  expect(reads).toBe(1);
+  await page.evaluate(()=>{
+    const create=URL.createObjectURL.bind(URL),blobs=new Map();
+    URL.createObjectURL=blob=>{const url=create(blob);blobs.set(url,blob);return url;};
+    const click=HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click=function(){
+      if(!this.hasAttribute('download'))return click.call(this);
+      const blob=blobs.get(this.href);
+      window.report={name:this.download,body:blob.text()};
+    };
+  });
+  await panel.getByRole('button',{name:'下载诊断报告',exact:true}).click();
+  const report=await page.evaluate(async()=>({name:window.report.name,body:await window.report.body}));
+  expect(report.name.endsWith('.json')).toBe(true);
+  expect(JSON.parse(report.body)).toEqual((await res.json()).report);
+  expect(report.body).not.toContain('qa-owner@example.com');
+  expect(report.body).not.toContain(token);
+  await page.setViewportSize({width:390,height:844});
+  expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+});
