@@ -35,7 +35,11 @@ test('Owner sync settings enforce access, optimistic revision, reset and undo',a
   }
   assert.deepEqual(await call(mine),{values:defaults,revision:0,canUndo:false});
   for(const idleMaxSeconds of [-1,59,3601,"120",true])await call(mine,{...save,idleMaxSeconds},400);
-  const saved=await call(mine,{...save,idleMaxSeconds:300});
+  const readWatch=async()=> (await (await fetch(base+'/api/v1/system/sync',{headers:{cookie:mine}})).json()).imapIdleEnabled;
+  assert.equal(await readWatch(),false);
+  await call(mine,{...save,imapIdleEnabled:'yes'},400);
+  const saved=await call(mine,{...save,idleMaxSeconds:300,imapIdleEnabled:true});
+  assert.equal(await readWatch(),true);
   const idle=async()=> (await (await fetch(base+'/api/v1/system/sync',{headers:{cookie:mine}})).json()).idleMaxSeconds;
   assert.equal(await idle(),300);
   assert.deepEqual(saved,{values,revision:1,canUndo:true});
@@ -43,10 +47,11 @@ test('Owner sync settings enforce access, optimistic revision, reset and undo',a
   await call(mine,{action:'undo',revision:0},409);
   assert.deepEqual(await call(mine),saved);
   const reset=await call(mine,{action:'reset',revision:saved.revision});
-  assert.equal(await idle(),0);
+  assert.equal(await idle(),0);assert.equal(await readWatch(),false);
   assert.deepEqual(reset,{values:defaults,revision:2,canUndo:true});
   const restored=await call(mine,{action:'undo',revision:reset.revision});
   assert.equal(await idle(),300);
+  assert.equal(await readWatch(),true);
   assert.deepEqual(restored,{values,revision:3,canUndo:false});
   await call(mine,{action:'undo',revision:3},409);
   assert.deepEqual(await call(mine),restored);
@@ -129,4 +134,44 @@ test('adaptive schedule uses only complete empty fetches and preserves retry and
   assert.equal(tick({mails:[]},0),60);
   a.pollIntervalSeconds=900;
   assert.equal(tick(),900);
+});
+
+test("IDLE is bounded, read-only, coalesced and falls back to polling",async()=>{
+  const {EventEmitter}=require("node:events");
+  const {createIdle}=require("../imap-idle");
+  const clients=[];
+  let now=Date.now(),supported=true;
+  class Client extends EventEmitter{
+    constructor(options){super();clients.push(this);this.options=options;this.capabilities=new Set(supported?["IDLE"]:[]);}
+    async connect(){}
+    async mailboxOpen(path,opts){this.opened={path,opts};}
+    idle(){return new Promise(resolve=>this.finish=resolve);}
+    close(){this.closed=true;this.finish?.();this.emit("close");}
+  }
+  const pool=createIdle({validate:a=>{if(a.invalid)throw Error();},resolve:async()=>({secure:true}),Client,now:()=>now});
+  const entries=["a","b","c"].map(id=>({userId:id,account:{id,username:id,password:"fixture",provider:"imap",syncStatus:"idle",lastSyncAt:new Date(now).toISOString(),nextSyncAt:new Date(now+3600000).toISOString()}}));
+  const tick=async(rows=entries)=>{pool.reconcile(rows,1);await new Promise(r=>setImmediate(r));};
+  await tick();await tick();
+  assert.equal(clients.length,1);
+  assert.deepEqual(clients[0].opened,{path:"INBOX",opts:{readOnly:true}});
+  assert.deepEqual(pool.stats,{connected:1,waiting:0,fallback:2});
+  const a=entries[0].account;
+  const signal=()=>clients[0].emit("exists",{count:2,prevCount:1});
+  signal();signal();assert.equal(pool.due(a),false);now+=5000;
+  assert.equal(pool.due({...a,syncFailures:1}),false);
+  assert.equal(pool.due({...a,syncEnabled:false}),false);
+  const calls=[];
+  const run=()=>poll({settings:()=>defaults,metrics:{active:0}},{
+    list:()=>entries,wake:pool.due,sync:async(user,id)=>{calls.push(id);pool.consume(id);return {notifiableMails:[]};},retry:async()=>{}
+  });
+  await run();await run();assert.deepEqual(calls,["a"]);
+  clients[0].emit("error",Error("offline"));signal();assert.equal(pool.due(a),false);
+  await tick();assert.equal(clients[1].options.auth.user,"b");
+  entries[1].account.syncEnabled=false;supported=false;
+  await tick();assert.equal(clients[1].closed,true);assert.equal(clients[2].closed,true);
+  await tick();assert.equal(clients.length,3);
+  a.nextSyncAt=null;await run();assert.deepEqual(calls,["a","a"]);
+  now+=31000;supported=true;await tick();assert.equal(clients.length,4);
+  a.invalid=true;await tick();assert.equal(clients[3].closed,true);
+  pool.stop();assert.ok(clients.every(c=>c.closed));
 });
