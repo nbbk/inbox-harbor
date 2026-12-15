@@ -246,6 +246,7 @@
   window.addEventListener("pagehide",autoCover);
   function lock(broadcast=true) {
     clearPrivacy();
+    clearTimeout(reminderTimer);reminderStamp=0;
     localAlerts?.stop();localAlerts=null;
     document.querySelectorAll(".ih-compose-dialog,.ih-draft-dialog,.ih-template-dialog,.ih-trash-dialog,.ih-reading-dialog").forEach(node=>node.remove());
     const leaving=currentUser?.id;
@@ -1040,8 +1041,11 @@
     privacy.title="隐藏此页面内容（Alt + Shift + H）";
     privacy.onclick=coverPrivacy;
     head.append(who,privacy,logout);
+    const banner=element("button","ih-button ih-button-quiet");
+    banner.id="ih-reminder-banner";banner.hidden=true;
+    banner.setAttribute("aria-live","polite");banner.onclick=()=>showReminders();
     main.append(
-      head,
+      head,banner,
       overview(),
       workbench(),
       codeCenter(),
@@ -1239,6 +1243,104 @@
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
   }
+  const reminderPath="/api/v1/reminders";
+  let reminderTimer,reminderStamp=0;
+  function updateReminders(data){
+    if(!currentUser||!Number.isFinite(data?.serverTime)||data.serverTime<reminderStamp)return;
+    reminderStamp=data.serverTime;
+    clearTimeout(reminderTimer);
+    const label=data.due?"到期提醒 "+data.due:"我的提醒"+(data.total?" "+data.total:"");
+    for(const b of root.querySelectorAll(".ih-reminder-open"))b.textContent=label;
+    const banner=document.getElementById("ih-reminder-banner");
+    if(banner){
+      banner.hidden=!data.due;
+      banner.textContent=data.due?data.due+" 封邮件已到提醒时间，点击处理":"";
+    }
+    const delay=data.next?Math.max(1000,data.next-data.serverTime):300000;
+    reminderTimer=setTimeout(checkReminders,Math.min(delay,300000));
+  }
+  async function checkReminders(){
+    if(!currentUser||document.hidden)return;
+    const epoch=sessionEpoch;
+    try{updateReminders(await request(reminderPath+"/summary"));}
+    catch{if(epoch===sessionEpoch&&currentUser)reminderTimer=setTimeout(checkReminders,60000);}
+  }
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden&&reminderStamp)checkReminders();});
+  function reminderButton(){
+    const b=element("button","ih-button ih-button-quiet ih-reminder-open","我的提醒");
+    b.onclick=()=>showReminders();
+    return b;
+  }
+  function showReminders(mail){
+    const dialog=element("dialog","ih-dialog"),box=element("section","ih-dialog-card");
+    dialog.id="ih-reminders";
+    const head=element("div","ih-dialog-head"),close=element("button","ih-dialog-close","×");
+    close.setAttribute("aria-label","关闭提醒");close.onclick=()=>dialog.close();
+    head.append(element("h2","",mail?"稍后提醒":"我的提醒"),close);
+    const status=element("p","ih-muted"),list=element("div","ih-simple-list");
+    status.setAttribute("role","status");
+    box.append(head,element("p","ih-muted","站内提醒，使用设备本地时间。关闭页面后下次进入可查看逾期项。移入回收站会取消提醒。"),status,list);
+    dialog.append(box);root.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();
+    let busy=false,offset=0;
+    function action(label,fn){
+      const b=element("button","ih-button ih-button-quiet",label);
+      b.onclick=async()=>{
+        if(busy)return;
+        busy=true;b.disabled=true;
+        try{await fn();}catch(e){status.textContent=e.message;}
+        finally{busy=false;b.disabled=false;}
+      };
+      return b;
+    }
+    async function change(item,dueAt){
+      const data=await request(reminderPath+"/"+encodeURIComponent(item.mailId),{method:dueAt===undefined?"DELETE":"PUT",body:JSON.stringify({revision:item.revision,dueAt})});
+      updateReminders(data);
+      if(!dialog.open)return;
+      if(mail)dialog.close();else await load();
+    }
+    function editor(item){
+      const wrap=element("div","ih-board-row"),time=element("input");
+      time.type="datetime-local";time.setAttribute("aria-label","自定义提醒时间");time.style.maxWidth="100%";
+      const date=new Date(item.dueAt||Date.now()+offset+3600000);
+      time.value=new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+      for(const [label,minutes] of [["15 分钟后",15],["1 小时后",60],["24 小时后",1440]])
+        wrap.append(action(label,()=>change(item,Date.now()+offset+minutes*60000)));
+      wrap.append(time,action("按指定时间提醒",()=>{
+        if(!time.value||!time.validity.valid)throw Error("请选择有效的提醒时间");
+        return change(item,new Date(time.value).getTime());
+      }));
+      return wrap;
+    }
+    async function load(){
+      status.textContent="正在读取…";
+      const data=await request(reminderPath);
+      if(!dialog.open)return;
+      updateReminders(data);offset=data.serverTime-Date.now();
+      list.replaceChildren();
+      const items=mail?[data.items.find(i=>i.mailId===mail.id)||{mailId:mail.id,subject:mail.subject,revision:0}]:data.items;
+      status.textContent=mail?"请选择提醒时间":(items.length?"已到期 "+data.due+" · 共 "+items.length+" 条":"暂无提醒");
+      for(const item of items){
+        const row=element("section","ih-card"),bar=element("div","ih-board-row");
+        row.style.overflowWrap="anywhere";
+        row.append(element("strong","",item.subject||"无主题"));
+        if(item.dueAt){
+          row.append(element("p","ih-muted",(item.dueAt<=data.serverTime?"已到期 · ":"待提醒 · ")+new Date(item.dueAt).toLocaleString()+" "+(item.account||"")));
+          if(!mail){
+            bar.append(action("查看邮件",async()=>{
+              const value=await request(reminderPath+"/"+encodeURIComponent(item.mailId)+"/mail");
+              if(dialog.open){dialog.close();openReading(value);}
+            }));
+            const details=element("details");
+            details.append(element("summary","","稍后再提醒"),editor(item));row.append(details);
+          }
+          bar.append(action(mail?"取消提醒":"完成",()=>change(item)));
+        }
+        if(mail)row.append(editor(item));
+        row.append(bar);list.append(row);
+      }
+    }
+    load().catch(e=>status.textContent=e.message);
+  }
   function workbench() {
     const panel = element("section","ih-page");
     panel.id = "ih-workbench";
@@ -1341,6 +1443,7 @@
       } catch (error) { alert(error.message); }
       finally { button.disabled = false; button.textContent = "刷新列表"; }
     };
+    s.querySelector("#ih-trash").before(reminderButton());
     s.querySelector("#ih-trash").onclick=openTrash;
     s.querySelector("#ih-trash-selected").onclick=()=>moveToTrash([...mailState.selectedIds]);
     s.querySelector("#ih-outbox").onclick=openOutbox;
@@ -1576,6 +1679,7 @@
       const result = await request(`/api/mails?${params}`,auto?{signal:AbortSignal.timeout(15000)}:{});
       if (sequence !== mailRequestSequence || !currentUser) return;
       if(auto&&(generation!==refreshGeneration||!mayRefresh()||revision!==previous.revision))return;
+      if(result.reminders)updateReminders(result.reminders);
       const next=result.mails||[];
       const pos=resume||(keep?position():null);
       if(auto&&pos?.id&&!next.some(m=>m.id===pos.id)){
@@ -1797,6 +1901,7 @@
   function addReadingTools(reader,mail){
     const {bar,make}=readingControls();
     make("独立阅读","独立阅读",()=>openReading(mail));
+    make("稍后提醒","稍后提醒",()=>showReminders(mail));
     const ownerAccount=allAccounts.find(a=>a.username===mail.account);
     if(ownerAccount&&mail.direction!=="sent")make("记录别名与网站","关联网站",()=>aliasDirectory(ownerAccount,mail));
     if(featureOn("sharing"))make("限时分享","限时分享",()=>shareMail(mail));
@@ -2029,7 +2134,7 @@
     return mailMutation(trashUrl+"/"+action,{method:"POST",body:JSON.stringify({ids,confirm:action==="purge"})});
   }
   async function moveToTrash(ids,single=false){
-    if(batchBusy||!ids.length||!confirm("将 "+ids.length+" 封邮件移至本站回收站？已有分享链接将失效。仅删除 InboxHarbor 本地副本，不会删除 Gmail / Microsoft 等原邮箱中的邮件，也不会更改原邮箱标签。"))return;
+    if(batchBusy||!ids.length||!confirm("将 "+ids.length+" 封邮件移至本站回收站？已有分享链接将失效，提醒将取消。仅删除 InboxHarbor 本地副本，不会删除 Gmail / Microsoft 等原邮箱中的邮件，也不会更改原邮箱标签。"))return;
     const epoch=sessionEpoch;
     batchBusy=true;renderBatchToolbar(mailState.mails);
     try{
