@@ -1063,3 +1063,30 @@ test("owner edits plain text announcements and dismisses a single revision",asyn
   await expect(banner).toBeHidden();
   await expect(editor.getByRole("status")).toHaveText("暂无公告");
 });
+
+test("Owner assigns per-member limits and reopens quota groups",async({page})=>{
+  let value={revision:0,groups:[],users:[{id:"member",email:"member@example.com"}]};
+  await page.route("**/api/v1/quota-groups",route=>{
+    if(route.request().method()==="PUT"){
+      const data=route.request().postDataJSON();
+      value={...value,groups:data.groups,revision:data.revision+1};
+    }
+    return route.fulfill({json:value});
+  });
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="admin"]').click();
+  const box=page.locator("#ih-quota-groups");
+  await box.getByText("加载配额组",{exact:true}).click();
+  await box.getByText("新增配额组").click();
+  await box.getByLabel("组名",{exact:true}).fill("标准组");
+  await box.getByLabel("每人邮箱上限").fill("0");
+  await box.getByRole("combobox").selectOption({label:"标准组"});
+  await box.getByText("保存配额组").click();
+  await expect(box.getByRole("status")).toContainText("立即生效");
+  expect(value.groups).toEqual([{name:"标准组",accounts:0,notifications:null,members:["member"]}]);
+  await page.reload();
+  await page.setViewportSize({width:390,height:844});
+  await box.getByText("加载配额组",{exact:true}).click();
+  await expect(box.getByRole("combobox")).toHaveValue("0");
+  await expect(box.getByLabel("每人邮箱上限")).toHaveValue("0");
+});

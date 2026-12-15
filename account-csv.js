@@ -35,7 +35,7 @@ function parseCsv(csv){
 function plan(storage,userId,records,servers,enabled=()=>true){
   const addresses=storage.db.prepare("SELECT address FROM mail_accounts WHERE user_id=?").all(userId);
   const seen=new Set(addresses.map(row=>row.address.toLowerCase()));
-  const limit=storage.db.prepare("SELECT mail_account_limit n FROM quotas WHERE user_id=?").get(userId)?.n;
+  const limit=require("./quota-groups").effective(storage.db,userId).mail_account_limit;
   let free=Number.isInteger(limit)&&limit>=0 ? Math.max(0,limit-addresses.length):Infinity;
   return records.map(({line,fields})=>{
     const error=message=>({line,state:"error",message});

@@ -2468,7 +2468,91 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');danger.id='ih-delete-account';danger.type='button';s.append(danger);}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});alert('密码已更新，请重新登录');lock();}catch(error){alert(error.message);}};
     s.querySelector('#ih-logout-all').onclick=async()=>{await request('/api/auth/logout-all',{method:'POST'});lock();}; return s;
   }
-  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(featurePanel(),versionPanel(),diagnosticsPanel(),backupPanel(),davPanel(),syncPanel(),pushSettings(),imapSettings(),brandingSettings(),legalSettings(),Object.assign(element("section","ih-card"),{id:"ih-notice-editor"}));return s;}
+  function quotaGroups(){
+    const section=element("section","ih-card");
+    section.id="ih-quota-groups";
+    const body=element("div"), status=element("p","ih-muted");
+    status.setAttribute("role","status");
+    const reload=element("button","ih-button ih-button-quiet","加载配额组");
+    section.append(element("h2","","用户组配额"),element("p","ih-section-copy","每人可加入一个组。每人独立限额，个人和组取较小值，空白不限，0 禁止新增。降低上限保留已有数据。移出组后只受个人配额限制。"),reload,status,body);
+    const url="/api/v1/quota-groups";
+    let data;
+    function draw(){
+      body.replaceChildren();
+      const form=element("form");
+      for(const [i,g] of data.groups.entries()){
+        const row=element("div","ih-board-row");
+        for(const [key,title] of [["name","组名"],["accounts","每人邮箱上限"],["notifications","每人通知渠道上限"]]){
+          const label=element("label","ih-field-label",title);
+          const field=element("input");
+          field.value=g[key]??"";
+          if(key==="name"){
+            field.required=true;field.maxLength=40;
+          }else{
+            field.type="number";field.min=0;field.max=100000;field.placeholder="不限";
+          }
+          field.oninput=()=>{
+            g[key]=key==="name"?field.value:field.value===""?null:Number(field.value);
+            if(key==="name")for(const select of form.querySelectorAll("select"))select.options[i+1].text=field.value||"未命名组";
+          };
+          label.append(field);row.append(label);
+        }
+        const remove=element("button","ih-button ih-button-quiet","移除组");
+        remove.type="button";
+        remove.onclick=()=>{
+          if(g.members.length&&!confirm("移除组后成员将恢复个人配额，确定继续？"))return;
+          data.groups.splice(i,1);draw();status.textContent="修改尚未保存";
+        };
+        row.append(remove);form.append(row);
+      }
+      const add=element("button","ih-button ih-button-quiet","新增配额组");
+      add.type="button";
+      add.disabled=data.groups.length>=100;
+      add.onclick=()=>{
+        data.groups.push({name:"",accounts:null,notifications:null,members:[]});
+        draw();status.textContent="修改尚未保存";
+        body.querySelector("form").querySelectorAll("input")[3*(data.groups.length-1)].focus();
+      };
+      form.append(add);
+      const users=element("div","ih-board-row");
+      for(const user of data.users){
+        const label=element("label","ih-field-label",user.email);
+        label.style.overflowWrap="anywhere";
+        const select=element("select");
+        select.setAttribute("aria-label",user.email+" 的配额组");
+        select.append(new Option("未分组",""));
+        for(const [i,g] of data.groups.entries()){
+          select.append(new Option(g.name||"未命名组",String(i)));
+          if(g.members.includes(user.id))select.value=String(i);
+        }
+        select.onchange=()=>{
+          for(const g of data.groups)g.members=g.members.filter(id=>id!==user.id);
+          if(select.value!=="")data.groups[Number(select.value)].members.push(user.id);
+        };
+        label.append(select);users.append(label);
+      }
+      const save=element("button","ih-button","保存配额组");
+      save.type="submit";
+      form.oninput=()=>{status.textContent="修改尚未保存";};
+      form.onsubmit=e=>{e.preventDefault();sync(true);};
+      form.append(users,save);body.append(form);
+    }
+    async function sync(write){
+      reload.disabled=true;body.inert=true;
+      status.textContent=write?"正在保存…":"正在加载…";
+      try{
+        const result=await request(url,write?{method:"PUT",body:JSON.stringify({revision:data.revision,groups:data.groups})}:{cache:"no-store"});
+        if(!section.isConnected)return;
+        data=write?{...result,users:data.users}:result;
+        draw();reload.textContent="重新加载配额组";
+        status.textContent=write?"配额组已保存，立即生效":"已加载，重新加载会放弃未保存的修改";
+      }catch(error){status.textContent=error.message||"操作失败";}
+      finally{reload.disabled=false;body.inert=false;}
+    }
+    reload.onclick=()=>sync(false);
+    return section;
+  }
+  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(featurePanel(),quotaGroups(),versionPanel(),diagnosticsPanel(),backupPanel(),davPanel(),syncPanel(),pushSettings(),imapSettings(),brandingSettings(),legalSettings(),Object.assign(element("section","ih-card"),{id:"ih-notice-editor"}));return s;}
   function brandingSettings() {
     const section = element("section", "ih-card ih-branding-settings");
     section.append(element("h2", "", "站点品牌"), element("p", "ih-section-copy", "站点名称会显示在登录页、侧边栏和浏览器标题中。名称支持 1–60 个 Unicode 字符；留空恢复默认名称。"));

@@ -20,7 +20,7 @@ function loadTenantState(storage, userId) {
   return { repo, accounts, mails, channels, rules, tombstones };
 }
 function enforceQuota(storage, userId, kind) {
-  const quota = storage.db.prepare('SELECT mail_account_limit, notification_limit FROM quotas WHERE user_id=?').get(userId) || {};
+  const quota = require("./quota-groups").effective(storage.db,userId);
   const table = kind === 'accounts' ? 'mail_accounts' : 'notification_channels';
   const limit = kind === 'accounts' ? quota.mail_account_limit : quota.notification_limit;
   if (Number.isInteger(limit) && limit >= 0 && storage.db.prepare(`SELECT count(*) AS count FROM ${table} WHERE user_id=?`).get(userId).count >= limit) throw new Error('已达到当前账户配额');

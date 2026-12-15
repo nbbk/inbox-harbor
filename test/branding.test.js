@@ -23,6 +23,43 @@ test('only owner changes branding; public endpoint survives restart and reset us
     assert.equal((await call('/api/v1/branding',{method:'PUT',body:JSON.stringify({logoDataUrl:png})})).status,401);
     const login = async email => (await call('/api/auth/login',{method:'POST',body:JSON.stringify({email,password:'branding safe password'})})).headers.get('set-cookie').split(';')[0];
     const admin = await login('brand-admin@example.com'), cookie = await login('brand-owner@example.com');
+    {
+      const url='/api/v1/quota-groups',email='quota-user@example.com';
+      await __auth.acceptInvitation(__auth.createInvitation(owner,email,'user'),email,'branding safe password');
+      const user=__auth.db.prepare('SELECT * FROM users WHERE email=?').get(email);
+      const member='inboxharbor_session='+__auth.createSession(user);
+      const read=session=>call(url,{headers:{cookie:session}});
+      const put=(session,revision,groups)=>call(url,{method:'PUT',headers:{cookie:session},body:JSON.stringify({revision,groups})});
+      const group={name:'标准组',accounts:0,notifications:0,members:[user.id]};
+      assert.equal((await call(url)).status,401);
+      for(const session of [admin,member]){
+        assert.equal((await read(session)).status,403);
+        assert.equal((await put(session,0,[group])).status,403);
+      }
+      __auth.setQuota(owner,user.id,{maxAccounts:1,maxNotificationChannels:2});
+      assert.equal((await put(cookie,0,[group])).status,200);
+      assert.equal((await put(cookie,0,[])).status,409);
+      assert.equal((await put(cookie,1,[group,{...group,name:'重复成员组'}])).status,400);
+      for(const patch of [{accounts:-1},{notifications:0.5},{members:[owner.id]}])
+        assert.equal((await put(cookie,1,[{...group,...patch}])).status,400);
+      assert.deepEqual((await (await read(cookie)).json()).groups,[group]);
+      const add=username=>call('/api/accounts/add',{method:'POST',headers:{cookie:member},body:JSON.stringify({username,provider:'google'})});
+      assert.match((await (await add('first@gmail.com')).json()).message,/配额/);
+      const preview=require('../account-csv').plan({db:__auth.db},user.id,[{line:2,fields:['first@gmail.com','google','','','']}],{});
+      assert.match(preview[0].message,/配额/);
+      const result=await call('/api/v1/notifications',{method:'PUT',headers:{cookie:member},body:JSON.stringify({channels:[{type:'telegram',enabled:true,config:{token:'t',chatId:'1'}}]})});
+      assert.match((await result.json()).message,/配额/);
+      assert.equal((await put(cookie,1,[{...group,accounts:4,notifications:null}])).status,200);
+      assert.equal(__auth.quota(user.id).notification_limit,2);
+      assert.equal((await add('first@gmail.com')).status,200);
+      assert.match((await (await add('second@gmail.com')).json()).message,/配额/);
+      assert.equal((await put(cookie,2,[group])).status,200);
+      assert.equal((await (await add('first@gmail.com')).json()).existing,true);
+      await __auth.deleteOwnAccount(user.id,'branding safe password');
+      const after=await (await read(cookie)).json();
+      assert.deepEqual(after.groups[0].members,[]);
+      assert.equal((await put(cookie,after.revision,[])).status,200);
+    }
     const notice = '/api/v1/notice';
     const publish = (session,text,revision) => call(notice,{method:'PUT',headers:{cookie:session},body:JSON.stringify({text,revision})});
     assert.equal((await call(notice)).status,401);
