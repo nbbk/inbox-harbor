@@ -367,3 +367,27 @@ test('code center masks on entry, reload and exit; clipboard only on demand', as
   await expect(list).toContainText("Example Mail");
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
 });
+
+test("Owner updates sync settings, refreshes metrics without losing edits and undoes",async({page})=>{
+  await unlock(page);
+  await page.locator('[data-page="admin"]').first().click();
+  const panel=page.locator("#ih-sync-settings");
+  const concurrency=panel.locator('[name=concurrency]');
+  await expect(concurrency).toBeEnabled();
+  const previous=await concurrency.inputValue();
+  const next=previous==="2"?"3":"2";
+  await concurrency.fill(next);
+  await panel.getByText("保存同步设置").click();
+  await expect(panel.getByRole("status")).toContainText("已保存");
+  await page.reload();
+  await expect(concurrency).toHaveValue(next);
+  await concurrency.fill("7");
+  const refresh=page.waitForResponse(r=>r.url().endsWith("/api/v1/system/sync"));
+  await panel.getByText("刷新运行状态").click();
+  await refresh;
+  await expect(concurrency).toBeEnabled();
+  await expect(concurrency).toHaveValue("7");
+  page.once("dialog",d=>d.accept());
+  await panel.getByText("撤销上次修改").click();
+  await expect(concurrency).toHaveValue(previous);
+});
