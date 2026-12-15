@@ -116,6 +116,8 @@ app.use(express.static(path.join(__dirname, "public")));
 const DATA_FILE = path.join(DATA_DIR, "data.json");
 const storage = new Storage(DATA_DIR);
 authService = new AuthService(storage);
+const pushServices=require('./push-services');
+pushServices.register(app,authService);
 const features=require("./features").registerFeatures(app,authService);
 registerBrandingRoutes(app, authService);
 require("./version-check").registerVersion(app,storage);
@@ -390,7 +392,7 @@ async function pushTenantNotifications(events, deps = {}) {
           // Earlier channels may have awaited network I/O. Resolve consent again.
           const row=tenant.repo.get('channels',channel.id);
           if(!row?.payload?.enabled||row.type!==channel.type)throw Error('Channel unavailable');
-          const current={...row.payload,id:row.id,type:row.type};
+          const current=pushServices.resolve(authService,{...row.payload,id:row.id,type:row.type});
           const {disclosure,notificationInput}=require('./notifications');
           validateChannelPolicy(current,user.role);
           const share=disclosure(current)==='link'&&features.enabled("sharing")&&
@@ -1911,6 +1913,7 @@ app.get("/api/v1/notifications", (req, res) => {
   res.json({
     success: true,
     catalog: CHANNELS,
+    pushServices:pushServices.read(authService),
     configuration: publicConfig({ includeFullBody: true, shareLinkDays, channels: tenant.channels }),
   });
 });
@@ -2030,18 +2033,23 @@ app.put("/api/v1/notifications", (req, res) => {
       const old = previous.find(
         (item) => item.id === channel.id || item.type === channel.type,
       );
+      if(old&&old.type!==channel.type)throw Error('渠道类型已变更');
       const disclosure=channel.disclosure??'private';
       if(!['private','summary','link'].includes(disclosure))throw Error('通知内容选项无效');
       if(disclosure!=='private'&&channel.confirmDisclosure!==true)throw Error('请确认向该渠道公开邮件信息');
+      const bound=pushServices.supports(channel.type)?pushServices.bind(authService,channel,old):null;
       return validateChannelPolicy({
+        ...(bound?{serviceId:bound.serviceId}:{}),
         disclosure,
         id: old?.id || channel.id || `${channel.type}_${Date.now()}_${index}`,
         type: channel.type,
         enabled: channel.enabled === true,
-        config: { ...(old?.config || {}), ...(channel.config || {}) },
+        config: bound?bound.config:{ ...(old?.config || {}), ...(channel.config || {}) },
       }, req.user.role);
     });
     const shareLinkDays = Math.min(365, Math.max(1, Number(req.body.shareLinkDays) || 30));
+    // Keep service-bound rows when an older client or disabled service hides the card.
+    for(const old of previous)if(pushServices.supports(old.type)&&!channels.some(c=>c.type===old.type))channels.push(old);
     const quota = storage.db.prepare('SELECT notification_limit FROM quotas WHERE user_id=?').get(req.user.id)?.notification_limit;
     const additions = channels.filter((channel) => !previous.some((old) => old.id === channel.id)).length;
     if (Number.isInteger(quota) && quota >= 0 && previous.length + additions > quota) throw new Error('已达到当前账户配额');
@@ -2074,7 +2082,10 @@ app.post("/api/v1/notifications/:type/test", async (req, res) => {
     config: { ...(saved?.config || {}), ...(req.body.config || {}) },
   };
   try {
-    const validatedChannel = validateChannelPolicy(channel, req.user.role);
+    const candidate=pushServices.supports(type)?pushServices.resolve(authService,pushServices.bind(authService,{
+      type,enabled:true,serviceId:req.body.serviceId,config:req.body.config
+    },saved)):channel;
+    const validatedChannel = validateChannelPolicy(candidate, req.user.role);
     await send(
       validatedChannel,
       messageFor({
