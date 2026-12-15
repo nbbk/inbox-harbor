@@ -51,6 +51,13 @@ for(const role of ["user","admin"])for(const width of [1440,390]){
   await expect(page.locator("#ih-site-help")).toContainText("本地支持说明");
   await expect(page.locator("#ih-guide")).not.toContainText("运维专属内容");
   await expect(page.locator("#ih-help-editor")).toHaveCount(0);
+  if(width===390){
+    await page.getByRole("button",{name:"全部页面"}).click();
+    const menu=page.getByRole("dialog",{name:"全部页面"});
+    await expect(menu.getByRole("button",{name:"连接器设置"})).toHaveCount(0);
+    await expect(menu.getByRole("button",{name:"管理后台"})).toHaveCount(role==="admin"?1:0);
+    await menu.getByText("关闭导航").click();
+  }
   expect(settingsRequests).toBe(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
   if(role==="user")await page.screenshot({path:"test-results/member-help-"+width+".png",fullPage:true});
