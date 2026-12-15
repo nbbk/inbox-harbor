@@ -142,7 +142,7 @@
     if(currentUser&&(event.key===null||event.key==="inboxharbor.active-user")&&event.newValue!==currentUser.id)lock(false);
   });
   function lock(broadcast=true) {
-    document.querySelectorAll(".ih-compose-dialog,.ih-draft-dialog,.ih-template-dialog").forEach(node=>node.remove());
+    document.querySelectorAll(".ih-compose-dialog,.ih-draft-dialog,.ih-template-dialog,.ih-trash-dialog").forEach(node=>node.remove());
     const leaving=currentUser?.id;
     stopRefresh();mailLoading=0;
     try{if(currentUser)sessionStorage.removeItem(readingKey());}catch{}
@@ -923,7 +923,7 @@
   function overview() {
     const s = element("section", "ih-page active");
     s.id = "ih-overview";
-    s.innerHTML = `<div class="ih-mail-head"><div><h1>邮件中心</h1><p>聚合查看所有账户的重要邮件与验证码。</p></div><div class="ih-mail-head-actions"><label class="ih-muted">自动刷新 <select id="ih-auto-refresh" aria-label="自动刷新间隔"><option value="0">关闭</option><option value="30">30 秒</option><option value="60">1 分钟</option><option value="120">2 分钟</option><option value="300">5 分钟</option></select></label><span id="ih-mail-summary">0 封邮件</span><button id="ih-mail-refresh" class="ih-button ih-button-quiet">刷新列表</button><button id="ih-drafts" class="ih-button ih-button-quiet">草稿箱</button><button id="ih-compose" class="ih-button">写邮件</button></div></div>
+    s.innerHTML = `<div class="ih-mail-head"><div><h1>邮件中心</h1><p>聚合查看所有账户的重要邮件与验证码。</p></div><div class="ih-mail-head-actions"><label class="ih-muted">自动刷新 <select id="ih-auto-refresh" aria-label="自动刷新间隔"><option value="0">关闭</option><option value="30">30 秒</option><option value="60">1 分钟</option><option value="120">2 分钟</option><option value="300">5 分钟</option></select></label><span id="ih-mail-summary">0 封邮件</span><button id="ih-mail-refresh" class="ih-button ih-button-quiet">刷新列表</button><button id="ih-trash" class="ih-button ih-button-quiet">回收站</button><button id="ih-drafts" class="ih-button ih-button-quiet">草稿箱</button><button id="ih-compose" class="ih-button">写邮件</button></div></div>
       <div role="status" id="ih-refresh-notice" class="ih-muted"></div><div class="ih-mail-categories" id="ih-mail-categories" aria-label="邮件分类"></div>
       <div class="ih-mail-tools">
         <label class="ih-mail-search"><span>搜索</span><input id="ih-mail-search" placeholder="搜索主题、发件人或正文"></label>
@@ -935,7 +935,7 @@
         <label><span>收藏</span><select id="ih-mail-starred"><option value="">全部</option><option value="true">仅收藏</option><option value="false">未收藏</option></select></label>
         <button id="ih-mail-reset" class="ih-button ih-button-quiet" type="button">重置筛选</button>
       </div>
-      <div class="ih-batch-toolbar" id="ih-mail-batch" aria-live="polite"><label><input id="ih-mail-select-page" type="checkbox"> 选择当前页</label><span id="ih-mail-selected-count">已选择 0 封</span><button data-batch-state="isRead:true" type="button" disabled>标记已读</button><button data-batch-state="isRead:false" type="button" disabled>标记未读</button><button data-batch-state="isStarred:true" type="button" disabled>收藏</button><button data-batch-state="isStarred:false" type="button" disabled>取消收藏</button><small>站内状态只影响本站，不会同步到邮箱服务商。</small></div>
+      <div id="ih-trash-undo" aria-live="polite"></div><div class="ih-batch-toolbar" id="ih-mail-batch" aria-live="polite"><label><input id="ih-mail-select-page" type="checkbox"> 选择当前页</label><span id="ih-mail-selected-count">已选择 0 封</span><button data-batch-state="isRead:true" type="button" disabled>标记已读</button><button data-batch-state="isRead:false" type="button" disabled>标记未读</button><button data-batch-state="isStarred:true" type="button" disabled>收藏</button><button data-batch-state="isStarred:false" type="button" disabled>取消收藏</button><button type="button" id="ih-trash-selected" disabled>移入回收站</button><small>站内状态只影响本站，不会同步到邮箱服务商。</small></div>
       <div class="ih-mail-workspace"><div class="ih-mail-list" id="ih-mail-list"></div><article class="ih-mail-reader" id="ih-mail-reader"><div class="ih-mail-empty"><b>选择一封邮件</b><span>正文会在这里清晰呈现。</span></div></article></div><div class="ih-mail-pager" id="ih-mail-pager"></div>`;
     const interval=s.querySelector("#ih-auto-refresh");
     interval.value=String(mailState.interval);
@@ -950,6 +950,8 @@
       } catch (error) { alert(error.message); }
       finally { button.disabled = false; button.textContent = "刷新列表"; }
     };
+    s.querySelector("#ih-trash").onclick=openTrash;
+    s.querySelector("#ih-trash-selected").onclick=()=>moveToTrash([...mailState.selectedIds]);
     s.querySelector("#ih-drafts").onclick=openDrafts;
     s.querySelector("#ih-compose").onclick = ()=>openCompose();
     const scheduleFilter = () => { ++mailRequestSequence; mailState.selectedIds = []; renderBatchToolbar(mailState.mails); writePreferences(); clearTimeout(mailState.searchTimer); mailState.searchTimer = setTimeout(() => loadMailPage(1), 250); };
@@ -1035,6 +1037,8 @@
     const pageIds = filtered.map(mail => mail.id);
     const select = document.getElementById("ih-mail-select-page");
     if (select) { select.checked = pageIds.length > 0 && pageIds.every(id => selected.has(id)); select.indeterminate = pageIds.some(id => selected.has(id)) && !select.checked; }
+    const trashButton=document.getElementById("ih-trash-selected");
+    if(trashButton)trashButton.disabled=batchBusy||!selected.size;
     const count = document.getElementById("ih-mail-selected-count"); if (count) count.textContent = `已选择 ${selected.size} 封`;
     document.querySelectorAll("#ih-mail-batch [data-batch-state]").forEach(button => { button.disabled = batchBusy || selected.size === 0; });
   }
@@ -1319,22 +1323,93 @@
     }
   }
 
-  async function deleteMail(mail) {
-    if (!confirm(`确定从本地归档删除“${mail.subject || "无主题"}”吗？\n此操作仅删除 InboxHarbor 本地副本，不会删除 Gmail / Microsoft 等原邮箱中的邮件，也不会更改原邮箱标签。`)) return;
-    try {
-      await mailMutation(`/api/mails/${encodeURIComponent(mail.id)}`, {
-        method: "DELETE",
-      });
-      mailState.mails = mailState.mails.filter((item) => item.id !== mail.id);
-      mailState.facets[mail.category] = Math.max(0, (mailState.facets[mail.category] || 1) - 1);
-      if (mail.direction !== "sent")
-        mailState.facets["全部"] = Math.max(0, (mailState.facets["全部"] || 1) - 1);
-      mailState.selectedId = "";
-      renderMailCenter();
-    } catch (error) {
-      alert(error.message);
-    }
+  const trashUrl="/api/v1/trash";
+  async function trashAction(action,ids){
+    return mailMutation(trashUrl+"/"+action,{method:"POST",body:JSON.stringify({ids,confirm:action==="purge"})});
   }
+  async function moveToTrash(ids){
+    if(batchBusy||!ids.length||!confirm("将 "+ids.length+" 封邮件移至本站回收站？已有分享链接将失效，原邮箱不受影响。"))return;
+    const epoch=sessionEpoch;
+    batchBusy=true;renderBatchToolbar(mailState.mails);
+    try{
+      await trashAction("move",ids);
+      mailState.selectedIds=[];
+      const banner=document.getElementById("ih-trash-undo");
+      if(!banner)return;
+      const undo=element("button","ih-button ih-button-quiet","撤销移入");
+      undo.type="button";
+      banner.replaceChildren(element("span","","已移入回收站 "+ids.length+" 封 "),undo);
+      undo.onclick=async()=>{
+        undo.disabled=true;
+        try{
+          await trashAction("restore",ids);
+          banner.replaceChildren(element("span","","已恢复，原分享链接保持失效"));
+          await loadMailPage(mailState.page,"manual");
+        }catch(error){banner.textContent=error.message;}
+      };
+      await loadMailPage(mailState.page,"manual");
+    }catch(error){if(epoch===sessionEpoch)alert(error.message);}
+    finally{if(epoch===sessionEpoch){batchBusy=false;renderBatchToolbar(mailState.mails);}}
+  }
+  function openTrash(){
+    const dialog=element("dialog","ih-dialog ih-trash-dialog"),box=element("section","ih-dialog-card");
+    const head=element("div","ih-dialog-head"),close=element("button","ih-dialog-close","×");
+    close.setAttribute("aria-label","关闭回收站");
+    close.onclick=()=>dialog.close();
+    head.append(element("h2","","回收站"),close);
+    const list=element("div","ih-simple-list"),status=element("p","ih-muted","正在读取…"),bar=element("div","ih-org-bar");
+    status.setAttribute("role","status");
+    const prev=element("button","ih-button ih-button-quiet","上一页"),next=element("button","ih-button ih-button-quiet","下一页");
+    const all=element("input","");all.type="checkbox";all.setAttribute("aria-label","选择本页回收站邮件");
+    const restore=element("button","ih-button","恢复所选"),purge=element("button","ih-button ih-button-danger","永久删除所选");
+    bar.append(all,element("span","","本页"),restore,purge,prev,next);
+    box.append(head,element("p","ih-muted","仅限本站归档，不自动清空。恢复不会重新开启旧分享或补发通知。"),status,bar,list);
+    dialog.append(box);document.body.append(dialog);
+    dialog.onclose=()=>dialog.remove();
+    dialog.showModal();
+    let page=1;
+    const checks=()=>Array.from(list.querySelectorAll("input"));
+    function selected(){
+      const ids=checks().filter(x=>x.checked).map(x=>x.value);
+      restore.disabled=purge.disabled=!ids.length;
+      all.checked=!!ids.length&&ids.length===checks().length;all.indeterminate=!!ids.length&&!all.checked;
+      return ids;
+    }
+    all.onchange=()=>{for(const check of checks())check.checked=all.checked;selected();};
+    async function loadTrash(number){
+      box.inert=true;
+      try{
+        const data=await request(trashUrl+"?page="+number);
+        page=data.page;
+        status.textContent=data.total?"共 "+data.total+" 封 · 第 "+page+" / "+data.pages+" 页":"回收站为空";
+        list.replaceChildren();
+        for(const item of data.items){
+          const row=element("label","ih-draft-row"),check=element("input","");
+          check.type="checkbox";check.value=item.id;check.onchange=selected;
+          row.style.cssText="display:block;padding:12px 0;overflow-wrap:anywhere;cursor:pointer";
+          row.append(check,element("strong","",item.subject||"无主题"),element("p","ih-muted", [item.account,item.sender,"移入于 "+new Date(item.removed).toLocaleString()].filter(Boolean).join(" · ")));
+          list.append(row);
+        }
+        prev.disabled=page<=1;next.disabled=page>=data.pages;all.disabled=!data.items.length;selected();
+      }catch(error){status.textContent=error.message;}
+      finally{box.inert=false;}
+    }
+    async function apply(action){
+      const ids=selected();
+      if(!ids.length||action==="purge"&&!confirm("永久删除所选 "+ids.length+" 封本站邮件？此操作不可撤销，原邮箱不受影响。"))return;
+      box.inert=true;
+      try{
+        await trashAction(action,ids);
+        document.getElementById("ih-trash-undo")?.replaceChildren();
+        if(action==="restore")await loadMailPage(mailState.page,"manual");
+        if(dialog.isConnected)await loadTrash(page);
+      }catch(error){status.textContent=error.message;}
+      finally{box.inert=false;}
+    }
+    prev.onclick=()=>loadTrash(page-1);next.onclick=()=>loadTrash(page+1);
+    restore.onclick=()=>apply("restore");purge.onclick=()=>apply("purge");loadTrash(1);
+  }
+  function deleteMail(mail){return moveToTrash([mail.id]);}
 
   function singleAddress(value){
     if(typeof value!=="string"||/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(value))return "";
