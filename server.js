@@ -26,7 +26,7 @@ const { loadTenantState, enforceQuota } = require("./tenant-state");
 const { accountHealth, safeFailure, isoTime } = require("./health-status");
 const { registerBrandingRoutes, readSiteName: brandingReadSiteName } = require("./branding");
 const readSiteName = brandingReadSiteName || ((auth) => auth.setting("branding_site_name", "InboxHarbor") || "InboxHarbor");
-const { DEFAULT_POLICY, normalizePolicy, isQuiet, quietEndsAt, matchingChannelIds, dedupeKey } = require("./notification-policy");
+const { DEFAULT_POLICY, normalizePolicy, isQuiet, quietEndsAt, explainMatches, matchingChannelIds, dedupeKey } = require("./notification-policy");
 const { UserRepository, listAllAccountsWithUser } = require("./repository");
 const { recoverInterruptedRestore } = require("./migration-service");
 const {
@@ -245,15 +245,22 @@ function mutateDedupe(userId, callback) {
     storage.db.exec('COMMIT'); return result;
   } catch (error) { storage.db.exec('ROLLBACK'); throw error; }
 }
+function deliveryDedupeKey(channelId,mail){
+  return channelId+':'+crypto.createHash('sha256').update(dedupeKey(mail)).digest('hex');
+}
+function duplicateState(prior,minutes,now){
+  if(!prior||!minutes)return null;
+  const elapsed=now-Number(prior.at||0);
+  if(prior.state==='delivered'&&elapsed<minutes*60000)return 'duplicate';
+  if(prior.state==='sending'&&elapsed<120000)return 'sending';
+  return null;
+}
 function claimDedupe(userId, key, minutes, now) {
   if (!key || !minutes) return { duplicate: false, inFlight: false };
   return mutateDedupe(userId, (entries) => {
     for (const [entryKey, entry] of Object.entries(entries)) if (!entry || now - Number(entry.at || 0) > 2 * 3600000) delete entries[entryKey];
-    const prior = entries[key];
-    if (prior && prior.state === 'delivered' && now - Number(prior.at || 0) < minutes * 60000) return { duplicate: true, inFlight: false };
-    // A concurrent send receives a durable deferred record. If the first send
-    // fails, settleDedupe reactivates it; only a successful send leaves it skipped.
-    if (prior && prior.state === 'sending' && now - Number(prior.at || 0) < 120000) return { duplicate: true, inFlight: true };
+    const reason=duplicateState(entries[key],minutes,now);
+    if(reason)return {duplicate:true,inFlight:reason==='sending'};
     const claimId = crypto.randomUUID(); entries[key] = { state: 'sending', at: now, claimId }; return { duplicate: false, inFlight: false, claimId };
   });
 }
@@ -347,9 +354,10 @@ async function pushTenantNotifications(events, deps = {}) {
     const tenant = loadTenantState(storage, userId);
     const policy = readTenantNotificationPolicy(userId, tenant);
     const directChannelId = mail.__retryChannelId;
+    const matchedIds=directChannelId?null:new Set(matchingChannelIds(policy,mail,tenant.channels));
     const candidates = directChannelId
       ? tenant.channels.filter((channel) => channel.enabled && channel.id === directChannelId)
-      : tenant.channels.filter((channel) => matchingChannelIds(policy, mail, tenant.channels).includes(channel.id));
+      : tenant.channels.filter((channel) => matchedIds.has(channel.id));
     for (const channel of candidates) {
       if(!features.enabled("notifications"))return;
       if(!storage.db.prepare('SELECT 1 FROM mail_messages WHERE user_id=? AND id=?').get(userId,mail.id))break;
@@ -360,7 +368,7 @@ async function pushTenantNotifications(events, deps = {}) {
       if (['delivered','skipped'].includes(prior.state) || Number(prior.attempts || 0) >= 3 ||
           (prior.state === 'sending' && Number(prior.claimedAt || 0) + claimTtlMs > now) ||
           (['pending','failed'].includes(prior.state) && Number(prior.nextRetryAt || 0) > now)) continue;
-      const key = policy.dedupeMinutes ? channel.id + ':' + crypto.createHash('sha256').update(dedupeKey(mail)).digest('hex') : null;
+      const key = policy.dedupeMinutes ? deliveryDedupeKey(channel.id,mail) : null;
       if (isQuiet(policy, now)) {
         deferTenantDelivery(userId, channel.id, mail, now, quietEndsAt(policy, now), 'quiet_hours', key);
         continue;
@@ -1836,6 +1844,46 @@ app.post("/api/accounts/:id/revoke", (req, res) => {
 app.get("/api/v1/notification-rules", (req, res) => {
   const tenant = loadTenantState(storage, req.user.id);
   res.json({ success: true, policy: readTenantNotificationPolicy(req.user.id, tenant), behavior: { matching: "启用规则的条件按 AND 匹配；多条命中规则合并渠道且每封邮件每渠道只投递一次。", disabledRules: "全部规则关闭时使用所有启用渠道。", quietHours: "免打扰期间创建待投递记录，结束后自动恢复。", dedupe: "仅抑制同渠道且此前投递成功的相同内容；不会合并不同邮件正文。" } });
+});
+app.post("/api/v1/notification-rules/preview",(req,res)=>{
+  res.set("Cache-Control","private, no-store");
+  if(!req.user)return res.status(401).end();
+  const repo=new UserRepository(storage,req.user.id);
+  const accounts=new Set(repo.list("accounts").map(row=>row.id));
+  const channels=repo.list("channels").map(row=>({id:row.id,enabled:row.payload.enabled}));
+  const {policy:input,sample,mailId,at}=req.body||{};
+  let policy;
+  try{
+    policy=normalizePolicy(input,{accountIds:accounts,channelIds:new Set(channels.map(c=>c.id))});
+  }catch(error){
+    return res.status(400).json({message:error instanceof TypeError?"请检查通知规则格式":error.message});
+  }
+  const now=at??Date.now();
+  if(!Number.isSafeInteger(now)||now<0||now>4102444800000)return res.status(400).json({message:"预览时间无效"});
+  let mail;
+  if(mailId!==undefined){
+    const row=typeof mailId==="string"&&repo.get("messages",mailId);
+    if(!row||row.payload.direction==="sent")return res.status(404).json({message:"当前邮件不可用"});
+    mail={...row.payload,accountId:row.account_id||row.payload.accountId};
+  }else{
+    if(!sample||typeof sample!=="object"||Array.isArray(sample)||
+      (sample.accountId&&!accounts.has(sample.accountId))||
+      Object.entries({sender:254,subject:300,content:4000}).some(([k,n])=>typeof sample[k]!=="string"||sample[k].length>n))
+      return res.status(400).json({message:"请检查模拟邮件及邮箱账户"});
+    mail={accountId:sample.accountId||null,sender:sample.sender,subject:sample.subject,content:sample.content};
+  }
+  const match=explainMatches(policy,mail,channels);
+  const quiet=isQuiet(policy,now),paused=!features.enabled("notifications");
+  let entries={};
+  if(policy.dedupeMinutes){
+    try{entries=JSON.parse(authService.setting(dedupeSettingKey(req.user.id),'{}'))||{};}catch{}
+  }
+  const outcomes=match.channelIds.map(id=>{
+    const prior=policy.dedupeMinutes&&entries[deliveryDedupeKey(id,mail)];
+    const state=paused?'paused':quiet?'quiet':duplicateState(prior?.at>now?null:prior,policy.dedupeMinutes,now)||'candidate';
+    return {id,state};
+  });
+  res.json({success:true,...match,paused,quiet,at:now,outcomes,dedupeMinutes:policy.dedupeMinutes});
 });
 app.put("/api/v1/notification-rules", (req, res) => {
   const tenant = loadTenantState(storage, req.user.id);

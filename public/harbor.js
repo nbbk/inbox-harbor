@@ -919,6 +919,7 @@
     const allowed = new Set([...root.querySelectorAll("[data-page]")].map(button => button.dataset.page));
     if (!allowed.has(page)) page = "overview";
     if(page!=="overview")rememberReading();
+    document.getElementById("ih-rule-preview")?.dispatchEvent(new Event("reset-preview"));
     if(page==="codes")codesController?.start();else codesController?.stop();
     try { sessionStorage.setItem(`inboxharbor.active-page.${currentUser.id}`, page); } catch {}
     root
@@ -2012,6 +2013,7 @@
     const s = element("section", "ih-page");
     s.id = "ih-notifications";
     s.innerHTML = '<div class="ih-section-head"><div><h2>通知渠道</h2><p class="ih-section-copy">配置推送渠道与共享阅读规则。</p><p id="ih-notification-policy"></p></div></div><div class="ih-layout"><div><section class="ih-share-settings" aria-labelledby="ih-share-title"><div class="ih-share-icon" aria-hidden="true">🔗</div><div class="ih-share-copy"><h3 id="ih-share-title">共享阅读链接</h3><p>通知中的“查看邮件”链接免登录、只读，过期后自动失效。</p></div><label class="ih-share-field" for="ih-share-days"><span>有效期</span><span class="ih-share-input"><input id="ih-share-days" type="number" min="1" max="365" value="30" inputmode="numeric" aria-label="查看链接有效期（天）" aria-describedby="ih-share-hint"><b>天</b></span><small id="ih-share-hint">1–365 天，默认 30 天</small></label></section><div class="ih-channels" id="ih-channel-list"></div><div class="ih-save-row"><button id="ih-save" class="ih-button">保存通知设置</button><span>保存后对新生成的链接生效</span></div></div><aside class="ih-card ih-guide" id="ih-channel-guide"><p>选择一个渠道</p><h3>配置说明</h3><p>所有渠道只推送摘要与免登录只读链接；凭据不会回显。</p></aside></div><section class="ih-card ih-notification-rules"><div class="ih-section-head"><div><h3>通知规则与免打扰</h3><p class="ih-section-copy">规则按账户、发件人和关键词同时满足；发件人和关键词按包含文字匹配，不区分大小写。没有启用规则时使用所有启用渠道；多条规则命中同一邮件时，同一渠道只投递一次。</p></div><button id="ih-rules-save" class="ih-button">保存规则</button></div><div id="ih-rules-list"></div><button id="ih-rules-add" type="button" class="ih-button ih-button-quiet">添加规则</button><fieldset class="ih-quiet-hours"><legend>免打扰时段</legend><label><input id="ih-quiet-enabled" type="checkbox"> 启用</label><label>开始 <input id="ih-quiet-start" type="time"></label><label>结束 <input id="ih-quiet-end" type="time"></label><label>时区 <input id="ih-quiet-timezone" placeholder="Asia/Shanghai"></label></fieldset><p class="ih-section-copy">免打扰期间保存待发通知，结束后自动投递；开始与结束相同表示不静音。渠道测试会立即发送，不受规则和免打扰限制。</p><label class="ih-field-label">重复通知抑制（分钟）<input id="ih-dedupe-minutes" type="number" min="0" max="60" value="0"></label><p class="ih-section-copy">0 表示关闭。相同邮箱、发件人、主题和验证码在同一渠道成功投递后，窗口内不再重复通知；不同邮件正文不会合并。</p><p id="ih-rules-status" role="status" class="ih-section-copy"></p><button id="ih-rules-reload" type="button" class="ih-button ih-button-quiet">重新加载已保存规则</button></section><section class="ih-card ih-delivery-history"><div class="ih-section-head"><div><h3>通知历史</h3><p class="ih-section-copy">仅展示当前账户的投递状态，不包含凭据。</p></div><button id="ih-history-refresh" class="ih-button ih-button-quiet">刷新历史</button></div><div id="ih-delivery-history" class="ih-simple-list">正在加载…</div></section>';
+    installRulePreview(s.querySelector(".ih-notification-rules"));
     const historyControls = element("div","ih-history-controls");
     const historyState = document.createElement("select"); historyState.id="ih-history-state"; historyState.setAttribute("aria-label","通知状态");
     [["","全部状态"],["pending","等待发送"],["skipped","重复已抑制"],["failed","失败"],["delivered","渠道已接受"],["sending","发送中"]].forEach(([v,l])=>historyState.add(new Option(l,v)));
@@ -2050,6 +2052,7 @@
     row.append(field("启用",enabled),field("邮箱账户",account),field("发件人包含",sender),field("主题或正文包含",keyword),channels,remove);box.append(row);
   }
   function paintNotificationRules(policy) {
+    document.getElementById("ih-rule-preview")?.dispatchEvent(new Event("reset-preview"));
     const box=document.getElementById("ih-rules-list");box.replaceChildren();
     (policy.rules||[]).forEach(addNotificationRule);
     const quiet=policy.quietHours||{};
@@ -2080,12 +2083,77 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       channelIds:[...row.querySelectorAll(".ih-rule-channels input:checked")].map(input=>input.value)
     }));
   }
+  function draftPolicy(){
+    return {rules:captureNotificationRules(),quietHours:{
+      enabled:document.getElementById("ih-quiet-enabled").checked,
+      start:document.getElementById("ih-quiet-start").value,
+      end:document.getElementById("ih-quiet-end").value,
+      timeZone:document.getElementById("ih-quiet-timezone").value.trim()
+    },dedupeMinutes:Number(document.getElementById("ih-dedupe-minutes").value)};
+  }
+  function installRulePreview(section){
+    const panel=element("details","ih-card");
+    panel.id="ih-rule-preview";
+    panel.innerHTML='<summary>预览通知规则</summary><p class="ih-muted">使用当前编辑的规则和已保存的渠道。只在本站计算，不保存、不发送。模拟时请用虚构内容，不要输入真实验证码或密钥。</p>'+
+      '<label class="ih-field-label">邮件来源<select name="source"></select></label>'+
+      '<div data-sample><label class="ih-field-label">模拟邮箱<select name="account"></select></label>'+
+      '<label class="ih-field-label">模拟发件人<input name="sender" maxlength="254" autocomplete="off" placeholder="alerts@example.org"></label>'+
+      '<label class="ih-field-label">模拟主题<input name="subject" maxlength="300" autocomplete="off"></label>'+
+      '<label class="ih-field-label">模拟正文<textarea name="content" maxlength="4000" rows="2" style="width:100%"></textarea></label></div>'+
+      '<label class="ih-field-label">模拟时间（本机时区，留空使用当前时间）<input type="datetime-local" name="at"></label>'+
+      '<button type="button" class="ih-button">运行预览</button><div aria-live="polite" data-results></div>';
+    section.append(panel);
+    const get=name=>panel.querySelector('[name="'+name+'"]');
+    const source=get("source"),account=get("account"),button=panel.querySelector("button"),result=panel.querySelector("[data-results]");
+    let version=0;
+    const clear=()=>{version++;result.replaceChildren();};
+    const populate=()=>{
+      clear();
+      source.replaceChildren(new Option("模拟邮件",""));
+      const mail=visibleMails().find(m=>m.id===mailState.selectedId&&m.direction!=="sent");
+      if(mail)source.append(new Option("邮件中心当前选中的收件",mail.id));
+      account.replaceChildren(new Option("不指定邮箱",""));
+      for(const item of mailState.accounts)account.append(new Option(item.username,item.id));
+      panel.querySelector("[data-sample]").hidden=false;
+    };
+    panel.ontoggle=()=>{if(panel.open)populate();else clear();};
+    source.onchange=()=>{panel.querySelector("[data-sample]").hidden=!!source.value;};
+    section.addEventListener("input",clear);
+    section.addEventListener("change",clear);
+    section.addEventListener("click",e=>{if(e.target.closest("#ih-rules-add,#ih-rules-reload,#ih-rules-save,.ih-rule-row button"))clear();});
+    panel.addEventListener("reset-preview",()=>{if(panel.open)populate();else clear();});
+    button.onclick=async()=>{
+      if(!rulesLoaded){result.textContent="请先加载通知规则";return;}
+      const policy=draftPolicy();
+      const payload=source.value?{mailId:source.value}:{sample:{accountId:account.value,sender:get("sender").value,subject:get("subject").value,content:get("content").value}};
+      if(get("at").value)payload.at=new Date(get("at").value).getTime();
+      const seq=++version;
+      button.disabled=true;result.textContent="正在匹配…";
+      try{
+        const data=await request("/api/v1/notification-rules/preview",{method:"POST",body:JSON.stringify({...payload,policy})});
+        if(!panel.isConnected||seq!==version)return;
+        result.replaceChildren();
+        const line=text=>result.append(element("p","",text));
+        const label=id=>{
+          const c=config.channels.find(c=>c.id===id);
+          return catalog[c?.type]?.name||c?.type||"渠道已变更，请刷新";
+        };
+        if(data.paused)line("全站通知已暂停，以下仅显示规则匹配结果。");
+        if(data.fallback)line("没有启用规则，将匹配所有启用渠道。");
+        if(data.quiet)line("处于免打扰时段，结束时间 "+policy.quietHours.end+"（"+policy.quietHours.timeZone+"）。");
+        for(const rule of data.rules)line("规则 "+rule.number+" · "+(rule.reasons.join("、")||"命中"));
+        for(const id of data.disabled)line(label(id)+" · 渠道已停用");
+        for(const item of data.outcomes)line(label(item.id)+" · "+({candidate:"预计投递",quiet:"免打扰延后",paused:"全站暂停",duplicate:"重复已抑制",sending:"相同通知发送中，稍后判断"}[item.state]));
+        if(!data.outcomes.length)line("没有匹配的启用渠道。");
+        line("预览按新邮件计算，未测试渠道连通性。重复抑制 "+data.dedupeMinutes+" 分钟，仅参考现有记录。模拟邮件不提取验证码。");
+      }catch(error){if(seq===version)result.textContent=error.message;}
+      finally{button.disabled=false;}
+    };
+  }
   async function saveNotificationRules() {
     const button=document.getElementById("ih-rules-save"),status=document.getElementById("ih-rules-status");
-    const rules=captureNotificationRules();
+    const {rules,quietHours,dedupeMinutes}=draftPolicy();
     if(rules.some(rule=>!rule.channelIds.length)){status.textContent="每条规则至少选择一个已保存的通知渠道。";return;}
-    const quietHours={enabled:document.getElementById("ih-quiet-enabled").checked,start:document.getElementById("ih-quiet-start").value,end:document.getElementById("ih-quiet-end").value,timeZone:document.getElementById("ih-quiet-timezone").value.trim()};
-    const dedupeMinutes=Number(document.getElementById("ih-dedupe-minutes").value);
     button.disabled=true;status.textContent="正在保存…";
     try {const result=await request("/api/v1/notification-rules",{method:"PUT",body:JSON.stringify({rules,quietHours,dedupeMinutes})});if(!button.isConnected)return;paintNotificationRules(result.policy);status.textContent="规则已保存。";}
     catch(error){if(status.isConnected)status.textContent=error.message;}
@@ -2547,6 +2615,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     }
   }
   function renderChannels() {
+    document.getElementById("ih-rule-preview")?.dispatchEvent(new Event("reset-preview"));
     const list = document.getElementById("ih-channel-list");
     list.textContent = "";
     Object.entries(catalog).forEach(([type, meta]) => {
