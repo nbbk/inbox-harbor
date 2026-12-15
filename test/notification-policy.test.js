@@ -513,7 +513,7 @@ test('live alerts only publish committed new mail once per session and stop afte
   }finally{controllers.forEach(c=>c.abort());}
 }));
 
-test('background push is session bound, encrypted and revocation survives DNS races',()=>withHttp(async({storage,authService,base})=>{
+test('background push is session bound, encrypted and revocation survives DNS races',()=>withHttp(async({__storage:storage,__auth:authService,base})=>{
   const push=require('../web-push'),db=storage.db;
   user(storage,'push1');user(storage,'push2');
   const cookie=sessionCookie(authService,'push1'),other=sessionCookie(authService,'push2');
