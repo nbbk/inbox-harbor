@@ -1281,6 +1281,46 @@
     );
     meta.append(sender, element("time", "", formatMailTime(mail.receivedAt)));
     reader.append(readerTop, title, meta);
+    const thread=element("details","ih-thread");
+    const summary=element("summary","","查看会话");
+    summary.style.cursor="pointer";
+    const hint=element("p","ih-muted",""),history=element("div");
+    const more=element("button","ih-button ih-button-quiet","加载更多");
+    more.hidden=true;
+    thread.append(summary,hint,history,more);
+    reader.append(thread);
+    let loaded=false,loading=false,offset=0;
+    const displayed=new Set();
+    async function loadThread(){
+      if(loading)return;
+      loading=true;more.disabled=true;
+      hint.textContent="正在查找相关邮件…";
+      try{
+        const result=await request("/api/mails/"+encodeURIComponent(mail.id)+"/thread"+(offset?"?offset="+offset:""));
+        if(!thread.isConnected)return;
+        for(const item of result.items){
+          if(displayed.has(item.id))continue;
+          displayed.add(item.id);
+          const entry=element("details"),heading=element("summary","",item.subject||"无主题");
+          heading.style.cursor="pointer";
+          entry.style.overflowWrap="anywhere";
+          const body=element("div","",item.content);
+          body.style.whiteSpace="pre-wrap";
+          entry.append(heading,element("p","ih-muted",(item.sender||"未知发件人")+" → "+(item.recipient||"未知收件人")+" · "+formatMailTime(item.receivedAt)),body);
+          entry.open=offset===0&&displayed.size===1;
+          history.append(entry);
+        }
+        loaded=true;offset+=result.items.length;
+        more.hidden=offset>=result.total||!result.items.length;
+        more.textContent="加载更多";
+        hint.textContent=result.total?"同一邮箱另有 "+result.total+" 封相关邮件，最新在前。":"没有其他相关邮件。历史邮件可能缺少会话信息。";
+      }catch(e){
+        hint.textContent=e.message;more.hidden=false;more.textContent="重试";
+      }finally{loading=false;more.disabled=false;}
+    }
+    thread.ontoggle=()=>{if(thread.open&&!loaded)loadThread();};
+    more.onclick=loadThread;
+
     if (mail.recipient || (mail.cc && mail.cc.length)) {
       const recipients = element("div", "ih-mail-recipients");
       if (mail.recipient) recipients.append(element("span", "", `收件人：${mail.recipient}`));
@@ -1684,7 +1724,8 @@
     actions.prepend(save,copy);actions.style.flexWrap="wrap";
     const notice=element("p","ih-muted");
     notice.setAttribute("role","status");actions.before(notice);
-    const values=()=>Object.fromEntries(new FormData(form));
+    const parentMailId=mode==="reply"?source?.id:draft?.parentMailId;
+    const values=()=>({...Object.fromEntries(new FormData(form)),...(parentMailId?{parentMailId}:{})});
     let saved=JSON.stringify(values()),timer,pending=null,busy=false;
     const dirty=()=>saved!==JSON.stringify(values());
     async function persist(asCopy=false){
