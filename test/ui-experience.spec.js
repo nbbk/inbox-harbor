@@ -1547,3 +1547,39 @@ test('manual timed sharing needs consent and supports immediate revocation',asyn
   await expect(dialog).toContainText('链接已撤销');
   await expect(address).toHaveCount(0);
 });
+
+test('mail alias suggestion requires explicit confirmation and supports editing and removal',async({page})=>{
+  await unlock(page);await mockMailExperience(page);
+  let entries=[],revision=0;
+  await page.route('**/api/v1/accounts/account-a/aliases',r=>{
+    if(r.request().method()==='PUT'){
+      const data=r.request().postDataJSON();
+      expect(data.confirmed).toBe(true);expect(data.revision).toBe(revision);
+      entries=data.entries;revision++;
+    }
+    return r.fulfill({json:{entries,revision}});
+  });
+  await page.getByRole('button',{name:'记录别名与网站'}).click();
+  const dialog=page.locator('#ih-aliases');
+  await expect(dialog.locator('[name=website]')).toHaveValue('example.com');
+  await expect(dialog.locator('[name=alias]')).toHaveValue('a@example.com');
+  await expect(dialog.getByRole('status')).toContainText('共 0 条');
+  expect(revision).toBe(0);
+  await dialog.locator('[name=alias]').fill('a+shop@example.com');
+  await dialog.getByText('确认保存关联').click();
+  await expect(dialog).toContainText('a+shop@example.com');
+  await page.keyboard.press('Escape');
+  await page.locator('.ih-nav [data-page=accounts]').click();
+  await page.getByRole('button',{name:'别名与网站',exact:true}).click();
+  await dialog.getByText('编辑').click();
+  await dialog.locator('[name=note]').fill('测试备注');
+  await dialog.getByText('确认修改关联').click();
+  await expect(dialog).toContainText('测试备注');
+  await dialog.getByRole('searchbox').fill('missing');
+  await expect(dialog).toContainText('没有匹配记录');
+  await dialog.getByRole('searchbox').fill('');
+  page.once('dialog',d=>d.accept());
+  await dialog.getByText('移除',{exact:true}).click();
+  await expect(dialog).toContainText('暂无记录');
+  expect(revision).toBe(3);
+});
