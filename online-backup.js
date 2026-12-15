@@ -109,6 +109,9 @@ function registerBackups(app,storage,auth){
       console.warn('自动备份未完成，15 分钟后重试');
     }
   }
-  return {tick,start(){timer=setInterval(tick,60000).unref();},stop(){stopped=true;clearInterval(timer);return active?.catch(()=>{});}};
+  return {beforeUpgrade(actor){
+    if(stopped||active)throw Error('Busy');
+    return job(actor,'manual');
+  },tick,start(){timer=setInterval(tick,60000).unref();},stop(){stopped=true;clearInterval(timer);return active?.catch(()=>{});}};
 }
 module.exports={registerBackups};
