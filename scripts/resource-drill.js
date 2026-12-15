@@ -63,6 +63,13 @@ async function run(){
       assert.equal(data.mails.length,50);
       assert.equal(data.mails[0].subject,'测试邮件 '+(count-1-(page-1)*50));
     });
+    assert.equal(metrics.page40.decrypts,50,'warm page must decrypt only the requested 50 messages');
+    await measure('repeatFirst',async()=>{
+      const data=await call('/api/mails?direction=received&pageSize=50&page=1');
+      assert.equal(data.mails.length,50);
+      assert.equal(data.mails[0].subject,'测试邮件 1999');
+    });
+    assert.equal(metrics.repeatFirst.decrypts,50);
     async function search(q){
       let cursor=null,requests=0;
       const ids=[];
