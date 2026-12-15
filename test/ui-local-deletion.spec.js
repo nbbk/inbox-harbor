@@ -80,13 +80,14 @@ test('app-account deletion names InboxHarbor and explains that source mailboxes 
   await page.locator('.ih-side [data-page=profile]').click();
   const remove = page.getByRole('button', { name: '永久删除我的账户' });
   for (const accept of [false, true]) {
-    const prompting = page.waitForEvent('dialog');
-    const clicking = remove.click();
-    const password = await prompting;
-    expect(password.type()).toBe('prompt');
-    expect(password.message()).toContain('永久删除 InboxHarbor 账户');
+    await remove.click();
+    const password = page.getByRole('dialog',{name:'注销账户'});
+    await expect(password).toContainText('永久删除 InboxHarbor 账户');
+    const input=password.getByLabel('验证当前密码');
+    await expect(input).toHaveAttribute('type','password');
+    await input.fill('fixture current password');
     const confirming = page.waitForEvent('dialog');
-    await password.accept('fixture current password');
+    const clicking = password.getByText('继续注销').click();
     const confirmation = await confirming;
     expect(confirmation.type()).toBe('confirm');
     expect(confirmation.message()).toContain('InboxHarbor 账户、本站邮件归档、通知和共享链接将被永久删除');

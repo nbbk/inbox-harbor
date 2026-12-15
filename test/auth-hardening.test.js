@@ -6,3 +6,32 @@ test('public registration and invitation acceptance return one-time recovery cod
 test('same recovery code is atomically consumed by one concurrent reset',async()=>{const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ih-recovery-race-'));const storage=new Storage(dir,{key:Buffer.alloc(32,12)}),auth=new AuthService(storage);try{const owner=await auth.bootstrapOwner('owner@x.com','long safe password'),code=owner.recoveryCodes[0];const outcomes=await Promise.allSettled([auth.resetWithRecoveryCode('owner@x.com',code,'new safe password A'),auth.resetWithRecoveryCode('owner@x.com',code,'new safe password B')]);assert.equal(outcomes.filter(x=>x.status==='fulfilled').length,1);}finally{storage.close();}});
 test('deleting an admin invalidates their unaccepted invitations',async()=>{const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ih-delete-invites-'));const storage=new Storage(dir,{key:Buffer.alloc(32,13)}),auth=new AuthService(storage);try{const owner=await auth.bootstrapOwner('owner@x.com','long safe password'),adminToken=auth.createInvitation(owner,'admin@x.com','admin'),admin=await auth.acceptInvitation(adminToken,'admin@x.com','long safe password'),pending=auth.createInvitation(admin,'later@x.com');await auth.deleteUser(owner,admin.id,'long safe password');await assert.rejects(()=>auth.acceptInvitation(pending,'later@x.com','long safe password'));}finally{storage.close();}});
 test('deleting a user clears scoped settings, invitations and PII-free audit metadata',async()=>{const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ih-delete-settings-'));const storage=new Storage(dir,{key:Buffer.alloc(32,14)}),auth=new AuthService(storage);try{const owner=await auth.bootstrapOwner('owner@x.com','long safe password'),token=auth.createInvitation(owner,'admin@x.com','admin'),admin=await auth.acceptInvitation(token,'admin@x.com','long safe password'),pending=auth.createInvitation(admin,'later@x.com');auth.setSetting(`user:${admin.id}:shareLinkDays`,'30');await auth.deleteUser(owner,admin.id,'long safe password');assert.equal(storage.db.prepare('SELECT value FROM instance_settings WHERE key=?').get(`user:${admin.id}:shareLinkDays`),undefined);assert.equal(storage.db.prepare('SELECT email FROM invitations WHERE token_hash=?').get(require('../auth').hashToken(token)).email,null);await assert.rejects(()=>auth.acceptInvitation(pending,'later@x.com','long safe password'));const row=storage.db.prepare("SELECT metadata FROM audit_events WHERE action='user.deleted' ORDER BY created_at DESC").get();assert.deepEqual(JSON.parse(row.metadata),{});}finally{storage.close();}});
+
+test('revoking a session during password verification cancels sensitive writes',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ih-sensitive-'));
+  const storage=new Storage(dir,{key:Buffer.alloc(32,5)}),auth=new AuthService(storage);
+  try{
+    const pass='long safe password';
+    const owner=await auth.bootstrapOwner('owner@x.com',pass);
+    const email='person@x.com';
+    const member=await auth.acceptInvitation(auth.createInvitation(owner,email,'user'),email,pass);
+    for(const [user,operation] of [
+      [owner,t=>auth.regenerateRecoveryCodes(owner.id,pass,t)],
+      [owner,t=>auth.changePassword(owner.id,pass,'replacement password',t)],
+      [owner,t=>auth.deleteUser(owner,member.id,pass,t)],
+      [member,t=>auth.deleteOwnAccount(member.id,pass,t)]
+    ]){
+      const token=auth.createSession(user);
+      const pending=operation(token);
+      auth.logout(token);
+      await assert.rejects(pending,/重新登录/);
+    }
+    let enabled=true;
+    const pendingDelete=auth.deleteOwnAccount(member.id,pass,auth.createSession(member),()=>enabled);
+    enabled=false;
+    await assert.rejects(pendingDelete,/暂停/);
+    assert.equal(auth.listUsers().length,2);
+    assert.ok((await auth.login(owner.email,pass)).token);
+    assert.equal(await auth.resetWithRecoveryCode(owner.email,owner.recoveryCodes[0],'replacement password'),true);
+  }finally{storage.close();fs.rmSync(dir,{recursive:true,force:true});}
+});

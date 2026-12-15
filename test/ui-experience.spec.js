@@ -1160,3 +1160,32 @@ test("login devices keeps the current session and confirms remote logout",async(
   await expect(box.getByText("退出此登录")).toHaveCount(0);
   await expect(box.getByText(/当前登录/)).toBeVisible();
 });
+
+test("password confirmation for recovery rotation is masked, cancellable and cleared",async({page})=>{
+  let count=0;
+  await page.route("**/api/auth/recovery/regenerate",route=>{
+    count++;
+    expect(route.request().postDataJSON()).toEqual({currentPassword:"fixture password"});
+    return route.fulfill({json:{recoveryCodes:["fixture-once"]}});
+  });
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="profile"]').click();
+  const button=page.locator("#ih-recovery");
+  await button.click();
+  const dialog=page.getByRole("dialog",{name:"重新生成恢复码"});
+  const input=dialog.getByLabel("验证当前密码");
+  await expect(input).toHaveAttribute("type","password");
+  await input.fill("cancelled");
+  await dialog.getByText("取消").click();
+  await expect(dialog).toHaveCount(0);
+  expect(count).toBe(0);
+  await page.setViewportSize({width:390,height:844});
+  await button.click();
+  await expect(input).toHaveValue("");
+  await input.fill("fixture password");
+  await dialog.getByText("确认生成").click();
+  await expect(page.getByText("fixture-once")).toBeVisible();
+  expect(count).toBe(1);
+  await page.getByText("我已安全保存",{exact:true}).click();
+  await expect(page.getByText("fixture-once")).toHaveCount(0);
+});

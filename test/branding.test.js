@@ -10,7 +10,7 @@ test('branding accepts bounded raster data and rejects remote, SVG, fake and ove
 });
 test('only owner changes branding; public endpoint survives restart and reset uses default', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ih-branding-'));
-  process.env.DATA_DIR = dir; process.env.INBOXHARBOR_ADMIN_TOKEN = 'test-branding-token';
+  process.env.AUTH_RATE_LIMIT='5'; process.env.DATA_DIR = dir; process.env.INBOXHARBOR_ADMIN_TOKEN = 'test-branding-token';
   const { app, __auth, closeStorage } = require('../server');
   const owner = await __auth.bootstrapOwner('brand-owner@example.com','branding safe password');
   const invite = __auth.createInvitation(owner, 'brand-admin@example.com', 'admin');
@@ -23,6 +23,29 @@ test('only owner changes branding; public endpoint survives restart and reset us
     assert.equal((await call('/api/v1/branding',{method:'PUT',body:JSON.stringify({logoDataUrl:png})})).status,401);
     const login = async email => (await call('/api/auth/login',{method:'POST',body:JSON.stringify({email,password:'branding safe password'})})).headers.get('set-cookie').split(';')[0];
     const admin = await login('brand-admin@example.com'), cookie = await login('brand-owner@example.com');
+    {
+      const email='rotation@example.com',pass='branding safe password';
+      const u=await __auth.acceptInvitation(__auth.createInvitation(owner,email,'user'),email,pass);
+      const session='inboxharbor_session='+__auth.createSession(u);
+      const rotate=(currentPassword,headers={cookie:session})=>call('/api/auth/recovery/regenerate',{method:'POST',headers,body:JSON.stringify({currentPassword})});
+      const reset=code=>call('/api/auth/recovery/reset',{method:'POST',body:JSON.stringify({email,code,newPassword:'new password for rotation'})});
+      assert.equal((await rotate(pass,{})).status,401);
+      assert.equal((await rotate(pass,{cookie:session,origin:'https://other.example.org'})).status,403);
+      assert.equal((await rotate('wrong password')).status,400);
+      const res=await rotate(pass);
+      assert.equal(res.status,200);
+      assert.match(res.headers.get('cache-control'),/no-store/);
+      const {recoveryCodes}=await res.json();
+      assert.equal(new Set(recoveryCodes).size,8);
+      for(let i=0;i<3;i++)assert.equal((await rotate('wrong password')).status,400);
+      const limited=await call('/api/auth/change-password',{method:'POST',headers:{cookie:session},body:JSON.stringify({currentPassword:pass,newPassword:'new password for rotation'})});
+      assert.equal(limited.status,429);
+      assert.ok(Number(limited.headers.get('retry-after'))>0);
+      assert.equal((await reset(u.recoveryCodes[0])).status,400);
+      assert.equal((await reset(recoveryCodes[0])).status,200);
+      assert.equal((await reset(recoveryCodes[0])).status,400);
+      assert.equal((await rotate(pass)).status,401);
+    }
     {
       const url='/api/auth/sessions';
       const read=async session=>(await call(url,{headers:{cookie:session}})).json();
