@@ -734,3 +734,50 @@ test('local junk filters existing mail, suppresses retries and restores without 
   assert.equal((await get('/api/v1/codes')).items[0].id,mail.id);
   await retryTenantNotifications({now:retry+100000,sendFn});assert.equal(sent,1);
 }));
+
+test('FTS5 skips unchanged nonmatches, validates ciphertext and isolates tenants',t=>withHttp(async({base,__storage,__auth})=>{
+  user(__storage,'reader');user(__storage,'another');
+  const repo=new UserRepository(__storage,'reader');
+  const id=repo.insert('messages',{subject:'target',content:'needlealpha NEEDLEbeta 验证码 "中英" 😃OK'});
+  for(let i=0;i<95;i++)repo.insert('messages',{subject:'other'+i,content:'ordinary text'});
+  const cookie=sessionCookie(__auth,'reader'),other=sessionCookie(__auth,'another');
+  const decrypt=t.mock.method(__storage,'decrypt');
+  const search=async(q,c=cookie)=>{
+    decrypt.mock.resetCalls();
+    const {body,response}=await api(base,c,'/api/v1/search','POST',{scope:'mail',q});
+    assert.equal(response.status,200);
+    return {ids:body.items.map(x=>x.id),calls:decrypt.mock.callCount()};
+  };
+  const cold=await search('needlealpha'),warm=await search('needlebeta');
+  assert.deepEqual(cold.ids,[id]);assert.deepEqual(warm.ids,[id]);
+  t.diagnostic('96 messages: cold decrypts='+cold.calls+', warm decrypts='+warm.calls);
+  assert.ok(cold.calls>=96);assert.ok(warm.calls<=2);
+  for(const q of ['验证码','验证','"中英"','😃ok','NEEDLE'])assert.deepEqual((await search(q)).ids,[id]);
+  assert.deepEqual((await search('NEAR(a b) OR *')).ids,[]);
+  repo.update('messages',id,{subject:'edited',content:'freshphrase'});
+  assert.deepEqual((await search('freshphrase')).ids,[id]);
+  assert.deepEqual((await search('needlebeta')).ids,[]);
+  assert.deepEqual((await search('freshphrase',other)).ids,[]);
+  assert.deepEqual((await search('freshphrase')).ids,[id]);
+  repo.delete('messages',id);
+  assert.deepEqual((await search('freshphrase')).ids,[]);
+  assert.equal(__storage.db.prepare("SELECT count(*) n FROM sqlite_master WHERE name LIKE 'grams%'").get().n,0);
+}));
+test('FTS filter fails open for unavailable builds, short terms, unindexed rows and idle expiry',async()=>{
+  const {createIndex}=require('../mail-search-index');
+  const unavailable=createIndex({Database:class {constructor(){throw Error('unavailable');}}});
+  assert.equal(unavailable.begin('a','needle'),null);
+  const cache=createIndex({maxRows:1,idleMs:10});
+  try{
+    const a={id:'a',payload:'cipher1'},b={id:'b',payload:'cipher2'};
+    assert.equal(cache.begin('a','短词'),null);
+    const initial=cache.begin('a','xyz');
+    initial.remember(a,['abc']);initial.remember(b,['xyz']);
+    const filter=cache.begin('a','xyz');
+    assert.equal(filter.miss(a),true);assert.equal(filter.miss(b),false);
+    assert.equal(filter.miss({...a,payload:'changed'}),false);
+    await new Promise(resolve=>setTimeout(resolve,30));
+    assert.equal(filter.miss(a),false);
+    assert.equal(cache.begin('a','xyz').miss(a),false);
+  }finally{cache.close();}
+});
