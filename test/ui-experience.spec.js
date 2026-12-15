@@ -1220,7 +1220,7 @@ test("optional authenticator setup, recovery notice, login challenge and disable
   await page.locator("#ih-recovery").click();
   await expect(page.getByLabel("恢复码轮换动态码")).toBeVisible();
   await page.getByRole("dialog",{name:"重新生成恢复码"}).getByText("取消").click();
-  await page.locator(".ih-head button").first().click();
+  await page.locator(".ih-head").getByRole("button",{name:"退出",exact:true}).click();
   await page.route("**/api/auth/login",route=>{
     if(route.request().postDataJSON().otp!=="005924")return route.fulfill({json:{requiresTotp:true}});
     return route.continue();
@@ -1344,7 +1344,7 @@ test("appearance follows the system, preserves manual settings and resets on log
   await expect(theme).toHaveValue("light");
   await expect(page.getByLabel("列表密度")).toHaveValue("comfortable");
   await theme.selectOption("dark");
-  await page.locator(".ih-head button").first().click();
+  await page.locator(".ih-head").getByRole("button",{name:"退出",exact:true}).click();
   await expect(page.getByPlaceholder("邮箱地址")).toBeVisible();
   await expect(root).toHaveCSS("color-scheme","light");
 });
