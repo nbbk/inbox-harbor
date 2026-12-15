@@ -1243,7 +1243,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       if (epoch !== sessionEpoch) return;
       const item = result.results?.find(row => row.accountId === account.id);
       message.textContent = item?.ok
-        ? "同步完成，本次新增 " + item.newMailCount + " 封。"
+        ? (item.joinedSync ? "已使用正在运行的同步任务，邮件列表已请求刷新。" : "同步完成，本次新增 " + (item.archivedCount ?? item.newMailCount) + " 封。")
         : (item?.skipped ? "已跳过同步。" : "本次同步未完成。") + (item?.health?.hint || "请检查邮箱状态并重新取件。");
       if (mailState.account === account.username && !mailState.searchTimer && !mailState.selectedIds.length) await loadMailPage(mailState.page);
     } catch {
