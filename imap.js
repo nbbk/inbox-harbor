@@ -6,6 +6,7 @@ const {simpleParser} = require("mailparser");
 const nodemailer = require("nodemailer");
 
 const presets = Object.fromEntries(["gmail.com","qq.com","163.com","126.com","139.com","sina.com","yahoo.com"].map(domain=>[domain,["imap."+domain,"smtp."+domain]]));
+presets["yahoo.com"]=["imap.mail.yahoo.com","smtp.mail.yahoo.com"];
 const blocked = new BlockList();
 for(const range of ["0.0.0.0/8","10.0.0.0/8","100.64.0.0/10","127.0.0.0/8","169.254.0.0/16","172.16.0.0/12","192.0.0.0/24","192.0.2.0/24","192.88.99.0/24","192.168.0.0/16","198.18.0.0/15","198.51.100.0/24","203.0.113.0/24","224.0.0.0/3","168.63.129.16/32"]){
   const [ip,bits]=range.split("/");
@@ -75,7 +76,7 @@ async function readBatch(a,client,box,extract){
     let body="",subject=row.envelope?.subject||"",sender=row.envelope?.from?.[0]?.address||"",attachments=[];
     if(row.size<=3*1024*1024){
       const item=await client.fetchOne(String(row.uid),{source:true},{uid:true});
-      if(!item) continue;
+      if(!Buffer.isBuffer(item?.source) || item.source.length < row.size) throw Error("邮件内容未完整返回");
       const parsed=await simpleParser(item.source,{skipTextToHtml:true,skipImageLinks:true});
       body=(parsed.text||"").slice(0,120000);
       subject=parsed.subject||subject;
