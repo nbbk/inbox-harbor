@@ -1450,7 +1450,7 @@ test('background alerts require opt in and allow server-side cancellation',async
     Object.defineProperty(window,'PushManager',{value:class {}});
     let sub=null;
     Object.defineProperty(navigator,'serviceWorker',{value:{register:async()=>({}),ready:Promise.resolve({pushManager:{
-      getSubscription:async()=>sub,subscribe:async()=>sub={endpoint:'https://fcm.googleapis.com/fcm/send/abcdefghijklmnopqrst'}
+      getSubscription:async()=>sub,subscribe:async options=>sub={options,endpoint:'https://fcm.googleapis.com/fcm/send/abcdefghijklmnopqrst'}
     }})}});
   });
   await mockMailExperience(page);
