@@ -74,8 +74,8 @@
       }finally{if(generation===refreshGeneration)scheduleRefresh();}
     },delay??mailState.interval*1000);
   }
-  window.addEventListener("pagehide",()=>{rememberReading();stopRefresh();});
-  window.addEventListener("pageshow",event=>{if(event.persisted)scheduleRefresh(1000);});
+  window.addEventListener("pagehide",()=>{rememberReading();stopRefresh();localAlerts?.pause();});
+  window.addEventListener("pageshow",event=>{if(event.persisted){scheduleRefresh(1000);localAlerts?.resume();}});
   let mailRequestSequence = 0;
   let activeLoadSequence = 0;
   let sessionEpoch = 0;
@@ -144,6 +144,7 @@
     if(currentUser&&(event.key===null||event.key==="inboxharbor.active-user")&&event.newValue!==currentUser.id)lock(false);
   });
   function lock(broadcast=true) {
+    localAlerts?.stop();localAlerts=null;
     document.querySelectorAll(".ih-compose-dialog,.ih-draft-dialog,.ih-template-dialog,.ih-trash-dialog,.ih-reading-dialog").forEach(node=>node.remove());
     const leaving=currentUser?.id;
     stopRefresh();mailLoading=0;
@@ -186,6 +187,7 @@
   }
   const featureOn=key=>authConfig?.features?.[key]!==false;
   function applyFeatures(){
+    localAlerts?.connect();
     for(const [selector,key] of [["#ih-compose","sending"],["#ih-add-imap","imap"],["#ih-csv","csvImport"],["#ih-delete-account","selfDelete"],["#ih-invite-form","invitations"]]){
       const node=root.querySelector(selector);
       if(node)node.style.display=featureOn(key)?"":"none";
@@ -722,6 +724,7 @@
     return b;
   }
   function render() {
+    localAlerts?.stop();localAlerts=null;
     codesController?.stop();
     ++sessionEpoch;
     try{localStorage.setItem("inboxharbor.active-user",currentUser.id);}catch{}
@@ -2009,10 +2012,126 @@
     s.querySelector("#ih-add").onclick = openAddAccounts;
     return s;
   }
+  let localAlerts;
+  function browserAlertPanel(){
+    const panel=element("section","ih-card");
+    panel.id="ih-browser-alerts";
+    panel.innerHTML='<h3>本机新邮件提醒</h3><p class="ih-muted">仅在本站页面打开时生效，按当前登录用户保存在本浏览器。仅提示新增数量，不显示主题或验证码。遵守已保存的规则条件和免打扰，静音期间不补响。没有启用规则时提醒全部新邮件。</p><div class="ih-org-bar"><button type="button" class="ih-button"></button><button type="button" class="ih-button ih-button-quiet"></button><button type="button" class="ih-button ih-button-quiet">测试本机提醒</button></div><p role="status"></p>';
+    const [desktop,sound,test]=panel.querySelectorAll("button"),status=panel.querySelector("[role=status]");
+    const user=currentUser.id,epoch=sessionEpoch,key="inboxharbor.alerts."+user;
+    let opts={},ctx,note,abort,timer,closed=false,paused=false;
+    const valid=()=>!closed&&epoch===sessionEpoch&&currentUser?.id===user;
+    function read(){
+      try{const data=JSON.parse(localStorage.getItem(key)||"{}");opts={desktop:data.desktop===true,sound:data.sound===true};}catch{opts={};}
+    }
+    function paint(){
+      desktop.textContent=opts.desktop?"关闭浏览器通知":"开启浏览器通知";
+      sound.textContent=opts.sound?"关闭声音提醒":"开启声音提醒";
+      desktop.disabled=!opts.desktop&&!featureOn("notifications");
+      sound.disabled=!opts.sound&&!featureOn("notifications");
+      test.disabled=!featureOn("notifications")||!(opts.desktop||opts.sound);
+    }
+    function disconnect(){
+      clearTimeout(timer);abort?.abort();abort=null;
+      note?.close();note=null;
+    }
+    function releaseAudio(){
+      ctx?.close().catch(()=>{});ctx=null;
+    }
+    async function prepare(){
+      if(!opts.sound||!valid())return;
+      try{
+        ctx||=new (window.AudioContext||window.webkitAudioContext)();
+        if(ctx.state!=="running")await ctx.resume();
+      }catch{status.textContent="当前浏览器无法启用声音提醒。";}
+    }
+    function play(){
+      if(!opts.sound)return;
+      if(ctx?.state!=="running"){status.textContent="点击测试本机提醒以启动声音。";return;}
+      const tone=ctx.createOscillator(),gain=ctx.createGain(),t=ctx.currentTime;
+      tone.frequency.value=740;
+      gain.gain.setValueAtTime(0.001,t);
+      gain.gain.linearRampToValueAtTime(0.08,t+0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001,t+0.35);
+      tone.connect(gain);gain.connect(ctx.destination);tone.start();tone.stop(t+0.36);
+    }
+    function deliver(count){
+      if(!valid()||paused||!featureOn("notifications"))return;
+      status.textContent=count?"收到 "+count+" 封新邮件":"正在测试本机提醒";
+      if(opts.desktop)try{
+        if(window.Notification?.permission!=="granted")throw Error();
+        note?.close();
+        note=new Notification(branding.siteName||"收件港",{body:count?"收到 "+count+" 封新邮件，请登录查看。":"本机通知测试",silent:true,tag:"ih-new-mail"});
+        note.onclick=()=>{if(valid()){window.focus();show("overview");note?.close();}};
+      }catch{status.textContent="浏览器通知不可用，请检查 HTTPS、站点权限或浏览器支持。";}
+      try{play();}catch{status.textContent="声音播放失败，请检查浏览器自动播放权限。";}
+    }
+    async function connect(){
+      disconnect();paint();
+      if(!valid()||paused)return;
+      if(!featureOn("notifications")){status.textContent="全站通知已暂停";return;}
+      if(!opts.desktop&&!opts.sound){status.textContent="本机提醒已关闭";return;}
+      const controller=abort=new AbortController();
+      try{
+        const res=await fetch("/api/v1/browser-alerts",{credentials:"same-origin",cache:"no-store",signal:controller.signal,
+          headers:{"X-InboxHarbor-User":user,"X-Alert-Audio":ctx?.state==="running"?"1":"0"}});
+        if(!valid()||controller.signal.aborted)return;
+        if(res.status===401){lock(false);return;}
+        if(res.status===403){status.textContent="提醒不可用，请刷新页面检查全站设置。";abort=null;return;}
+        if(!res.ok||!res.headers.get("content-type")?.includes("text/event-stream"))throw Error();
+        status.textContent=opts.sound&&ctx?.state!=="running"?"已连接，点击测试本机提醒以启动声音。":"本机提醒已连接";
+        const reader=res.body.getReader(),decoder=new TextDecoder();
+        let pending="";
+        while(valid()&&!controller.signal.aborted){
+          const {done,value}=await reader.read();
+          if(done)break;
+          pending+=decoder.decode(value,{stream:true});
+          const lines=pending.split("\n");pending=lines.pop();
+          for(const line of lines){
+            if(!line.startsWith("data: ")||controller.signal.aborted)continue;
+            const {count}=JSON.parse(line.slice(6));
+            if(Number.isSafeInteger(count)&&count>0)deliver(count);
+          }
+        }
+      }catch{}finally{
+        if(valid()&&abort===controller&&!controller.signal.aborted){
+          controller.abort();status.textContent="提醒连接中断，稍后重连";
+          timer=setTimeout(connect,15000);
+        }
+      }
+    }
+    function save(){
+      if(!valid())return;
+      try{localStorage.setItem(key,JSON.stringify(opts));}catch{}
+      if(!opts.sound)releaseAudio();
+      connect();
+    }
+    desktop.onclick=async()=>{
+      if(!opts.desktop){
+        try{
+          if(!window.isSecureContext||!window.Notification||await Notification.requestPermission()!=="granted")throw Error();
+        }catch{status.textContent="请在支持通知的浏览器中通过 HTTPS 打开，并允许站点通知。";return;}
+      }
+      opts.desktop=!opts.desktop;save();
+    };
+    sound.onclick=async()=>{
+      opts.sound=!opts.sound;
+      if(opts.sound)await prepare();
+      save();
+    };
+    test.onclick=async()=>{const ready=ctx?.state==="running";await prepare();if(!ready&&ctx?.state==="running")connect();deliver(0);};
+    const sync=e=>{if(e.key===key&&valid()){read();if(!opts.sound)releaseAudio();connect();}};
+    window.addEventListener("storage",sync);
+    read();paint();
+    localAlerts={connect,pause(){paused=true;disconnect();releaseAudio();},resume(){paused=false;read();connect();},
+      stop(){closed=true;disconnect();releaseAudio();window.removeEventListener("storage",sync);}};
+    return panel;
+  }
   function notifications() {
     const s = element("section", "ih-page");
     s.id = "ih-notifications";
     s.innerHTML = '<div class="ih-section-head"><div><h2>通知渠道</h2><p class="ih-section-copy">配置推送渠道与共享阅读规则。</p><p id="ih-notification-policy"></p></div></div><div class="ih-layout"><div><section class="ih-share-settings" aria-labelledby="ih-share-title"><div class="ih-share-icon" aria-hidden="true">🔗</div><div class="ih-share-copy"><h3 id="ih-share-title">共享阅读链接</h3><p>默认仅提醒。仅选择带链接的渠道才会自动分享全文。改回仅提醒不会撤销旧链接，请到个人中心撤销。</p></div><label class="ih-share-field" for="ih-share-days"><span>有效期</span><span class="ih-share-input"><input id="ih-share-days" type="number" min="1" max="365" value="30" inputmode="numeric" aria-label="查看链接有效期（天）" aria-describedby="ih-share-hint"><b>天</b></span><small id="ih-share-hint">1–365 天，默认 30 天</small></label></section><div class="ih-channels" id="ih-channel-list"></div><div class="ih-save-row"><button id="ih-save" class="ih-button">保存通知设置</button><span>保存后对新生成的链接生效</span></div></div><aside class="ih-card ih-guide" id="ih-channel-guide"><p>选择一个渠道</p><h3>配置说明</h3><p>每个渠道可单独设置通知内容。仅提醒不附邮件详情，凭据不会回显。</p></aside></div><section class="ih-card ih-notification-rules"><div class="ih-section-head"><div><h3>通知规则与免打扰</h3><p class="ih-section-copy">规则按账户、发件人和关键词同时满足；发件人和关键词按包含文字匹配，不区分大小写。没有启用规则时使用所有启用渠道；多条规则命中同一邮件时，同一渠道只投递一次。</p></div><button id="ih-rules-save" class="ih-button">保存规则</button></div><div id="ih-rules-list"></div><button id="ih-rules-add" type="button" class="ih-button ih-button-quiet">添加规则</button><fieldset class="ih-quiet-hours"><legend>免打扰时段</legend><label><input id="ih-quiet-enabled" type="checkbox"> 启用</label><label>开始 <input id="ih-quiet-start" type="time"></label><label>结束 <input id="ih-quiet-end" type="time"></label><label>时区 <input id="ih-quiet-timezone" placeholder="Asia/Shanghai"></label></fieldset><p class="ih-section-copy">免打扰期间保存待发通知，结束后自动投递；开始与结束相同表示不静音。渠道测试会立即发送，不受规则和免打扰限制。</p><label class="ih-field-label">重复通知抑制（分钟）<input id="ih-dedupe-minutes" type="number" min="0" max="60" value="0"></label><p class="ih-section-copy">0 表示关闭。相同邮箱、发件人、主题和验证码在同一渠道成功投递后，窗口内不再重复通知；不同邮件正文不会合并。</p><p id="ih-rules-status" role="status" class="ih-section-copy"></p><button id="ih-rules-reload" type="button" class="ih-button ih-button-quiet">重新加载已保存规则</button></section><section class="ih-card ih-delivery-history"><div class="ih-section-head"><div><h3>通知历史</h3><p class="ih-section-copy">仅展示当前账户的投递状态，不包含凭据。</p></div><button id="ih-history-refresh" class="ih-button ih-button-quiet">刷新历史</button></div><div id="ih-delivery-history" class="ih-simple-list">正在加载…</div></section>';
+    s.querySelector(".ih-layout").before(browserAlertPanel());
     installRulePreview(s.querySelector(".ih-notification-rules"));
     const historyControls = element("div","ih-history-controls");
     const historyState = document.createElement("select"); historyState.id="ih-history-state"; historyState.setAttribute("aria-label","通知状态");
