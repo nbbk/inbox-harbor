@@ -30,7 +30,7 @@ function registerTrash(app,storage,auth,identity,fingerprint){
           if(db.prepare('INSERT OR IGNORE INTO mail_tombstones(id,user_id,mail_id,created_at) VALUES(?,?,?,?)')
             .run(marker,user,value,new Date().toISOString()).changes)markers.push(marker);
         }
-        const data={user,id:row.id,account:row.account_id,created:row.created_at,mail,markers};
+        const data={user,id:row.id,account:row.account_id,created:row.created_at,mail:{...mail,sourceId,sourceKey:source.sourceKey,providerMessageId:sourceId},markers};
         db.prepare('INSERT INTO mail_trash VALUES(?,?,?,?)').run(user,row.id,Date.now(),storage.encrypt(data));
         db.prepare('DELETE FROM share_links WHERE user_id=? AND mail_id=?').run(user,row.id);
         db.prepare('UPDATE notification_deliveries SET message_id=NULL WHERE user_id=? AND message_id=?').run(user,row.id);
@@ -69,7 +69,7 @@ function registerTrash(app,storage,auth,identity,fingerprint){
           const data=unpack(row);
           const account=data.account&&db.prepare('SELECT id FROM mail_accounts WHERE user_id=? AND id=?').get(user,data.account);
           db.prepare('INSERT INTO mail_messages(id,user_id,account_id,payload,created_at) VALUES(?,?,?,?,?)')
-            .run(row.id,user,account?.id||null,storage.encrypt(data.mail),data.created);
+            .run(randomUUID(),user,account?.id||null,storage.encrypt(data.mail),data.created);
           for(const marker of data.markers)db.prepare('DELETE FROM mail_tombstones WHERE user_id=? AND id=?').run(user,marker);
         }
         db.prepare('DELETE FROM mail_trash WHERE user_id=? AND id=?').run(user,row.id);
