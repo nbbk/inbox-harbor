@@ -187,6 +187,19 @@ test('only owner changes branding; public endpoint survives restart and reset us
     const renamed = await (await call('/api/v1/branding',{method:'PUT',headers:{cookie},body:JSON.stringify({siteName:'  我的收件港  '})})).json();
     assert.equal(renamed.siteName,'我的收件港');
     assert.equal(renamed.logoDataUrl,png);
+    const response=await call('/manifest.webmanifest');
+    assert.match(response.headers.get('content-type'),/application\/manifest\+json/);
+    const manifest=await response.json();
+    assert.equal(manifest.name,renamed.siteName);
+    assert.equal(manifest.icons[0].src,png);
+    assert.equal(manifest.start_url,'/');
+    assert.equal(manifest.display,'standalone');
+    for(const size of [192,512]){
+      const icon=manifest.icons.find(x=>x.sizes===size+'x'+size);
+      const bytes=Buffer.from(await (await call(icon.src)).arrayBuffer());
+      assert.equal(bytes.readUInt32BE(16),size);
+      assert.equal(bytes.readUInt32BE(20),size);
+    }
     assert.equal((await call('/api/v1/branding',{method:'PUT',headers:{cookie},body:JSON.stringify({siteName:'x'.repeat(61),logoDataUrl:''})})).status,400);
     assert.equal((await (await call('/api/auth/branding')).json()).logoDataUrl,png);
     const { Storage } = require('../storage'), { AuthService } = require('../auth');
