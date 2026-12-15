@@ -2354,7 +2354,7 @@
     copy.onclick=()=>finishSave(true);
     if(!featureOn("sending"))form.querySelector('[type="submit"]').disabled=true;
     dialog.append(form);
-    document.body.append(dialog);
+    root.append(dialog);
     const close = () => {
       clearTimeout(timer);
       dialog.close();
