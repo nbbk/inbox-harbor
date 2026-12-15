@@ -36,10 +36,41 @@ async function unpack(file,target,key){
     return {...db.prepare('SELECT (SELECT count(*) FROM users) users,(SELECT count(*) FROM mail_accounts) accounts,(SELECT count(*) FROM mail_messages) messages').get()};
   }finally{db.close();}
 }
-async function run({dir,file,key,source}){
+function sanitize(target){
+    const db=new DatabaseSync(target);
+    try{
+      if(db.prepare('PRAGMA journal_mode=DELETE').get().journal_mode!=='delete')throw Error('Journal active');
+      db.exec("BEGIN;DELETE FROM sessions;DELETE FROM invitations;DELETE FROM share_links;DELETE FROM recovery_codes;DELETE FROM instance_settings WHERE key='backup_schedule';COMMIT;");
+      return counts(db);
+    }finally{db.close();}
+}
+function counts(db){
+  return {...db.prepare(`SELECT
+    (SELECT max(version) FROM schema_migrations) AS schemaVersion,
+    (SELECT count(*) FROM users) AS users,
+    (SELECT count(*) FROM users WHERE enabled=1 AND role='owner') AS owners,
+    (SELECT count(*) FROM mail_accounts) AS accounts,
+    (SELECT count(*) FROM mail_messages) AS messages,
+    (SELECT count(*) FROM notification_channels) AS channels,
+    (SELECT count(*) FROM sessions) AS sessions,
+    (SELECT count(*) FROM invitations) AS invitations,
+    (SELECT count(*) FROM share_links) AS shares,
+    (SELECT count(*) FROM recovery_codes) AS codes,
+    (SELECT count(*) FROM instance_settings WHERE key='backup_schedule') AS schedules`).get()};
+}
+async function run({dir,file,key,source,preview}){
   const tmp=fs.mkdtempSync(path.join(dir,'.stage-'));
   try{
     const check=path.join(tmp,'check.db');
+    if(preview){
+      await unpack(file,check,key);
+      const before=new DatabaseSync(check,{readOnly:true});
+      let summary;
+      try{summary=counts(before);}finally{before.close();}
+      const restored=sanitize(check);
+      const live=new DatabaseSync(preview,{readOnly:true});
+      try{return {summary,restored,current:counts(live)};}finally{live.close();}
+    }
     if(!source)return await unpack(file,check,key);
     const plain=path.join(tmp,'snapshot.db'),out=path.join(tmp,'encrypted');
     const db=new DatabaseSync(source,{readOnly:true});
@@ -67,11 +98,7 @@ async function restore(file,dir,key){
   try{
     const target=path.join(dir,'.restore-'+crypto.randomUUID());
     const summary=await unpack(file,target,key);
-    const db=new DatabaseSync(target);
-    try{
-      if(db.prepare('PRAGMA journal_mode=DELETE').get().journal_mode!=='delete')throw Error('Journal active');
-      db.exec("BEGIN;DELETE FROM sessions;DELETE FROM invitations;DELETE FROM share_links;DELETE FROM recovery_codes;DELETE FROM instance_settings WHERE key='backup_schedule';COMMIT;");
-    }finally{db.close();}
+    sanitize(target);
     fs.renameSync(target,path.join(dir,'inboxharbor.db'));
     return summary;
   }catch(e){fs.rmSync(dir,{recursive:true,force:true});throw e;}
