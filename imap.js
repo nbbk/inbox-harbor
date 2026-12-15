@@ -72,6 +72,7 @@ async function readBatch(a,client,box,extract){
   const end=bootstrap?last:Math.min(last,a.syncCursor.uid+499);
   const rows=(await client.fetchAll(range,{uid:true,size:true,envelope:true,internalDate:true},{uid:!bootstrap})).filter(r=>r.uid<=end).sort((a,b)=>a.uid-b.uid);
   out.cursor.uid=rows.length>15?rows[14].uid:end;
+  if(out.cursor.uid<last)out.complete=false;
   for(const row of rows.slice(0,15)){
     let replies=row.envelope?.replyTo;
     let threadRefs=require('./mail-threads').imapLinks(row.envelope||{});
