@@ -85,6 +85,37 @@ test('only owner changes branding; public endpoint survives restart and reset us
       const user=__auth.db.prepare('SELECT * FROM users WHERE email=?').get(email);
       const member='inboxharbor_session='+__auth.createSession(user);
       {
+        const url='/api/auth/audit';
+        const get=(session,query)=>call(url+'?'+query,{headers:{cookie:session}});
+        assert.equal((await call(url)).status,401);
+        assert.equal((await get(member,'')).status,403);
+        for(let i=0;i<4;i++)__auth.audit(owner,'fixture.read','mail','private-target-'+i,{token:'fixture-secret',subject:'private-subject'});
+        __auth.audit(user,'fixture.read');
+        __auth.db.prepare("UPDATE audit_events SET created_at=? WHERE action=?").run('2025-01-01T00:00:00.000Z','fixture.read');
+        for(const session of [cookie,admin]){
+          const query='limit=2&actor='+owner.id+'&action=fixture.read&since=2024-01-01T00:00:00.000Z';
+          const response=await get(session,query);
+          assert.match(response.headers.get('cache-control'),/no-store/);
+          const first=await response.json();
+          assert.equal(first.events.length,2);
+          assert.ok(first.next);
+          __auth.audit(owner,'fixture.read');
+          const second=await (await get(session,query+'&before='+encodeURIComponent(first.next))).json();
+          assert.equal(second.events.length,2);
+          assert.equal(second.next,null);
+          const rows=[...first.events,...second.events];
+          assert.equal(new Set(rows.map(x=>x.id)).size,4);
+          assert.ok(rows.every(e=>e.actor_email===owner.email&&e.action==='fixture.read'));
+          assert.doesNotMatch(JSON.stringify(rows),/fixture-secret|private-subject|private-target|target_id|metadata/);
+          __auth.db.prepare("DELETE FROM audit_events WHERE action=? AND created_at>?").run('fixture.read','2025-01-01T00:00:00.000Z');
+          const security=await (await get(session,'category=security')).json();
+          assert.ok(security.events.some(x=>x.action==='login.success'));
+          assert.ok(!security.events.some(x=>x.action==='fixture.read'));
+          for(const q of ['limit=-1','before=bad','category=unknown','since=yesterday','actor=a&actor=b'])
+            assert.equal((await get(session,q)).status,400);
+        }
+      }
+      {
         const path='/api/v1/site-help';
         const get=session=>call(path,{headers:{cookie:session}});
         const put=(session,data)=>call(path,{method:'PUT',headers:{cookie:session},body:JSON.stringify(data)});

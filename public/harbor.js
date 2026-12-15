@@ -1022,6 +1022,7 @@
     if (!currentUser) return;
     const allowed = new Set([...root.querySelectorAll("[data-page]")].map(button => button.dataset.page));
     if (!allowed.has(page)) page = "overview";
+    if(page==="admin")root.querySelector("#ih-audit")?.dispatchEvent(new Event("audit-open"));
     if(page==="profile")root.querySelector("#ih-session-devices").dispatchEvent(new Event("refresh-devices"));
     if(page!=="profile")root.querySelector("#ih-totp")?.dispatchEvent(new Event("clear-setup"));
     if(page==="guide")refreshGuide();
@@ -2737,7 +2738,85 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     reload.onclick=()=>sync(false);
     return section;
   }
-  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(featurePanel(),quotaGroups(),versionPanel(),diagnosticsPanel(),backupPanel(),davPanel(),syncPanel(),pushSettings(),imapSettings(),brandingSettings(),legalSettings(),helpSettings(),Object.assign(element("section","ih-card"),{id:"ih-notice-editor"}));return s;}
+  function auditPanel(box){
+    const tools=element("div","ih-board-row");
+    const list=element("div","ih-simple-list");
+    const status=element("p","ih-muted");
+    status.setAttribute("role","status");
+    function select(name,choices){
+      const control=element("select");
+      control.setAttribute("aria-label",name);
+      control.style.maxWidth="100%";
+      for(const [id,label] of choices)control.append(new Option(label,id));
+      tools.append(control);
+      return control;
+    }
+    const category=select("审计类别",[["","全部操作"],["security","登录与安全"],["members","成员与邀请"],["system","站点与运维"],["mailbox","邮箱与通知"]]);
+    const period=select("审计时间",[["","全部时间"],["1","最近 24 小时"],["7","最近 7 天"],["30","最近 30 天"]]);
+    const actor=select("审计操作者",[["","所有操作者"]]);
+    const action=element("input");
+    action.placeholder="事件代码，如 login.success";
+    action.setAttribute("aria-label","审计事件代码");action.maxLength=100;action.style.maxWidth="100%";
+    const refresh=element("button","ih-button","查询审计");
+    const clear=element("button","ih-button ih-button-quiet","重置查询");
+    const more=element("button","ih-button ih-button-quiet","加载更早记录");
+    more.hidden=true;
+    tools.append(action,refresh,clear);
+    box.append(tools,status,list,more);
+    let seq=0,next=null,filter;
+    const labels={"login.success":"登录成功","totp.enable":"启用双重验证","totp.disable":"关闭双重验证",
+      "totp.recovered":"恢复后解除绑定","recovery.used":"使用恢复码","recovery.regenerated":"重新生成恢复码",
+      "password.changed":"修改密码","session.revoked":"撤销登录","session.others_revoked":"退出其他设备",
+      "user.deleted":"删除成员","user.self_deleted":"自行注销","user.update":"更新成员","invite.create":"创建邀请",
+      "invite.accept":"接受邀请","invite.revoke":"撤销邀请","notification.delivery.failed":"通知投递失败"};
+    async function fetchPage(append=false){
+      const ticket=++seq;
+      if(!append){
+        list.replaceChildren();next=null;
+        filter=new URLSearchParams({limit:"25"});
+        if(category.value)filter.set("category",category.value);
+        if(actor.value)filter.set("actor",actor.value);
+        if(action.value.trim())filter.set("action",action.value.trim());
+        if(period.value)filter.set("since",new Date(Date.now()-Number(period.value)*86400000).toISOString());
+      }
+      const query=new URLSearchParams(filter);
+      if(next)query.set("before",next);
+      more.hidden=true;status.textContent="正在读取审计记录…";
+      try{
+        const data=await request("/api/auth/audit?"+query,{cache:"no-store"});
+        if(ticket!==seq||!box.isConnected)return;
+        for(const event of data.events){
+          const row=element("div","ih-simple-row");
+          const identity=event.actor_email||(event.actor_kind==="deleted"?"已删除用户":"系统或匿名操作");
+          const text=element("div");
+          text.style.cssText="min-width:0;overflow-wrap:anywhere";
+          text.append(element("strong","",Object.hasOwn(labels,event.action)?labels[event.action]+" · "+event.action:event.action),
+            element("div","ih-muted",new Date(event.created_at).toLocaleString()+" · "+identity));
+          row.append(text);list.append(row);
+        }
+        next=data.next;
+        status.textContent=list.childElementCount?"已显示 "+list.childElementCount+" 条"+(next?"":"，已到末尾"):"没有符合条件的审计记录";
+      }catch(error){
+        if(ticket!==seq)return;
+        status.textContent="审计读取失败，请重试。";
+      }finally{if(ticket===seq)more.hidden=!next;}
+    }
+    refresh.onclick=()=>fetchPage();
+    more.onclick=()=>fetchPage(true);
+    clear.onclick=()=>{category.value=period.value=actor.value=action.value="";fetchPage();};
+    for(const control of [category,period,actor])control.onchange=()=>fetchPage();
+    action.onkeydown=e=>{if(e.key==="Enter")fetchPage();};
+    action.oninput=()=>{++seq;more.hidden=true;list.replaceChildren();status.textContent="点击查询审计应用事件代码";};
+    box.addEventListener("audit-users",e=>{
+      const selected=actor.value;
+      actor.replaceChildren(new Option("所有操作者",""));
+      for(const u of e.detail)actor.append(new Option(u.email,u.id));
+      if(selected&&e.detail.some(u=>u.id===selected))actor.value=selected;
+      else if(selected)fetchPage();
+    });
+    box.addEventListener("audit-open",()=>fetchPage());
+  }
+  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';auditPanel(s.querySelector("#ih-audit"));if(currentUser?.role==='owner')s.append(featurePanel(),quotaGroups(),versionPanel(),diagnosticsPanel(),backupPanel(),davPanel(),syncPanel(),pushSettings(),imapSettings(),brandingSettings(),legalSettings(),helpSettings(),Object.assign(element("section","ih-card"),{id:"ih-notice-editor"}));return s;}
   function brandingSettings() {
     const section = element("section", "ih-card ih-branding-settings");
     section.append(element("h2", "", "站点品牌"), element("p", "ih-section-copy", "站点名称会显示在登录页、侧边栏和浏览器标题中。名称支持 1–60 个 Unicode 字符；留空恢复默认名称。"));
@@ -2803,10 +2882,10 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
   async function loadUserAreas(){
     const profileIdentity=document.getElementById('ih-profile-identity'); if(profileIdentity){profileIdentity.textContent=`${currentUser.email} · ${currentUser.role}`;const quota=await request(`/api/auth/users/${encodeURIComponent(currentUser.id)}/quota`).catch(()=>({quota:null}));const q=quota.quota||{};document.getElementById('ih-profile-quota').textContent=`邮箱账户：${q.mail_account_limit??'未限制'} · 通知渠道：${q.notification_limit??'未限制'}`;const links=await request('/api/share-links').catch(()=>({links:[]}));const box=document.getElementById('ih-shares');box.replaceChildren();(links.links||[]).forEach(link=>{const row=element('div','ih-simple-row');const expiry=Date.parse(link.expiresAt||'');const dateLabel=Number.isFinite(expiry)?new Date(expiry).toLocaleString('zh-CN'):'有效期未知';const status=link.revokedAt?'已撤销':!Number.isFinite(expiry)?'状态未知':expiry<=Date.now()?'已过期':'有效';row.append(element('span','',`${link.mailSubject||'邮件'} · ${dateLabel} · ${status}`));const revoke=element('button','ih-button ih-button-quiet','撤销');revoke.disabled=status!=='有效';revoke.onclick=async()=>{await request(`/api/share-links/${link.id}/revoke`,{method:'POST'});loadUserAreas();};row.append(revoke);box.append(row);});if(!(links.links||[]).length)box.textContent='暂无共享链接。';}
     if(!(currentUser.role==='owner'||currentUser.role==='admin'))return;
-    const [users,invites,audit]=await Promise.all([request('/api/auth/users'),request('/api/auth/invitations'),request('/api/auth/audit')]);const userBox=document.getElementById('ih-users');if(!userBox)return;userBox.replaceChildren();users.users.forEach(user=>{const row=element('div','ih-simple-row');row.append(element('span','',`${user.email} · ${user.role} · ${user.enabled?'启用':'已停用'}`));if(user.role!=='owner'){const toggle=element('button','ih-button ih-button-quiet',user.enabled?'停用':'启用');toggle.onclick=async()=>{await request(`/api/auth/users/${user.id}`,{method:'PATCH',body:JSON.stringify({enabled:!user.enabled})});loadUserAreas();};row.append(toggle);if(currentUser.role==='owner'){const role=element('select');role.append(new Option('成员','user'),new Option('管理员','admin'));role.value=user.role;role.onchange=async()=>{await request(`/api/auth/users/${user.id}`,{method:'PATCH',body:JSON.stringify({role:role.value})});loadUserAreas();};const erase=element('button','ih-button ih-button-danger','删除');erase.onclick=async()=>{const currentPassword=await confirmPassword("删除成员",`将永久删除 ${user.email} 及其站内数据。请输入 Owner 密码。`,"继续删除");if(!currentPassword||!confirm(`永久删除 ${user.email} 及其全部数据？`))return;try{await request(`/api/auth/users/${user.id}`,{method:'DELETE',body:JSON.stringify({currentPassword})});loadUserAreas();}catch(error){alert(error.message);}};row.append(role,erase);}}userBox.append(row);});
+    const [users,invites]=await Promise.all([request('/api/auth/users'),request('/api/auth/invitations')]);const userBox=document.getElementById('ih-users');if(!userBox)return;userBox.replaceChildren();users.users.forEach(user=>{const row=element('div','ih-simple-row');row.append(element('span','',`${user.email} · ${user.role} · ${user.enabled?'启用':'已停用'}`));if(user.role!=='owner'){const toggle=element('button','ih-button ih-button-quiet',user.enabled?'停用':'启用');toggle.onclick=async()=>{await request(`/api/auth/users/${user.id}`,{method:'PATCH',body:JSON.stringify({enabled:!user.enabled})});loadUserAreas();};row.append(toggle);if(currentUser.role==='owner'){const role=element('select');role.append(new Option('成员','user'),new Option('管理员','admin'));role.value=user.role;role.onchange=async()=>{await request(`/api/auth/users/${user.id}`,{method:'PATCH',body:JSON.stringify({role:role.value})});loadUserAreas();};const erase=element('button','ih-button ih-button-danger','删除');erase.onclick=async()=>{const currentPassword=await confirmPassword("删除成员",`将永久删除 ${user.email} 及其站内数据。请输入 Owner 密码。`,"继续删除");if(!currentPassword||!confirm(`永久删除 ${user.email} 及其全部数据？`))return;try{await request(`/api/auth/users/${user.id}`,{method:'DELETE',body:JSON.stringify({currentPassword})});loadUserAreas();}catch(error){alert(error.message);}};row.append(role,erase);}}userBox.append(row);});
     const inviteBox=document.getElementById('ih-invites');inviteBox.replaceChildren();invites.invitations.forEach(invite=>{const row=element('div','ih-simple-row');row.append(element('span','',`${invite.email||'通用邀请'} · ${invite.role} · ${invite.accepted_at?'已接受':invite.revoked_at?'已撤销':'有效'}`));if(!invite.accepted_at&&!invite.revoked_at){const cancel=element('button','ih-button ih-button-quiet','撤销');cancel.onclick=async()=>{await request(`/api/auth/invitations/${invite.id}`,{method:'DELETE'});loadUserAreas();};row.append(cancel);}inviteBox.append(row);});
     const form=document.getElementById('ih-invite-form');form.onsubmit=async e=>{e.preventDefault();try{const values=Object.fromEntries(new FormData(form));const out=await request('/api/auth/invitations',{method:'POST',body:JSON.stringify(values)});const url=`${location.origin}${location.pathname}?invite=${encodeURIComponent(out.token)}`;const result=document.getElementById('ih-invite-result');result.textContent=url;await navigator.clipboard?.writeText(url);loadUserAreas();}catch(error){alert(error.message);}};
-    const auditBox=document.getElementById('ih-audit');auditBox.replaceChildren();audit.events.forEach(event=>auditBox.append(element('div','ih-simple-row',`${event.created_at} · ${event.actor_email||'系统'} · ${event.action}`)));
+    document.getElementById("ih-audit")?.dispatchEvent(new CustomEvent("audit-users",{detail:users.users}));
     const publicBlock=document.getElementById('ih-public-registration');if(currentUser.role!=='owner')publicBlock.remove();else {const toggle=document.getElementById('ih-public-toggle');toggle.checked=authConfig.allowPublicRegistration;toggle.onchange=async()=>{const result=await request('/api/auth/settings/public-registration',{method:'PUT',body:JSON.stringify({enabled:toggle.checked})});authConfig.allowPublicRegistration=result.enabled;};}
   }
   function connectors() {
