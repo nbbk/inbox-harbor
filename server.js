@@ -2953,6 +2953,7 @@ app.post("/api/mails/send",withDraft(deliverMail));
 const outbox=require('./scheduled-send').registerOutbox(app,storage,authService,features,withDraft,deliverMail,validMail);
 
 const trash=require('./mail-trash').registerTrash(app,storage,authService,mailSourceIdentity,getMailFingerprint);
+const retention=require('./trash-retention').register(app,authService,sensitiveCheck,readSessionToken);
 app.delete("/api/mails/:id", (req,res)=>{
   if(!trash.move(req.user,[req.params.id]))return res.status(404).json({success:false,message:"邮件不存在或已删除"});
   res.json({success:true,message:"已移至本站回收站"});
@@ -3023,7 +3024,7 @@ function startServer(options = {}) {
   console.log(`====================================================`);
   });
   activeServer = server;
-  backupControl.start();outbox.start();
+  backupControl.start();outbox.start();retention.start();
   const close = () => shutdown(server);
   process.once('SIGINT', close); process.once('SIGTERM', close);
   return server;
@@ -3032,7 +3033,7 @@ let shuttingDown = false;
 function shutdown(server, done = () => {}) {
   if (shuttingDown) return done();
   shuttingDown = true;
-  browserAlerts.stop();
+  browserAlerts.stop();retention.stop();
   const pendingBackup=Promise.all([backupControl.stop(),outbox.stop()]);
   let finished=false;
   const finish = async () => { if(finished)return;finished=true;clearInterval(backgroundPollTimer);if(pendingBackup)await pendingBackup; try { mailPager.clear();searchIndex.close();storage.close(); } finally { try { instanceLock?.release(); } finally { activeServer=null; done(); } } };
@@ -3042,4 +3043,4 @@ function shutdown(server, done = () => {}) {
   server.close(() => { clearTimeout(timer); finish(); });
 }
 if(require.main===module)startServer();
-module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,__sendOnce:sendOnce,__outbox:outbox,__backups:backupControl,closeStorage:()=>{browserAlerts.stop();backupControl.stop();clearInterval(backgroundPollTimer);mailPager.clear();searchIndex.close();storage.close();instanceLock?.release();}};
+module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__retention:retention,__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,__sendOnce:sendOnce,__outbox:outbox,__backups:backupControl,closeStorage:()=>{browserAlerts.stop();retention.stop();backupControl.stop();clearInterval(backgroundPollTimer);mailPager.clear();searchIndex.close();storage.close();instanceLock?.release();}};
