@@ -1443,3 +1443,31 @@ test("install entry and offline root never replay private API data",async({page,
   await page.getByText("重新连接").click();
   await expect(page.locator("#ih-profile")).toBeVisible();
 });
+
+test('background alerts require opt in and allow server-side cancellation',async({page})=>{
+  await page.addInitScript(()=>{
+    Object.defineProperty(window,'Notification',{value:{permission:'granted',requestPermission:async()=>'granted'}});
+    Object.defineProperty(window,'PushManager',{value:class {}});
+    let sub=null;
+    Object.defineProperty(navigator,'serviceWorker',{value:{register:async()=>({}),ready:Promise.resolve({pushManager:{
+      getSubscription:async()=>sub,subscribe:async()=>sub={endpoint:'https://fcm.googleapis.com/fcm/send/abcdefghijklmnopqrst'}
+    }})}});
+  });
+  await mockMailExperience(page);
+  const calls=[];
+  await page.route('**/api/v1/web-push',route=>{
+    calls.push(route.request().method());
+    return route.fulfill({json:{publicKey:'BAAA',subscribed:calls.includes('PUT')}});
+  });
+  await page.locator('[data-page=notifications]').first().click();
+  const panel=page.locator('#ih-web-push');
+  await expect(panel).toBeVisible();
+  expect(calls).toEqual([]);
+  await panel.getByText('开启后台提醒',{exact:true}).click();
+  await expect(panel.getByRole('status')).toContainText('已开启');
+  await panel.getByText('检查状态',{exact:true}).click();
+  await expect(panel.getByRole('status')).toContainText('已订阅');
+  await panel.getByText('关闭后台提醒',{exact:true}).click();
+  await expect(panel.getByRole('status')).toContainText('已取消');
+  expect(calls).toEqual(['GET','PUT','GET','DELETE']);
+});
