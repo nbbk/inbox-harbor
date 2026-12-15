@@ -1189,3 +1189,46 @@ test("password confirmation for recovery rotation is masked, cancellable and cle
   await page.getByText("我已安全保存",{exact:true}).click();
   await expect(page.getByText("fixture-once")).toHaveCount(0);
 });
+
+test("optional authenticator setup, recovery notice, login challenge and disable",async({page})=>{
+  await unlock(page);
+  let enabled=false;
+  await page.route("**/api/auth/totp",route=>{
+    if(route.request().method()==="GET")return route.fulfill({json:{enabled}});
+    const body=route.request().postDataJSON();
+    if(body.action==="start")return route.fulfill({json:{secret:"LOCALSETUPFIXTURE"}});
+    enabled=body.action==="enable";
+    return route.fulfill({json:{enabled,recoveryCodes:enabled?["fixture-recovery"]:undefined}});
+  });
+  await page.locator('.ih-nav [data-page="profile"]').click();
+  const panel=page.locator("#ih-totp");
+  const pass=panel.getByLabel("双重验证当前密码");
+  await panel.getByText("查看双重验证状态").click();
+  await pass.fill("fixture password");
+  await panel.getByText("获取绑定密钥").click();
+  await expect(panel).toContainText("LOCALSETUPFIXTURE");
+  await pass.fill("fixture password");
+  await panel.getByLabel("验证器动态码").fill("005924");
+  await panel.getByText("确认启用双重验证").click();
+  await expect(page.getByText("fixture-recovery")).toBeVisible();
+  await page.getByText("我已安全保存",{exact:true}).click();
+  await expect(panel).not.toContainText("LOCALSETUPFIXTURE");
+  await page.locator(".ih-head button").first().click();
+  await page.route("**/api/auth/login",route=>{
+    if(route.request().postDataJSON().otp!=="005924")return route.fulfill({json:{requiresTotp:true}});
+    return route.continue();
+  });
+  await page.setViewportSize({width:390,height:844});
+  await page.getByPlaceholder("邮箱地址").fill("qa-owner@example.com");
+  await page.locator('#harbor-ui input[placeholder="密码"]').fill("qa safe password");
+  const login=page.getByRole("button",{name:"登录",exact:true});
+  await login.click();
+  await page.getByLabel("登录动态码").fill("005924");
+  await login.click();
+  await page.locator('.ih-mobile [data-page="profile"]').click();
+  await panel.getByText("查看双重验证状态").click();
+  await pass.fill("fixture password");
+  await panel.getByLabel("验证器动态码").fill("123456");
+  await panel.getByText("确认关闭双重验证").click();
+  await expect(panel).toContainText("双重验证已关闭");
+});
