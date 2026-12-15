@@ -1392,8 +1392,13 @@
       if(reply&&usesReplyTo&&recipient&&recipient.toLowerCase()!==singleAddress(original).toLowerCase())
         notes.push("回复地址与原发件人不同，请核对 "+recipient+"。");
       if(source.hasAttachments)notes.push("原邮件附件不会随信发送。");
-      const sensitive=source.code&&source.code!=="未发现验证码"||source.category==="验证码";
-      if(sensitive)notes.push("原邮件可能含验证码，默认不附带原文。");
+      const codeMail=source.code&&source.code!=="未发现验证码"||source.category==="验证码"||/验证码|验证代码|一次性密码|verification code|one.time (code|password)|\botp\b/i.test(title);
+      const linkMail=/重置密码|密码重置|登录链接|免密登录|验证链接|reset.{0,16}password|password.{0,16}reset|magic.link|sign.in.link|https?:\/\/[^\s]*(?:token=|code=|reset|verify|login|signin|activate)/i.test([title,source.content,JSON.stringify(source.links||[])].join("\n"));
+      const sensitive=codeMail||linkMail;
+      if(sensitive){
+        form.elements.subject.value=(reply?"Re: ":"Fwd: ")+"验证邮件";
+        notes.push("原邮件可能包含验证码或登录链接，已替换主题并默认省略原文。");
+      }
       const quote=reply?
         "\n\n"+clean(source.sender)+" 于 "+formatMailTime(source.receivedAt)+" 写道：\n> "+String(source.content||"").replace(/\r?\n/g,"\n> "):
         "\n\n---------- 转发邮件 ----------\n发件人："+clean(source.sender)+"\n时间："+formatMailTime(source.receivedAt)+"\n主题："+title+"\n\n"+String(source.content||"");
@@ -1401,7 +1406,7 @@
       if(quote.length>body.maxLength)notes.push("引用内容超过长度限制，请自行摘录。");
       else if(!sensitive)body.value=quote;
       else{
-        const include=element("button","ih-button ih-button-quiet","附上含验证码的原文");
+        const include=element("button","ih-button ih-button-quiet","附上可能含敏感信息的原文");
         include.type="button";
         include.onclick=()=>{
           if(body.value.length+quote.length>body.maxLength){alert("正文过长，请自行摘录");return;}
@@ -1426,7 +1431,7 @@
       if(source){
         const sender=eligible.find(a=>a.id===select.value);
         if(!sender||!singleAddress(form.elements.to.value)){help.textContent="请核对发件账户与唯一收件人";return;}
-        if(!confirm("确认从 "+sender.username+" 发往 "+form.elements.to.value+"？请检查正文中的敏感内容。"))return;
+        if(!confirm("确认从 "+sender.username+" 发往 "+form.elements.to.value+"？请检查主题和正文中的敏感内容。"))return;
       }
       submit.disabled = true;
       submit.textContent = "正在发送…";
