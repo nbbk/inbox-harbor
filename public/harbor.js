@@ -172,6 +172,49 @@
     ["save","reset","undo","read"].forEach((name,i)=>buttons[i].onclick=()=>run(name));
     run("read");return panel;
   }
+  function backupPanel(){
+    const box=element("section","ih-card"),url="/api/v1/system/backups";
+    box.id="ih-backups";
+    box.innerHTML='<h2>加密备份</h2><p class="ih-muted">仅备份本站数据库。请异地保存下载文件，并单独保管原主密钥，丢失密钥无法恢复。手动备份不会自动清理。</p>'+
+      '<div class="ih-org-bar"><button type="button" class="ih-button">立即备份</button><button type="button" class="ih-button ih-button-quiet">刷新备份列表</button></div>'+
+      '<div class="ih-org-bar"><label>自动备份 <select><option value="0">关闭</option><option value="6">每 6 小时</option><option value="12">每 12 小时</option><option value="24">每天</option><option value="168">每周</option></select></label>'+
+      '<label>保留自动备份份数 <input type="number" min="1" max="30" style="width:6em"></label><button type="button" class="ih-button">保存备份计划</button></div>'+
+      '<p class="ih-muted">开启后每分钟检查一次，到期执行。新自动备份校验成功后删除超出份数的旧自动备份。</p><p role="status"></p><div data-list></div>';
+    const [create,refresh,save]=box.querySelectorAll("button"),interval=box.querySelector("select"),keep=box.querySelector("input"),
+      status=box.querySelector("[role=status]"),list=box.querySelector("[data-list]");
+    let loaded=false;
+    async function run(action,id){
+      box.querySelectorAll("button,input,select").forEach(x=>x.disabled=true);
+      status.textContent="正在处理…";
+      try{
+        let message="";
+        if(action==="save"){
+          await request(url,{method:"PUT",body:JSON.stringify({intervalHours:Number(interval.value),keep:Number(keep.value)})});
+          message="备份计划已保存";
+        }else if(action==="verify"||action==="create"){
+          const {summary}=await request(id?url+"/"+encodeURIComponent(id)+"/verify":url,{method:"POST",body:"{}"});
+          message=(id?"校验通过":"备份已生成并校验")+" · "+summary.users+" 位用户 · "+summary.accounts+" 个邮箱 · "+summary.messages+" 封邮件";
+        }
+        const data=await request(url);
+        interval.value=String(data.settings.intervalHours);
+        keep.value=data.settings.keep;
+        loaded=true;
+        list.replaceChildren();
+        for(const item of data.items){
+          const row=element("div","ih-org-bar"),check=element("button","ih-button ih-button-quiet","校验"),link=element("a","ih-button ih-button-quiet","下载加密包");
+          check.type="button";check.onclick=()=>run("verify",item.id);
+          link.href=url+"/"+encodeURIComponent(item.id)+"/download";
+          row.append(element("span","",(item.id.startsWith("auto-")?"自动":"手动")+" · "+new Date(item.created).toLocaleString()+" · "+Math.ceil(item.bytes/1024)+" KiB"),check,link);
+          list.append(row);
+        }
+        status.textContent=message||(data.busy?"任务执行中，请稍后刷新":data.items.length?"共 "+data.items.length+" 份备份":"还没有备份");
+      }catch(error){status.textContent=error.message;}
+      finally{box.querySelectorAll("button,input,select").forEach(x=>x.disabled=false);save.disabled=!loaded;}
+    }
+    create.onclick=()=>run("create");refresh.onclick=()=>run("read");save.onclick=()=>run("save");
+    run("read");
+    return box;
+  }
   function diagnosticsPanel(){
     const box=element("section","ih-card");
     box.id="ih-diagnostics";
@@ -1224,7 +1267,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');danger.id='ih-delete-account';danger.type='button';s.append(danger);}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});alert('密码已更新，请重新登录');lock();}catch(error){alert(error.message);}};
     s.querySelector('#ih-logout-all').onclick=async()=>{await request('/api/auth/logout-all',{method:'POST'});lock();}; return s;
   }
-  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(featurePanel(),versionPanel(),diagnosticsPanel(),syncPanel(),imapSettings(),brandingSettings(),legalSettings());return s;}
+  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(featurePanel(),versionPanel(),diagnosticsPanel(),backupPanel(),syncPanel(),imapSettings(),brandingSettings(),legalSettings());return s;}
   function brandingSettings() {
     const section = element("section", "ih-card ih-branding-settings");
     section.append(element("h2", "", "站点品牌"), element("p", "ih-section-copy", "站点名称会显示在登录页、侧边栏和浏览器标题中。名称支持 1–60 个 Unicode 字符；留空恢复默认名称。"));
