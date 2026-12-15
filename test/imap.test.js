@@ -78,15 +78,22 @@ test("verify does not persist; credentials stay private and SMTP honors permissi
     assert.equal(count(),before);
     assert.equal((await call('/api/v1/drafts/'+uncertain.id)).status,200);
     const {__outbox,__storage}=require('../server');
-    const url='/api/v1/outbox',due=Date.now()+600000;
+    const queueUrl='/api/v1/outbox',due=Date.now()+600000;
     const schedule=async (subject,offset=0)=>{
-      const res=await call(url,{...msg,subject,due:due+offset,confirm:true});
+      const d=await (await call('/api/v1/drafts',{...msg,subject})).json();
+      const data={...msg,subject,due:due+offset,confirm:true,draftId:d.id,revision:d.revision};
+      const res=await call(queueUrl,data);
+      assert.equal((await call(queueUrl,data)).status,409);
       assert.equal(res.status,201);
       return (await res.json()).id;
     };
-    assert.equal((await call(url,{...msg,due})).status,400);
+    assert.equal((await call(queueUrl,{...msg,due})).status,400);
+    const network=t.mock.method(globalThis,'fetch',async()=>{throw Error('response lost');});
+    await assert.rejects(require('../server').__sendOnce('https://example.invalid',{method:'POST'}),/response lost/);
+    assert.equal(network.mock.calls.length,1);
+    network.mock.restore();
     const cancelled=await schedule("cancel-me");
-    assert.equal((await call(url+'/'+cancelled+'/cancel',{state:'pending'})).status,200);
+    assert.equal((await call(queueUrl+'/'+cancelled+'/cancel',{state:'pending'})).status,200);
     await schedule("restored");
     require('../scheduled-send').suspendOutbox(__storage.db);
     await schedule("once");
@@ -103,6 +110,6 @@ test("verify does not persist; credentials stay private and SMTP honors permissi
     await __outbox.tick(due+6000);
     await __outbox.tick(due+7000);
     assert.equal(imap.smtp.mock.calls.length,3);
-    assert.deepEqual((await (await call(url)).json()).items.map(x=>x.state),['uncertain','blocked']);
+    assert.deepEqual((await (await call(queueUrl)).json()).items.map(x=>x.state),['uncertain','blocked']);
   }finally{await new Promise(r=>server.close(r));closeStorage();fs.rmSync(dir,{force:true,recursive:true});}
 });
