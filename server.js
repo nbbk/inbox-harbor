@@ -3004,7 +3004,14 @@ app.post("/api/mails/clear", (req,res)=>{
 });
 
 // Polling and manual fetches share the per-account single-flight guard.
-const imapIdle=require("./imap-idle").createIdle({validate:checkedImap});
+const imapIdle=require("./imap-idle").createIdle({
+  validate:checkedImap,
+  current(userId,account){
+    if(shuttingDown||!syncControl.watching())return null;
+    const row=storage.db.prepare("SELECT a.payload,a.address FROM mail_accounts a JOIN users u ON u.id=a.user_id WHERE a.user_id=? AND a.id=? AND a.provider='imap' AND u.enabled=1").get(userId,account.id);
+    return row&&{...storage.decrypt(row.payload),provider:"imap",username:row.address};
+  }
+});
 syncControl.metrics.imapIdle=imapIdle.stats;
 function refreshIdle(){
   if(!syncControl.watching())return imapIdle.stop();
@@ -3065,4 +3072,4 @@ function shutdown(server, done = () => {}) {
   server.close(() => { clearTimeout(timer); finish(); });
 }
 if(require.main===module)startServer();
-module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__retention:retention,__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,__sendOnce:sendOnce,__outbox:outbox,__backups:backupControl,closeStorage:()=>{clearInterval(idleTimer);imapIdle.stop();clearInterval(backgroundPollTimer);browserAlerts.stop();retention.stop();backupControl.stop();clearInterval(backgroundPollTimer);mailPager.clear();searchIndex.close();storage.close();instanceLock?.release();}};
+module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__retention:retention,__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,__sendOnce:sendOnce,__outbox:outbox,__backups:backupControl,closeStorage:()=>{clearInterval(idleTimer);imapIdle.stop();clearInterval(backgroundPollTimer);browserAlerts.stop();retention.stop();backupControl.stop();mailPager.clear();searchIndex.close();storage.close();instanceLock?.release();}};
