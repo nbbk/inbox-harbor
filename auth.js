@@ -72,12 +72,13 @@ class AuthService {
       this.db.exec('COMMIT');
     }catch(error){this.db.exec('ROLLBACK');throw error;}
   }
-  async regenerateRecoveryCodes(userId,currentPassword,token){
+  async regenerateRecoveryCodes(userId,currentPassword,token,otp){
     const user=this.db.prepare('SELECT * FROM users WHERE id=?').get(userId);
     if(!user||!(await verifyPassword(currentPassword,user.password_hash)))throw Error('当前密码错误');
     this.db.exec('BEGIN IMMEDIATE');
     try{
       this.assertCurrent(user,token);
+      if(!require("./totp").verifyLogin(this,userId,otp))throw Error("请输入验证器动态码");
       const codes=this.createRecoveryCodes(userId);
       this.audit(userId,'recovery.regenerated','user',userId);
       this.db.exec('COMMIT');
