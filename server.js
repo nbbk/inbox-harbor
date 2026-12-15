@@ -2803,9 +2803,17 @@ app.post("/api/mails/send", withDraft(async (req, res,clearDraft) => {
     links: [],
     receivedAt: new Date().toISOString(),
   };
-  sentMail.id = tenant.repo.insert('messages', sentMail, { account_id: account.id });
-  authService.audit(req.user, 'mail.sent', 'mail_account', account.id, { provider: account.provider });
-  clearDraft?.();
+  try{
+    storage.db.exec('BEGIN IMMEDIATE');
+    try{
+      sentMail.id = tenant.repo.insert('messages', sentMail, { account_id: account.id });
+      authService.audit(req.user, 'mail.sent', 'mail_account', account.id, { provider: account.provider });
+      if(clearDraft&&clearDraft().changes!==1)throw Error('Draft changed');
+      storage.db.exec('COMMIT');
+    }catch(error){storage.db.exec('ROLLBACK');throw error;}
+  }catch{
+    return res.status(500).json({success:false,message:'服务商已接受发送，但本站归档未完成。请先查看原邮箱已发送目录，勿重复发送。'});
+  }
   res.json({ success: true, message: "邮件已发送", mail: publicMail(sentMail) });
 }));
 
