@@ -172,6 +172,35 @@
     ["save","reset","undo","read"].forEach((name,i)=>buttons[i].onclick=()=>run(name));
     run("read");return panel;
   }
+  function davPanel(){
+    const box=element("section","ih-card"),url="/api/v1/system/backups/webdav";
+    box.id="ih-dav";
+    box.innerHTML='<h2>WebDAV 异地备份</h2><p class="ih-muted">仅支持公网 HTTPS 域名（443），请先创建专用目录。使用独立的读写账号。远端文件需自行清理，恢复后需重新配置。</p>'+
+      '<label>目录地址<input type="url" placeholder="https://dav.example.com/backups/" autocomplete="off"></label>'+
+      '<label>用户名<input type="text" autocomplete="off"></label>'+
+      '<label>应用密码<input type="password" autocomplete="new-password" placeholder="每次保存均需重新输入"></label>'+
+      '<label><input type="checkbox"> 自动备份完成后上传并回读校验</label>'+
+      '<div class="ih-org-bar"><button type="button" class="ih-button">保存 WebDAV</button><button type="button" class="ih-button ih-button-quiet">刷新远端状态</button><button type="button" class="ih-button ih-button-quiet">移除配置</button></div><p role="status" class="ih-muted"></p>';
+    const [address,user,pass,automatic]=box.querySelectorAll("input"),[save,refresh,remove]=box.querySelectorAll("button"),status=box.querySelector("[role=status]");
+    async function run(method){
+      const body=method==="PUT"?JSON.stringify({url:address.value.trim(),username:user.value,password:pass.value,automatic:automatic.checked}):undefined;
+      pass.value="";
+      box.querySelectorAll("button,input").forEach(x=>x.disabled=true);
+      try{
+        const data=await request(url,{method,body});
+        address.value=data.url||"";user.value=data.username||"";automatic.checked=!!data.automatic;
+        status.textContent=!data.configured?"未配置异地备份":data.last?
+          (data.last.ok?"最近上传校验通过":"最近上传或校验失败")+" · "+new Date(data.last.at).toLocaleString()+" · "+data.last.id:
+          "配置已保存，尚未验证。请在备份列表选择一份上传。";
+        status.style.overflowWrap="anywhere";
+      }catch(error){status.textContent=error.message;}
+      finally{box.querySelectorAll("button,input").forEach(x=>x.disabled=false);}
+    }
+    save.onclick=()=>run("PUT");refresh.onclick=()=>run("GET");
+    remove.onclick=()=>{if(confirm("移除本站 WebDAV 配置？远端已有文件会保留。"))run("DELETE");};
+    run("GET");
+    return box;
+  }
   function backupPanel(){
     const box=element("section","ih-card"),url="/api/v1/system/backups";
     box.id="ih-backups";
@@ -196,7 +225,7 @@
       const head=table.createTHead().insertRow();
       for(const label of ["项目","当前","快照","恢复后"])head.append(element("th","",label));
       const body=table.createTBody();
-      for(const [key,label] of Object.entries({schemaVersion:"库版本",users:"用户",owners:"启用的 Owner",accounts:"邮箱",messages:"邮件",channels:"通知渠道",sessions:"会话",invitations:"邀请",shares:"分享",codes:"恢复码",schedules:"备份计划配置"})){
+      for(const [key,label] of Object.entries({schemaVersion:"库版本",users:"用户",owners:"启用的 Owner",accounts:"邮箱",messages:"邮件",channels:"通知渠道",sessions:"会话",invitations:"邀请",shares:"分享",codes:"恢复码",schedules:"备份计划配置",dav:"异地备份配置"})){
         const row=body.insertRow();
         row.append(element("th","",label));
         for(const source of [current,summary,restored]){
@@ -207,7 +236,7 @@
       const wrap=element("div","");wrap.style.overflowX="auto";wrap.append(table);
       const close=element("button","ih-button ih-button-quiet","关闭预览");
       close.type="button";close.onclick=()=>{report.hidden=true;};
-      report.append(wrap,element("p","ih-muted","恢复会回退密码、权限、邮件及站点设置，清空全部会话、邀请、分享、恢复码和备份计划。请先另存当前备份，保管原主密钥，在隔离环境确认 Owner 可登录。"),close);
+      report.append(wrap,element("p","ih-muted","恢复会回退密码、权限、邮件及站点设置，清空全部会话、邀请、分享、恢复码、备份计划和异地配置。请先另存当前备份，保管原主密钥，在隔离环境确认 Owner 可登录。"),close);
       report.hidden=false;report.scrollIntoView({block:"nearest"});
     }
     let loaded=false;
@@ -216,6 +245,10 @@
       report.hidden=true;
       status.textContent="正在处理…";
       try{
+        if(action==="upload"){
+          await request(url+"/"+encodeURIComponent(id)+"/upload",{method:"POST",body:"{}"});
+          status.textContent="WebDAV 上传并回读校验通过";return;
+        }
         if(action==="preview"){
           const result=await request(url+"/"+encodeURIComponent(id)+"/preview",{method:"POST",body:"{}"});
           showPreview(result);status.textContent="恢复演练完成";return;
@@ -238,7 +271,9 @@
           check.type="button";check.onclick=()=>run("verify",item.id);
           link.href=url+"/"+encodeURIComponent(item.id)+"/download";
           const preview=element("button","ih-button ih-button-quiet","恢复预览");preview.type="button";preview.onclick=()=>run("preview",item.id);
-          row.append(element("span","",(item.id.startsWith("auto-")?"自动":"手动")+" · "+new Date(item.created).toLocaleString()+" · "+Math.ceil(item.bytes/1024)+" KiB"),check,preview,link);
+          const upload=element("button","ih-button ih-button-quiet","上传到 WebDAV");upload.type="button";
+          upload.onclick=()=>{if(confirm("将这份加密备份上传到已保存的 WebDAV 目录？"))run("upload",item.id);};
+          row.append(element("span","",(item.id.startsWith("auto-")?"自动":"手动")+" · "+new Date(item.created).toLocaleString()+" · "+Math.ceil(item.bytes/1024)+" KiB"),check,preview,link,upload);
           list.append(row);
         }
         status.textContent=message||(data.busy?"任务执行中，请稍后刷新":data.items.length?"共 "+data.items.length+" 份备份":"还没有备份");
@@ -1301,7 +1336,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');danger.id='ih-delete-account';danger.type='button';s.append(danger);}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});alert('密码已更新，请重新登录');lock();}catch(error){alert(error.message);}};
     s.querySelector('#ih-logout-all').onclick=async()=>{await request('/api/auth/logout-all',{method:'POST'});lock();}; return s;
   }
-  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(featurePanel(),versionPanel(),diagnosticsPanel(),backupPanel(),syncPanel(),imapSettings(),brandingSettings(),legalSettings());return s;}
+  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(featurePanel(),versionPanel(),diagnosticsPanel(),backupPanel(),davPanel(),syncPanel(),imapSettings(),brandingSettings(),legalSettings());return s;}
   function brandingSettings() {
     const section = element("section", "ih-card ih-branding-settings");
     section.append(element("h2", "", "站点品牌"), element("p", "ih-section-copy", "站点名称会显示在登录页、侧边栏和浏览器标题中。名称支持 1–60 个 Unicode 字符；留空恢复默认名称。"));
