@@ -32,7 +32,7 @@ function parseCsv(csv){
   if(!records.length)throw Error();
   return records;
 }
-function plan(storage,userId,records,servers){
+function plan(storage,userId,records,servers,enabled=()=>true){
   const addresses=storage.db.prepare("SELECT address FROM mail_accounts WHERE user_id=?").all(userId);
   const seen=new Set(addresses.map(row=>row.address.toLowerCase()));
   const limit=storage.db.prepare("SELECT mail_account_limit n FROM quotas WHERE user_id=?").get(userId)?.n;
@@ -43,6 +43,7 @@ function plan(storage,userId,records,servers){
     const [username,provider,groupName,remark,tags]=fields.map((x,i)=>i<2?x.toLowerCase():x);
     if(username.length>254||!/^[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(username))return error("邮箱地址格式错误");
     if(!["google","microsoft","imap"].includes(provider)||normalizeProvider(provider,username)!==provider)return error("请检查服务商，QQ 和网易邮箱请选择 imap");
+    if(!enabled(provider))return error("站点已暂停新增此类邮箱");
     const domain=username.split("@")[1];
     const imapHost=provider==="imap"&&Object.hasOwn(servers,domain)?servers[domain][0]:null;
     if(provider==="imap"&&!imapHost)return error("此域名尚未配置 IMAP 服务器");
@@ -56,13 +57,13 @@ function plan(storage,userId,records,servers){
     return {line,username,provider,imapHost,metadata,state:"ready",message:provider==="imap"?"待填写专用密码":"待授权"};
   });
 }
-function registerCsv(app,storage,auth,servers){
+function registerCsv(app,storage,auth,servers,enabled){
   app.post("/api/accounts/csv",(req,res)=>{
     let records;
     try{records=parseCsv(req.body?.csv);}
     catch{return res.status(400).json({success:false,message:"请使用模板表头及 UTF-8 编码，填写 1–100 行，文件不超过 64 KiB。"});}
     const uid=req.user.id,db=storage.db;
-    const rows=plan(storage,uid,records,servers());
+    const rows=plan(storage,uid,records,servers(),enabled);
     const digest=crypto.createHash("sha256").update(JSON.stringify([uid,rows])).digest("hex");
     const ready=rows.filter(r=>r.state==="ready");
     res.set("Cache-Control","no-store");

@@ -426,3 +426,26 @@ test('Owner loads diagnostics on demand and exports a JSON report in memory',asy
   await page.setViewportSize({width:390,height:844});
   expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
 });
+
+test("Owner disables CSV import and undoes without a restart",async({page})=>{
+  await unlock(page);
+  await page.locator('[data-page="admin"]').first().click();
+  const panel=page.locator("#ih-features");
+  const csv=panel.locator('[name="csvImport"]');
+  await expect(csv).toBeChecked();
+  await csv.uncheck();
+  page.once("dialog",d=>d.accept());
+  await panel.getByText("保存功能开关").click();
+  await expect(panel.getByRole("status")).toContainText("已保存");
+  await page.locator('[data-page="accounts"]').first().click();
+  await expect(page.locator("#ih-csv")).toBeHidden();
+  await page.reload();
+  await expect(page.locator("#ih-add")).toBeVisible();
+  await expect(page.locator("#ih-csv")).toBeHidden();
+  await page.locator('[data-page="admin"]').first().click();
+  page.once("dialog",d=>d.accept());
+  await panel.getByText("撤销上次更改").click();
+  await expect(csv).toBeChecked();
+  await page.locator('[data-page="accounts"]').first().click();
+  await expect(page.locator("#ih-csv")).toBeVisible();
+});
