@@ -1759,7 +1759,7 @@
       submit.textContent = due?"正在预约…":"正在发送…";
       try {
         if(pending)await pending;
-        if(draft&&dirty())await persist();
+        if((due&&!draft)||(draft&&dirty()))await persist();
         if(!dialog.isConnected)return;
         const outgoing=values();
         if(draft)Object.assign(outgoing,{draftId:draft.id,revision:draft.revision});
