@@ -76,7 +76,17 @@ test('organize selected accounts atomically inside one tenant',async t=>{
   await put([b],{notificationsEnabled:true},200);
   await retryTenantNotifications({...deps,now:Date.now()+100000});
   assert.equal(sent,1);
-  await pushTenantNotifications([next],{sendFn:async()=>{sent++;}});
+  await pushTenantNotifications([next],{sendFn:async()=>{
+    sent++;
+    await put([b],{notificationsEnabled:false},200);
+    await put([b],{notificationsEnabled:true},200);
+    throw Error("in-flight failure");
+  }});
+  assert.equal(sent,2);
+  const cancelled=JSON.parse(__storage.db.prepare("SELECT status FROM notification_deliveries WHERE message_id=?").get(fresh).status);
+  assert.equal(cancelled.state,"skipped");
+  assert.equal(cancelled.skippedReason,"account_muted");
+  await retryTenantNotifications({...deps,now:Date.now()+200000});
   assert.equal(sent,2);
   assert.equal(repo.get("accounts",b).payload.syncEnabled,false);
   repo.delete("accounts",a);
