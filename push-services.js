@@ -57,7 +57,7 @@ function resolve(auth,channel){
   if(!supports(channel.type))return channel;
   const service=read(auth)[channel.type];
   if(!service.url||service.id!==channel.serviceId)throw Error('推送服务已变更');
-  return {...channel,serverUrl:service.url};
+  return {...channel,serverUrl:service.url,stillCurrent:()=>read(auth)[channel.type].id===service.id};
 }
 function validate(type,config,enabled){
   if((config.token!==undefined&&(!/^[\x21-\x7e]{1,1024}$/.test(config.token)||typeof config.token!=='string'))||
@@ -70,6 +70,7 @@ async function publish(channel,message,lookup,request=https.request){
   validate(type,config,true);
   const u=new URL(address(channel.serverUrl)+'/');
   const pin=await endpoint(u.hostname,lookup);
+  if(channel.stillCurrent&&!channel.stillCurrent())throw Error('推送服务已变更');
   const ntfy=type==='ntfy';
   const data=Buffer.from(JSON.stringify({title:message.title,message:message.content,...(ntfy?{topic:config.topic}:{priority:5})}));
   const headers={Host:u.hostname,'Content-Type':'application/json','Content-Length':data.length};
