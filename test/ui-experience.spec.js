@@ -914,3 +914,50 @@ test('Owner sees backup failure advice and refreshed history without a reload',a
   await box.getByText('近期备份失败记录（1）').click();
   await expect(box.locator('.ih-backup-history p')).toContainText(message);
 });
+
+test('browser alerts are opt-in and expose only counts, close on account switch',async({page})=>{
+  await unlock(page);
+  await page.addInitScript(()=>{
+    const stats=window.alertStats={permission:0,notes:[],sounds:0,connections:0,closed:0};
+    window.Notification=class {
+      static permission='default';
+      static async requestPermission(){stats.permission++;return this.permission='granted';}
+      constructor(title,options){stats.notes.push({title,options});}
+      close(){}
+    };
+    window.AudioContext=class {
+      state='running';currentTime=0;destination={};
+      async close(){}
+      createGain(){return {gain:{setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}};}
+      createOscillator(){return {frequency:{},connect(){},start(){stats.sounds++;},stop(){}};}
+    };
+    const original=window.fetch;
+    window.fetch=(url,opts)=>{
+      if(url!=='/api/v1/browser-alerts')return original(url,opts);
+      stats.connections++;
+      const stream=new ReadableStream({start(controller){
+        window.sendCount=()=>controller.enqueue(new TextEncoder().encode('data: {"count":2}\\n\\n'));
+        opts.signal.addEventListener('abort',()=>{stats.closed++;controller.close();});
+      }});
+      return Promise.resolve(new Response(stream,{headers:{'content-type':'text/event-stream'}}));
+    };
+  });
+  await mockMailExperience(page);
+  await page.locator('[data-page=notifications]').first().click();
+  const panel=page.locator('#ih-browser-alerts');
+  const stats=()=>page.evaluate(()=>window.alertStats);
+  expect(await stats()).toEqual({permission:0,notes:[],sounds:0,connections:0,closed:0});
+  await panel.getByText('开启浏览器通知').click();
+  await panel.getByText('开启声音提醒').click();
+  await expect.poll(async()=> (await stats()).connections).toBe(2);
+  await page.evaluate(()=>window.sendCount());
+  await expect.poll(async()=> (await stats()).sounds).toBe(1);
+  const after=await stats();
+  expect(after.permission).toBe(1);
+  expect(after.notes).toHaveLength(1);
+  expect(after.notes[0].options.body).toContain('2 封新邮件');
+  expect(JSON.stringify(after.notes)).not.toMatch(/验证码|123456|example.com/);
+  await page.evaluate(()=>window.dispatchEvent(new StorageEvent('storage',{key:'inboxharbor.active-user',newValue:'other'})));
+  await expect(panel).toHaveCount(0);
+  expect((await stats()).closed).toBe(2);
+});
