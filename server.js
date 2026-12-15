@@ -1920,12 +1920,13 @@ app.post("/api/v1/notification-rules/preview",(req,res)=>{
   if(policy.dedupeMinutes){
     try{entries=JSON.parse(authService.setting(dedupeSettingKey(req.user.id),'{}'))||{};}catch{}
   }
+  const junkReason=junkRules.matcher(storage,req.user.id)(mail);
   const outcomes=match.channelIds.map(id=>{
     const prior=policy.dedupeMinutes&&entries[deliveryDedupeKey(id,mail)];
-    const state=paused?'paused':quiet?'quiet':duplicateState(prior?.at>now?null:prior,policy.dedupeMinutes,now)||'candidate';
+    const state=junkReason?'local_junk':paused?'paused':quiet?'quiet':duplicateState(prior?.at>now?null:prior,policy.dedupeMinutes,now)||'candidate';
     return {id,state};
   });
-  res.json({success:true,...match,paused,quiet,at:now,outcomes,dedupeMinutes:policy.dedupeMinutes});
+  res.json({success:true,...match,junkReason,paused,quiet,at:now,outcomes,dedupeMinutes:policy.dedupeMinutes});
 });
 app.put("/api/v1/notification-rules", (req, res) => {
   const tenant = loadTenantState(storage, req.user.id);
