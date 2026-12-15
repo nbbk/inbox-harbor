@@ -2405,6 +2405,43 @@
     return s;
   }
   let localAlerts;
+  function webPushPanel(){
+    const panel=element('section','ih-card');
+    panel.id='ih-web-push';
+    panel.innerHTML='<h3>后台新邮件提醒</h3><p class="ih-muted">关闭页面后仍可提醒。浏览器推送服务会获知投递时间和站点公开联系邮箱，仅显示“有新邮件”。沿用通知规则和免打扰。仅在私人设备开启，退出或会话到期后需重新开启。</p><div class="ih-org-bar"><button type="button" class="ih-button">开启后台提醒</button><button type="button" class="ih-button ih-button-quiet">关闭后台提醒</button><button type="button" class="ih-button ih-button-quiet">检查状态</button></div><p role="status"></p>';
+    const buttons=[...panel.querySelectorAll('button')],status=panel.querySelector('[role=status]');
+    const epoch=sessionEpoch,path='/api/v1/web-push';
+    buttons.forEach((button,index)=>button.onclick=async()=>{
+      if(epoch!==sessionEpoch)return;
+      buttons.forEach(b=>b.disabled=true);
+      let timer;
+      try{
+        if(index===1){
+          await request(path,{method:'DELETE'});
+          status.textContent='已取消当前会话的投递。浏览器通知权限可在站点设置中撤销。';
+          return;
+        }
+        if(!navigator.serviceWorker||!window.PushManager||!window.Notification)throw Error('请使用支持推送的 HTTPS 浏览器，手机可尝试先添加到主屏幕。');
+        if(index===0&&await Notification.requestPermission()!=='granted')throw Error('请在浏览器中允许本站通知。');
+        if(epoch!==sessionEpoch)return;
+        const state=await request(path);
+        const reg=await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('后台服务尚未就绪，请刷新重试。')),8000);})]);
+        let sub=await reg.pushManager.getSubscription();
+        if(index===2){
+          status.textContent=state.subscribed&&sub&&Notification.permission==='granted'?'当前会话已订阅，实际送达取决于浏览器和网络。':'当前设备尚未就绪，请重新开启。';
+          return;
+        }
+        if(epoch!==sessionEpoch)return;
+        const key=Uint8Array.from(atob(state.publicKey.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+        if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+        if(epoch!==sessionEpoch)return;
+        await request(path,{method:'PUT',body:JSON.stringify({endpoint:sub.endpoint})});
+        status.textContent='已开启后台提醒';
+      }catch(err){status.textContent=err.name==='Error'?err.message:'订阅失败，请检查推送权限、网络及站点设置。';}
+      finally{clearTimeout(timer);buttons.forEach(b=>b.disabled=false);}
+    });
+    return panel;
+  }
   function browserAlertPanel(){
     const panel=element("section","ih-card");
     panel.id="ih-browser-alerts";
@@ -2536,7 +2573,7 @@
     const s = element("section", "ih-page");
     s.id = "ih-notifications";
     s.innerHTML = '<div class="ih-section-head"><div><h2>通知渠道</h2><p class="ih-section-copy">配置推送渠道与共享阅读规则。</p><p id="ih-notification-policy"></p></div></div><div class="ih-layout"><div><section class="ih-share-settings" aria-labelledby="ih-share-title"><div class="ih-share-icon" aria-hidden="true">🔗</div><div class="ih-share-copy"><h3 id="ih-share-title">共享阅读链接</h3><p>默认仅提醒。仅选择带链接的渠道才会自动分享全文。改回仅提醒不会撤销旧链接，请到个人中心撤销。</p></div><label class="ih-share-field" for="ih-share-days"><span>有效期</span><span class="ih-share-input"><input id="ih-share-days" type="number" min="1" max="365" value="30" inputmode="numeric" aria-label="查看链接有效期（天）" aria-describedby="ih-share-hint"><b>天</b></span><small id="ih-share-hint">1–365 天，默认 30 天</small></label></section><div class="ih-channels" id="ih-channel-list"></div><div class="ih-save-row"><button id="ih-save" class="ih-button">保存通知设置</button><span>保存后对新生成的链接生效</span></div></div><aside class="ih-card ih-guide" id="ih-channel-guide"><p>选择一个渠道</p><h3>配置说明</h3><p>每个渠道可单独设置通知内容。仅提醒不附邮件详情，凭据不会回显。</p></aside></div><section class="ih-card ih-notification-rules"><div class="ih-section-head"><div><h3>通知规则与免打扰</h3><p class="ih-section-copy">规则按账户、发件人和关键词同时满足；发件人和关键词按包含文字匹配，不区分大小写。没有启用规则时使用所有启用渠道；多条规则命中同一邮件时，同一渠道只投递一次。</p></div><button id="ih-rules-save" class="ih-button">保存规则</button></div><div id="ih-rules-list"></div><button id="ih-rules-add" type="button" class="ih-button ih-button-quiet">添加规则</button><fieldset class="ih-quiet-hours"><legend>免打扰时段</legend><label><input id="ih-quiet-enabled" type="checkbox"> 启用</label><label>开始 <input id="ih-quiet-start" type="time"></label><label>结束 <input id="ih-quiet-end" type="time"></label><label>时区 <input id="ih-quiet-timezone" placeholder="Asia/Shanghai"></label></fieldset><p class="ih-section-copy">免打扰期间保存待发通知，结束后自动投递；开始与结束相同表示不静音。渠道测试会立即发送，不受规则和免打扰限制。</p><label class="ih-field-label">重复通知抑制（分钟）<input id="ih-dedupe-minutes" type="number" min="0" max="60" value="0"></label><p class="ih-section-copy">0 表示关闭。相同邮箱、发件人、主题和验证码在同一渠道成功投递后，窗口内不再重复通知；不同邮件正文不会合并。</p><p id="ih-rules-status" role="status" class="ih-section-copy"></p><button id="ih-rules-reload" type="button" class="ih-button ih-button-quiet">重新加载已保存规则</button></section><section class="ih-card ih-delivery-history"><div class="ih-section-head"><div><h3>通知历史</h3><p class="ih-section-copy">仅展示当前账户的投递状态，不包含凭据。</p></div><button id="ih-history-refresh" class="ih-button ih-button-quiet">刷新历史</button></div><div id="ih-delivery-history" class="ih-simple-list">正在加载…</div></section>';
-    s.querySelector(".ih-layout").before(browserAlertPanel());
+    s.querySelector(".ih-layout").before(browserAlertPanel(),webPushPanel());
     installRulePreview(s.querySelector(".ih-notification-rules"));
     const historyControls = element("div","ih-history-controls");
     const historyState = document.createElement("select"); historyState.id="ih-history-state"; historyState.setAttribute("aria-label","通知状态");
