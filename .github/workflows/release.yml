@@ -1,0 +1,99 @@
+name: Signed release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Exact package version without v'
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: signed-release
+  cancel-in-progress: false
+jobs:
+  validate:
+    if: github.repository == 'nbbk/inbox-harbor' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Validate version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$VERSION" = "$(node -p "require('./package.json').version")"
+      - run: npm ci
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test
+  publish:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      packages: write
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check tag and branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/nbbk/inbox-harbor/commits/main --jq .sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/nbbk/inbox-harbor/git/matching-refs/tags/v$VERSION" --jq 'length')" = 0
+      - name: Build and smoke test exact revision
+        run: |
+          set -euo pipefail
+          image="ghcr.io/nbbk/inbox-harbor:sha-$GITHUB_SHA"
+          docker build --platform linux/amd64 --build-arg INBOXHARBOR_REVISION="$GITHUB_SHA" -t "$image" .
+          docker run -d --name ih-test --network none -e INBOXHARBOR_ADMIN_TOKEN="$(openssl rand -hex 32)" "$image"
+          trap 'docker rm -fv ih-test' EXIT
+          for attempt in {1..30}; do
+            if docker exec ih-test node -e "fetch('http://127.0.0.1:5555/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Publish digest
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/nbbk/inbox-harbor:sha-$GITHUB_SHA"
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker push "$image"
+          ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$image")
+          [[ "$ref" =~ ^ghcr.io/nbbk/inbox-harbor@sha256:[0-9a-f]{64}$ ]]
+          echo "digest=${ref#*@}" >> "$GITHUB_OUTPUT"
+      - name: Sign manifest
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          RELEASE_PUBLIC_KEY: ${{ vars.RELEASE_PUBLIC_KEY }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: node release-manifest.js "$GITHUB_SHA" "$DIGEST" > "$RUNNER_TEMP/manifest.txt"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/nbbk/inbox-harbor/commits/main --jq .sha)" = "$GITHUB_SHA"
+          gh api --method POST repos/nbbk/inbox-harbor/git/refs -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA"
+          gh release create "v$VERSION" --verify-tag --title "v$VERSION" --generate-notes --notes-file "$RUNNER_TEMP/manifest.txt"
