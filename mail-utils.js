@@ -152,7 +152,17 @@ function includesText(value, query) {
   return String(value || "").toLowerCase().includes(query);
 }
 
+function prepareMail(mail,rules,junk){
+  const value=publicMail(mail,rules);
+  const reason=junk?.(mail);
+  return reason?{...value,category:"垃圾邮件",junkReason:reason}:value;
+}
+
 function queryMails(mails, query = {}, rules = [], junk=null) {
+  return pagePrepared(mails.map(mail=>prepareMail(mail,rules,junk)),query);
+}
+
+function pagePrepared(mails,query){
   const positiveInt = (value, fallback, max) => {
     const parsed = Number.parseInt(value, 10);
     return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, max) : fallback;
@@ -178,11 +188,7 @@ function queryMails(mails, query = {}, rules = [], junk=null) {
     : ["false", "0"].includes(String(query.hasCode).toLowerCase())
       ? false
       : null;
-  const prepared = sortMailsNewestFirst(mails.map(mail=>{
-    const value=publicMail(mail,rules);
-    const reason=junk?.(mail);
-    return reason?{...value,category:"垃圾邮件",junkReason:reason}:value;
-  })).sort(
+  const prepared = sortMailsNewestFirst(mails).sort(
     (a, b) => Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned)),
   );
   const facets = { 全部: prepared.filter((mail) => mail.direction !== "sent" && !mail.junkReason).length };
@@ -264,6 +270,6 @@ module.exports = {
   getGmailBody,
   isNakedCssBlock,
   publicMail,
-  queryMails,
+  queryMails, prepareMail, pagePrepared,
   sortMailsNewestFirst,
 };
