@@ -23,6 +23,18 @@ test('only owner changes branding; public endpoint survives restart and reset us
     assert.equal((await call('/api/v1/branding',{method:'PUT',body:JSON.stringify({logoDataUrl:png})})).status,401);
     const login = async email => (await call('/api/auth/login',{method:'POST',body:JSON.stringify({email,password:'branding safe password'})})).headers.get('set-cookie').split(';')[0];
     const admin = await login('brand-admin@example.com'), cookie = await login('brand-owner@example.com');
+    const notice = '/api/v1/notice';
+    const publish = (session,text,revision) => call(notice,{method:'PUT',headers:{cookie:session},body:JSON.stringify({text,revision})});
+    assert.equal((await call(notice)).status,401);
+    assert.equal((await publish(admin,'test',0)).status,403);
+    assert.equal((await publish(cookie,'x'.repeat(501),0)).status,400);
+    assert.equal((await publish(cookie,'abc\u202e',0)).status,400);
+    const announcement = '维护时间\n<test>';
+    assert.deepEqual(await (await publish(cookie,announcement,0)).json(),{text:announcement,revision:1});
+    assert.equal((await publish(cookie,'stale',0)).status,409);
+    assert.deepEqual(await (await call(notice,{headers:{cookie:admin}})).json(),{text:announcement,revision:1});
+    assert.ok(!JSON.stringify(await (await call('/api/auth/branding')).json()).includes('<test>'));
+    assert.deepEqual(await (await publish(cookie,'',1)).json(),{text:'',revision:2});
     assert.equal((await call('/api/v1/branding',{method:'PUT',headers:{cookie:admin},body:JSON.stringify({logoDataUrl:png})})).status,403);
     assert.equal((await call('/api/v1/branding',{method:'PUT',headers:{cookie,origin:'https://evil.example'},body:JSON.stringify({logoDataUrl:png})})).status,403);
     assert.equal((await call('/api/v1/branding',{method:'PUT',headers:{cookie},body:JSON.stringify({logoDataUrl:png})})).status,200);
