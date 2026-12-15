@@ -2696,7 +2696,8 @@ app.delete("/api/classification-rules/:id", (req, res) => {
   res.json({ success: true });
 });
 
-app.post("/api/mails/send", async (req, res) => {
+const withDraft=require("./drafts").registerDrafts(app,storage);
+app.post("/api/mails/send", withDraft(async (req, res,clearDraft) => {
   const tenant = loadTenantState(storage, req.user.id);
   const { accountId, to, subject, body } = req.body || {};
   const recipient = String(to || "").trim();
@@ -2804,8 +2805,9 @@ app.post("/api/mails/send", async (req, res) => {
   };
   sentMail.id = tenant.repo.insert('messages', sentMail, { account_id: account.id });
   authService.audit(req.user, 'mail.sent', 'mail_account', account.id, { provider: account.provider });
+  clearDraft?.();
   res.json({ success: true, message: "邮件已发送", mail: publicMail(sentMail) });
-});
+}));
 
 app.delete("/api/mails/:id", (req, res) => {
   const tenant = loadTenantState(storage, req.user.id);
