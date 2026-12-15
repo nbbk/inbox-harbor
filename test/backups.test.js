@@ -17,6 +17,10 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
   }
   const get=async()=> (await call(mine)).json();
   assert.equal((await get()).settings.intervalHours,0);
+  __auth.createInvitation(owner,'unused@example.com','user');
+  __auth.setSetting('backup_schedule','{"intervalHours":0,"keep":3}');
+  __storage.db.prepare("INSERT INTO mail_messages(id,user_id,payload,created_at) VALUES ('m',?,?,datetime('now'))").run(owner.id,__storage.encrypt({subject:'test'}));
+  __storage.db.prepare("INSERT INTO share_links(id,user_id,mail_id,token_hash,payload,created_at) VALUES ('s',?,'m','token',?,datetime('now'))").run(owner.id,__storage.encrypt({}));
   const {id}=await (await call(mine,'POST','',{})).json();
   const prefix='/'+id;
   for(const role of ['admin','user']){
@@ -25,7 +29,7 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
     others.push(session(__auth.db.prepare('SELECT * FROM users WHERE email=?').get(email)));
   }
   const {summary}=await (await call(mine,'POST',prefix+'/verify',{})).json();
-  assert.deepEqual([summary.users,summary.accounts,summary.messages],[1,0,0]);
+  assert.deepEqual([summary.users,summary.accounts,summary.messages],[1,0,1]);
   const bytes=Buffer.from(await (await call(mine,'GET',prefix+'/download')).arrayBuffer());
   assert.equal(bytes.length,(await get()).items[0].bytes);
   for(const value of ['SQLite format 3','owner@example.com',__storage.key])assert.equal(bytes.includes(value),false);
@@ -50,11 +54,23 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
   await assert.rejects(restore(file,dir,__storage.key));
   await assert.rejects(restore(file,target,Buffer.alloc(32,123)));
   assert.equal(fs.existsSync(target),false);
+  const rename=t.mock.method(fs,'renameSync',(src,dst)=>{
+    assert.equal(fs.existsSync(dst),false);
+    assert.equal(path.dirname(src),target);
+    throw Error('interrupt before publish');
+  });
+  await assert.rejects(restore(file,target,__storage.key),/interrupt before publish/);
+  rename.mock.restore();
+  assert.equal(fs.existsSync(target),false);
   await restore(file,target,__storage.key);
   const db=new DatabaseSync(path.join(target,'inboxharbor.db'),{readOnly:true});
   try{
     assert.equal(db.prepare('SELECT count(*) n FROM users').get().n,1);
-    assert.equal(db.prepare('SELECT count(*) n FROM sessions').get().n,0);
+    for(const table of ['sessions','invitations','share_links','recovery_codes']){
+      assert.equal(db.prepare('SELECT count(*) n FROM '+table).get().n,0);
+      assert.ok(__storage.db.prepare('SELECT count(*) n FROM '+table).get().n>0);
+    }
+    assert.equal(db.prepare("SELECT value FROM instance_settings WHERE key='backup_schedule'").get(),undefined);
   }finally{db.close();}
   bytes[50]^=1;fs.writeFileSync(file,bytes);
   await call(mine,'POST',prefix+'/verify',{},500);
