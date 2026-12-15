@@ -61,9 +61,17 @@ test("verify does not persist; credentials stay private and SMTP honors permissi
     const msg={accountId:saved.accountId,to:"recipient@example.org",subject:"test",body:"body"};
     for(const to of ["a@example.org,b@example.org","a@example.org;hidden",["a@example.org"],"a@example.org\r\nBcc:x@example.org"])
       assert.equal((await call("/api/mails/send",{...msg,to})).status,400);
-    assert.equal((await call("/api/mails/send",msg)).status,200);
+    const draft=await (await call('/api/v1/drafts',msg)).json();
+    const outgoing={...msg,draftId:draft.id,revision:draft.revision};
+    assert.equal((await call('/api/mails/send',{...outgoing,to:'changed@example.org'})).status,409);
+    assert.equal((await call('/api/mails/send',outgoing)).status,200);
+    assert.equal((await call('/api/v1/drafts/'+draft.id)).status,404);
+    assert.equal((await call('/api/mails/send',outgoing)).status,409);
     await call("/api/accounts/"+saved.accountId+"/permissions",{sendEnabled:false},"PUT");
     assert.equal((await call("/api/mails/send",msg)).status,403);
+    const savedAgain=await (await call('/api/v1/drafts',msg)).json();
+    assert.equal((await call('/api/mails/send',{...msg,draftId:savedAgain.id,revision:savedAgain.revision})).status,403);
+    assert.equal((await call('/api/v1/drafts/'+savedAgain.id)).status,200);
     assert.equal(imap.smtp.mock.calls.length,1);
   }finally{await new Promise(r=>server.close(r));closeStorage();fs.rmSync(dir,{force:true,recursive:true});}
 });
