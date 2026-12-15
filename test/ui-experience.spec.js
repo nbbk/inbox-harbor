@@ -1409,3 +1409,37 @@ test("opening an unread message retries after a failed read update",async({page}
   await target.click();
   await expect.poll(()=>attempts).toBe(2);
 });
+
+test("install entry and offline root never replay private API data",async({page,context})=>{
+  await unlock(page);
+  await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
+  await page.reload({waitUntil:"domcontentloaded"});
+  await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+  await page.locator('.ih-nav [data-page="profile"]').click();
+  const panel=page.locator("#ih-install");
+  await expect(panel).toContainText("添加到主屏幕");
+  await page.evaluate(()=>{
+    const event=new Event("beforeinstallprompt",{cancelable:true});
+    event.prompt=async()=>{};
+    event.userChoice=Promise.resolve({outcome:"dismissed"});
+    window.dispatchEvent(event);
+  });
+  await panel.getByRole("button",{name:"安装到此设备"}).click();
+  await expect(panel).toContainText("已取消");
+  const probe=()=>page.evaluate(async()=>Promise.all(["/api/auth/me","/api/mails?page=1"].map(async url=>{
+    try{return (await fetch(url,{cache:"no-store"})).status;}catch{return "offline";}
+  })));
+  expect(await probe()).toEqual([200,200]);
+  try{
+    await context.setOffline(true);
+    await expect(page.locator("#ih-network")).toBeVisible();
+    expect(await probe()).toEqual(["offline","offline"]);
+    const response=await page.goto("/",{waitUntil:"domcontentloaded"});
+    expect(response.fromServiceWorker()).toBe(true);
+    await expect(page.locator("body")).toContainText("离线");
+    await expect(page.locator("body")).not.toContainText("qa-owner@example.com");
+    expect(await page.evaluate(async()=>await caches.keys())).toEqual([]);
+  }finally{await context.setOffline(false);}
+  await page.getByText("重新连接").click();
+  await expect(page.locator("#ih-profile")).toBeVisible();
+});
