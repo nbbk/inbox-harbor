@@ -111,4 +111,4 @@ if(!isMainThread&&workerData?.snapshotJob){
   Promise.resolve().then(()=>restore(file,dir,keyPath?fs.readFileSync(keyPath):require('./storage').decodeMasterKey(process.env.INBOXHARBOR_MASTER_KEY)))
     .then(console.log).catch(()=>{console.error('恢复失败，请检查备份、原主密钥、磁盘空间和目标目录（必须不存在）');process.exitCode=1;});
 }
-module.exports={restore};
+module.exports={restore,run};
