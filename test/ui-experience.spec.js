@@ -651,3 +651,40 @@ test('reply and forward use the original account, explicit recipient and safe qu
   expect(sent).toHaveLength(1);
   expect(sent[0]).toMatchObject({accountId:'account-a',to:'recipient@example.org',body:expect.stringContaining('原邮件正文')});
 });
+
+test('private drafts autosave, reopen and update without sending',async({page})=>{
+  await unlock(page);
+  let sent=0;
+  await page.route('**/api/mails/send',r=>{sent++;return r.fulfill({json:{success:true}});});
+  const subject='draft-'+Date.now(),body='第一行\n尚未定稿 <b>原样保留</b>';
+  const form=page.locator('.ih-compose-dialog[open]');
+  const field=name=>form.locator('[name='+name+']');
+  async function resume(){
+    await page.reload();
+    await page.locator('#ih-drafts').click();
+    const row=page.locator('.ih-draft-row').filter({hasText:subject});
+    await expect(row).toHaveCount(1);
+    await row.getByText('继续编辑').click();
+    await expect(field('subject')).toHaveValue(subject);
+  }
+  await page.locator('#ih-compose').click();
+  await field('subject').fill(subject);
+  await field('body').fill(body);
+  await expect(form.getByRole('status')).toContainText('草稿已保存',{timeout:8000});
+  await resume();
+  await expect(field('to')).toHaveValue('');
+  await expect(field('body')).toHaveValue(body);
+  await field('to').fill('recipient@example.org');
+  await field('body').fill(body+' 已修改');
+  await form.getByText('保存草稿',{exact:true}).click();
+  await expect(form).toHaveCount(0);
+  await resume();
+  await expect(field('to')).toHaveValue('recipient@example.org');
+  await expect(field('body')).toHaveValue(body+' 已修改');
+  await form.locator('.ih-compose-cancel').click();
+  await page.locator('#ih-drafts').click();
+  page.once('dialog',d=>d.accept());
+  await page.locator('.ih-draft-row').filter({hasText:subject}).getByText('删除草稿').click();
+  await expect(page.locator('.ih-draft-row').filter({hasText:subject})).toHaveCount(0);
+  expect(sent).toBe(0);
+});
