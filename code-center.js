@@ -44,6 +44,21 @@ function describe(mail,id){
     expiresAt:code?expiry(plain,received):null,domains:[...domains]};
 }
 function registerCodes(app,storage){
+  app.get("/api/v1/codes/:id/source",(req,res)=>{
+    res.set("Cache-Control","private, no-store");
+    const row=storage.db.prepare("SELECT payload FROM mail_messages WHERE user_id=? AND id=?").get(req.user.id,req.params.id);
+    const mail=row&&storage.decrypt(row.payload);
+    const item=mail&&describe(mail,req.params.id);
+    if(!item)return res.status(404).json({success:false,message:"邮件不存在或已移除"});
+    const links=[];
+    for(const raw of (Array.isArray(mail.links)?mail.links:[]).slice(0,8)){
+      try{
+        const url=new URL(raw);
+        if(url.protocol==="https:"&&!url.username&&!url.password&&item.domains.includes(url.hostname)&&/(verify|confirm|activate|reset|login|auth)/i.test(url.pathname+url.search))links.push(url.href);
+      }catch{}
+    }
+    res.json({success:true,subject:mail.subject,sender:mail.sender,content:mail.content||mail.preview,links});
+  });
   app.get("/api/v1/codes",(req,res)=>{
     res.set("Cache-Control","private, no-store");
     const uid=req.user.id;
