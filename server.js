@@ -224,6 +224,7 @@ function parseDeliveryStatus(value) { try { const parsed = JSON.parse(value || '
 function availablePushChannel(channel){
   return !pushServices.supports(channel.type)||pushServices.read(authService)[channel.type].id===channel.serviceId;
 }
+const browserAlerts=require('./browser-alerts').registerAlerts(app,storage,features,readSessionToken,readTenantNotificationPolicy);
 function notificationPolicyKey(userId) { return `user:${userId}:notificationPolicy`; }
 function readTenantNotificationPolicy(userId, tenant) {
   const row = storage.db.prepare('SELECT value FROM instance_settings WHERE key=?').get(notificationPolicyKey(userId));
@@ -2505,6 +2506,10 @@ function syncAndPersistAccount(userId, accountId) {
       if (!tenant.repo.updateIfUnchanged('accounts', account.id, account, { provider: account.provider, address: account.username }, expectedUpdatedAt)) throw new Error('账户在同步期间已变更');
       storage.db.exec('COMMIT');
     } catch (error) { storage.db.exec('ROLLBACK'); throw error; }
+    try{
+      const fresh=new Set(notifiableMails.map(mail=>mailSourceIdentity(mail,account.id).sourceId));
+      browserAlerts.publish(userId,persistedNewMails.filter(mail=>fresh.has(mail.sourceId)));
+    }catch{console.warn('Browser alert unavailable');}
     return { persistedNewMails, notifiableMails: notifiableMails.map((mail) => storedBySourceId.get(mailSourceIdentity(mail, account.id).sourceId) || mail), account };
   })().finally(() => { if (accountSyncFlights.get(flightKey) === flight) accountSyncFlights.delete(flightKey); });
   accountSyncFlights.set(flightKey, flight); return flight;
@@ -2970,6 +2975,7 @@ let shuttingDown = false;
 function shutdown(server, done = () => {}) {
   if (shuttingDown) return done();
   shuttingDown = true;
+  browserAlerts.stop();
   const pendingBackup=Promise.all([backupControl.stop(),outbox.stop()]);
   let finished=false;
   const finish = async () => { if(finished)return;finished=true;clearInterval(backgroundPollTimer);if(pendingBackup)await pendingBackup; try { storage.close(); } finally { try { instanceLock?.release(); } finally { activeServer=null; done(); } } };
@@ -2979,4 +2985,4 @@ function shutdown(server, done = () => {}) {
   server.close(() => { clearTimeout(timer); finish(); });
 }
 if(require.main===module)startServer();
-module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,__sendOnce:sendOnce,__outbox:outbox,__backups:backupControl,closeStorage:()=>{backupControl.stop();clearInterval(backgroundPollTimer);storage.close();instanceLock?.release();}};
+module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,__sendOnce:sendOnce,__outbox:outbox,__backups:backupControl,closeStorage:()=>{browserAlerts.stop();backupControl.stop();clearInterval(backgroundPollTimer);storage.close();instanceLock?.release();}};
