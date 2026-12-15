@@ -76,7 +76,7 @@ test('Owner features protect direct requests, notifications and existing share U
   const archived={subject:'trash-recovery-fixture',content:'private body',sender:'alerts@example.org',account:'owner@example.com',receivedAt:new Date().toISOString(),direction:'received',isStarred:true};
   const mid=repo.insert('messages',archived), mailPath='/api/mails/'+encodeURIComponent(mid);
   const trash='/api/v1/trash',ids=[mid];
-  const find=async()=> (await call(mine,'GET','/api/mails?q=trash-recovery-fixture')).mails.find(m=>m.id===mid);
+  const find=async()=> (await call(mine,'GET','/api/mails?q=trash-recovery-fixture')).mails.find(m=>m.subject===archived.subject);
   const oldShare=base+'/shared/mail/'+getOrCreateShare(owner.id,mid).token;
   assert.equal((await fetch(oldShare)).status,200);
   await call(member,'DELETE',mailPath,undefined,404);
@@ -93,17 +93,19 @@ test('Owner features protect direct requests, notifications and existing share U
   await call(member,'POST',trash+'/restore',{ids},404);
   await call(member,'POST',trash+'/purge',{ids,confirm:true},404);
   await call(mine,'POST',trash+'/restore',{ids});
+  const restoredId=(await find()).id;
+  assert.notEqual(restoredId,mid);
   assert.equal((await find()).content,archived.content);
   assert.equal((await find()).isStarred,true);
   assert.equal((await fetch(oldShare)).status,404);
   assert.equal((await call(mine,'GET',trash)).total,0);
   const second=repo.insert('messages',{...archived,subject:'second'});
-  await call(mine,'POST',trash+'/move',{ids:[mid,second]});
+  await call(mine,'POST',trash+'/move',{ids:[restoredId,second]});
   await call(mine,'POST',trash+'/purge',{ids},400);
-  await call(mine,'POST',trash+'/purge',{ids:[mid,second],confirm:true});
-  await call(mine,'POST',trash+'/restore',{ids},404);
+  await call(mine,'POST',trash+'/purge',{ids:[restoredId,second],confirm:true});
+  await call(mine,'POST',trash+'/restore',{ids:[restoredId]},404);
   assert.equal((await call(mine,'GET',trash)).total,0);
-  assert.ok(__storage.db.prepare('SELECT id FROM mail_tombstones WHERE user_id=? AND mail_id=?').get(owner.id,mid));
+  assert.ok(__storage.db.prepare('SELECT id FROM mail_tombstones WHERE user_id=? AND mail_id=?').get(owner.id,restoredId));
   const mail={subject:"Demo",content:"sample",account:"owner@example.com",receivedAt:new Date().toISOString()};
   mail.id=repo.insert("messages",mail);
   const share=getOrCreateShare(owner.id,mail.id);
@@ -133,4 +135,17 @@ test('Owner features protect direct requests, notifications and existing share U
   await call(mine,'PUT',url,{action:"reset",revision:next.revision});
   assert.equal((await fetch(publicURL)).status,200);
   assert.deepEqual((await call(mine)).values,values);
+  const queued=[1,2].map(i=>({userId:owner.id,mail:{...archived,subject:'queued-'+i,id:repo.insert('messages',{...archived,subject:'queued-'+i})}}));
+  let deliveries=0;
+  await pushTenantNotifications(queued,{sendFn:async()=>{
+    deliveries++;
+    if(deliveries===1){
+      const ids=[queued[1].mail.id];
+      await call(mine,'POST',trash+'/move',{ids});
+      await call(mine,'POST',trash+'/restore',{ids});
+    }
+  },messageForFn:()=>({})});
+  assert.equal(deliveries,1);
+  assert.equal(repo.get('messages',queued[1].mail.id),null);
+  assert.ok(repo.list('messages').some(row=>row.payload.subject==='queued-2'));
 });
