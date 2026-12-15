@@ -114,7 +114,7 @@ const storage = new Storage(DATA_DIR);
 authService = new AuthService(storage);
 const features=require("./features").registerFeatures(app,authService);
 registerBrandingRoutes(app, authService);
-require("./version-check").registerVersion(app);
+require("./version-check").registerVersion(app,storage);
 const syncPolicy=require("./system-sync");
 const syncControl=syncPolicy.registerSync(app,authService);
 require("./diagnostics").registerDiagnostics(app,storage,syncControl);
