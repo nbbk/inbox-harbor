@@ -1074,6 +1074,8 @@
     });
     navigationControls(shell,side,nav,mobile);
     root.append(shell);
+    clearTimeout(reminderTimer);
+    reminderTimer=setTimeout(checkReminders,30000);
     try{if(sessionStorage.getItem(privacyKey())==="on")coverPrivacy();}catch{}
     if(document.hidden)autoCover();
     mountNotice();
@@ -1265,7 +1267,7 @@
     try{updateReminders(await request(reminderPath+"/summary"));}
     catch{if(epoch===sessionEpoch&&currentUser)reminderTimer=setTimeout(checkReminders,60000);}
   }
-  document.addEventListener("visibilitychange",()=>{if(!document.hidden&&reminderStamp)checkReminders();});
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden&&currentUser)checkReminders();});
   function reminderButton(){
     const b=element("button","ih-button ih-button-quiet ih-reminder-open","我的提醒");
     b.onclick=()=>showReminders();
