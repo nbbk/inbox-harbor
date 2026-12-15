@@ -206,7 +206,8 @@
   const privacyKey=()=> "ih.privacy."+currentUser.id;
   function clearPrivacy(){
     if(currentUser)try{sessionStorage.removeItem(privacyKey());}catch{}
-    document.getElementById("ih-privacy-screen")?.close();
+    const screen=document.getElementById("ih-privacy-screen");
+    if(screen){screen.close();screen.remove();}
   }
   function coverPrivacy(){
     if(!currentUser||document.getElementById("ih-privacy-screen")?.open)return;
