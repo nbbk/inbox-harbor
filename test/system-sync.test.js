@@ -45,6 +45,27 @@ test('Owner sync settings enforce access, optimistic revision, reset and undo',a
   assert.deepEqual(restored,{values,revision:3,canUndo:false});
   await call(mine,{action:'undo',revision:3},409);
   assert.deepEqual(await call(mine),restored);
+  const {runBackgroundPoll,setSyncCoreForTest,__storage}=require("../server");
+  const {UserRepository,listAllAccountsWithUser}=require("../repository");
+  const users=__storage.db.prepare("SELECT id FROM users").all();
+  for(const user of users){
+    const address=user.id+"@example.org";
+    new UserRepository(__storage,user.id).insert("accounts",{username:address,provider:"google",syncEnabled:true},{address,provider:"google"});
+  }
+  const queue=listAllAccountsWithUser(__storage);
+  const calls=[];
+  setSyncCoreForTest(async account=>{
+    calls.push(account.id);
+    const later=queue[1];
+    __storage.db.prepare("UPDATE users SET enabled=0 WHERE id=?").run(later.userId);
+    const last=queue[2];
+    new UserRepository(__storage,last.userId).update("accounts",last.account.id,{...last.account,nextSyncAt:new Date(Date.now()+60000).toISOString()});
+    return [];
+  });
+  await call(mine,{action:"save",revision:3,values:{...defaults,concurrency:1}});
+  await runBackgroundPoll();
+  assert.deepEqual(calls,[queue[0].account.id]);
+  setSyncCoreForTest(null);
 });
 test("bounded workers preserve successful events and isolate retry errors",async()=>{
   const values={...defaults,concurrency:2,minSeconds:120,maxRetrySeconds:300};
