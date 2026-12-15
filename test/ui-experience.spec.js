@@ -1670,3 +1670,20 @@ test('junk sender shortcut requires confirmation and rule editor restores saved 
   await page.keyboard.press('Escape');
   await expect(page.locator('#ih-mail-categories')).toContainText('垃圾邮件');
 });
+
+test('Owner can preview retention without enabling cleanup, save and undo',async({page})=>{
+  const writes=[];
+  page.on('request',r=>{if(r.method()==='PUT'&&r.url().endsWith('/system/retention'))writes.push(r.postDataJSON());});
+  await unlock(page);await page.locator('[data-page="admin"]').first().click();
+  const panel=page.locator('#ih-retention'),days=panel.locator('[name=days]'),enabled=panel.locator('[name=enabled]');
+  const button=name=>panel.getByRole('button',{name,exact:true});
+  await expect(days).toBeEnabled();await expect(enabled).not.toBeChecked();
+  const before=await days.inputValue(),next=before==='120'?'180':'120';
+  await days.fill(next);await button('预览影响').click();
+  await expect(panel.getByRole('status')).toContainText('封');
+  expect(writes).toHaveLength(0);
+  await button('保存保留策略').click();await expect(panel.getByRole('status')).toContainText('已保存');
+  await page.reload();await expect(days).toHaveValue(next);await expect(enabled).not.toBeChecked();
+  page.once('dialog',d=>d.accept());await button('撤销上次修改').click();
+  await expect(days).toHaveValue(before);await expect(enabled).not.toBeChecked();
+});
