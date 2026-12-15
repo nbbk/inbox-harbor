@@ -104,6 +104,12 @@ test("verify does not persist; credentials stay private and SMTP honors permissi
     require('../scheduled-send').suspendOutbox(__storage.db);
     await schedule("once");
     await schedule("blocked",5000);
+    for(const action of ['move','restore']){
+      assert.equal((await call('/api/v1/trash/'+action,{ids:[parentMailId]})).status,200);
+    }
+    assert.equal((await call('/api/mails/'+parentMailId+'/thread')).status,404);
+    const restoredId=repo.list('messages').find(m=>m.payload.threadLocalId===parentMailId).id;
+    assert.notEqual(restoredId,parentMailId);
     await __outbox.tick(due-1);
     assert.equal(imap.smtp.mock.calls.length,2);
     await Promise.all([__outbox.tick(due),__outbox.tick(due)]);
@@ -116,7 +122,7 @@ test("verify does not persist; credentials stay private and SMTP honors permissi
     await __outbox.tick(due+6000);
     await __outbox.tick(due+7000);
     assert.equal(imap.smtp.mock.calls.length,3);
-    assert.equal((await thread()).total,2);
+    assert.equal((await (await call('/api/mails/'+restoredId+'/thread')).json()).total,2);
     assert.deepEqual((await (await call(queueUrl)).json()).items.map(x=>x.state),['uncertain','blocked']);
   }finally{await new Promise(r=>server.close(r));closeStorage();fs.rmSync(dir,{force:true,recursive:true});}
 });
