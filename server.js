@@ -1677,14 +1677,16 @@ app.get("/auth/google/callback", async (req, res) => {
       res.send(`
         <div style="font-family: sans-serif; text-align: center; padding: 50px; background: #0f172a; color: #10b981;">
           <h2>🎉 谷歌 OAuth2 授权成功！</h2>
-          <p style="color: #cbd5e1;">已获取 Refresh Token 并成功绑定账号: <strong>${escapeHtml(userEmail)}</strong></p>
+          <p style="color: #cbd5e1;">已绑定邮箱，即将返回收件港检查同步状态： <strong>${escapeHtml(userEmail)}</strong></p>
           <script>
-            if (window.opener) {
-              window.opener.location.reload();
-              setTimeout(() => window.close(), 1500);
-            } else {
-              setTimeout(() => { window.location.href = '/'; }, 2000);
-            }
+            try {
+              sessionStorage.setItem("ih-authorized", JSON.stringify({
+                userId: ${JSON.stringify(transaction.userId).replace(/</g, "\\u003c")},
+                accountId: ${JSON.stringify(latestAcc.id).replace(/</g, "\\u003c")},
+                at: Date.now()
+              }));
+            } catch {}
+            setTimeout(() => window.location.replace("/"), 1000);
           </script>
         </div>
       `);
