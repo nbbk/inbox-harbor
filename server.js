@@ -2591,7 +2591,7 @@ app.post("/api/accounts/send-test-mail", async (req, res) => {
   });
 });
 
-require('./attachments').registerAttachments(app,storage,features,authService,{imap,checkedImap,verifyGoogleAccount,verifyMicrosoftAccount});
+require('./attachments').registerAttachments(app,storage,features,authService,{readSessionToken,imap,checkedImap,verifyGoogleAccount,verifyMicrosoftAccount});
 require('./mail-threads').registerThreads(app,storage,loadTenantState,publicMail);
 app.get("/api/mails", (req, res) => {
   const query = { ...req.query };
