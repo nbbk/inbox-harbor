@@ -50,4 +50,36 @@ test("code summaries and source are private, mailbox scoped and omit raw links u
   assert.doesNotMatch(JSON.stringify(items),/private text|secret|unsafe/);
   const source=await(await call(member,"/"+key+"/source")).json();
   assert.deepEqual(source.links,["https://example.org/verify?secret=token"]);
+
+  const rules=[{domain:"alerts.example.org",keyword:"取件号",length:6}];
+  const ruleApi=(user,body)=>fetch(base.replace(/codes$/,"code-rules"),{
+    method:body?"PUT":"GET",headers:{cookie:"inboxharbor_session="+__auth.createSession(user),connection:"close","Content-Type":"application/json"},
+    body:body&&JSON.stringify(body)
+  });
+  const customKey=repo.insert("messages",{account,receivedAt,sender:"X <a@alerts.example.org>",content:"取件号：A12B45，5分钟内有效"},{account_id:id});
+  assert.equal((await call(member,"/"+customKey+"/source")).status,404);
+  for(const invalid of [[{...rules[0],domain:"*.example.org"}],[{...rules[0],length:3}],Array(21).fill(rules[0])]){
+    assert.equal((await ruleApi(member,{revision:0,rules:invalid})).status,400);
+  }
+  const saved=await ruleApi(member,{revision:0,rules});
+  assert.equal(saved.status,200);
+  const {revision}=await saved.json();
+  assert.equal((await ruleApi(member,{revision:0,rules:[]})).status,409);
+  assert.deepEqual((await(await ruleApi(owner)).json()).rules,[]);
+  assert.deepEqual((await(await ruleApi(member)).json()).rules,rules);
+  assert.ok(!__storage.db.prepare("SELECT payload FROM code_rules WHERE user_id=?").get(member.id).payload.includes("取件号"));
+  const match=(await(await call(member)).json()).items.find(i=>i.id===customKey);
+  assert.equal(match.code,"A12B45");
+  assert.equal(match.custom,true);
+  assert.equal(match.expiresAt,"2026-01-02T00:05:00.000Z");
+  assert.equal((await call(member,"/"+customKey+"/source")).status,200);
+  assert.equal((await call(owner,"/"+customKey+"/source")).status,404);
+  assert.equal((await ruleApi(member,{revision,rules:[]})).status,200);
+  assert.equal((await call(member,"/"+customKey+"/source")).status,404);
+});
+test("custom codes use literal keywords and exact sender domains",()=>{
+  const check=(content,sender="a@example.org")=>describe({receivedAt,content,sender},"id",[{domain:"example.org",keyword:"Key.*",length:6}]);
+  assert.equal(check("Key.*: 001234").code,"001234");
+  for(const value of ["Key.*: 0012345","Key.*: ABCDEF","KeyXY 001234","https://site.org/Key.*:001234","Key.*: 012345-123"])assert.equal(check(value),null);
+  assert.equal(check("Key.*: 001234","a@example.org <other@evil.example.org>"),null);
 });
