@@ -1,0 +1,62 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {restore}=require('../snapshot');
+const {DatabaseSync}=require('node:sqlite');
+test('Owner encrypted snapshot, history, role boundaries, restore and rotation',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ih-backups-'));
+  process.env.DATA_DIR=dir;process.env.INBOXHARBOR_ADMIN_TOKEN='backups-test-token';
+  const {app,__auth,__storage,closeStorage,__backups}=require('../server');
+  const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
+  t.after(async()=>{await new Promise(r=>server.close(r));closeStorage();fs.rmSync(dir,{recursive:true,force:true});});
+  const base='http://127.0.0.1:'+server.address().port;
+  const pass='strong test password',owner=await __auth.bootstrapOwner('owner@example.com',pass);
+  const session=u=>'inboxharbor_session='+__auth.createSession(u),mine=session(owner),others=[];
+  async function call(cookie,method='GET',suffix='',data,status=200){
+    const res=await fetch(base+'/api/v1/system/backups'+suffix,{method,headers:{cookie,origin:base,'content-type':'application/json',connection:'close'},body:JSON.stringify(data)});
+    assert.equal(res.status,status,method+' '+suffix);return res;
+  }
+  const get=async()=> (await call(mine)).json();
+  assert.equal((await get()).settings.intervalHours,0);
+  const {id}=await (await call(mine,'POST','',{})).json();
+  const prefix='/'+id;
+  for(const role of ['admin','user']){
+    const email=role+'@example.com';
+    await __auth.acceptInvitation(__auth.createInvitation(owner,email,role),email,pass);
+    others.push(session(__auth.db.prepare('SELECT * FROM users WHERE email=?').get(email)));
+  }
+  const {summary}=await (await call(mine,'POST',prefix+'/verify',{})).json();
+  assert.deepEqual([summary.users,summary.accounts,summary.messages],[1,0,0]);
+  const bytes=Buffer.from(await (await call(mine,'GET',prefix+'/download')).arrayBuffer());
+  assert.equal(bytes.length,(await get()).items[0].bytes);
+  for(const value of ['SQLite format 3','owner@example.com',__storage.key])assert.equal(bytes.includes(value),false);
+  const settings={intervalHours:24,keep:1};
+  for(const cookie of others){
+    await call(cookie,'GET','',undefined,403);
+    await call(cookie,'PUT','',settings,403);
+    await call(cookie,'POST','',{},403);
+    await call(cookie,'POST',prefix+'/verify',{},403);
+    await call(cookie,'GET',prefix+'/download',undefined,403);
+  }
+  await call(mine,'PUT','',{...settings,keep:0},400);
+  await call(mine,'PUT','',settings);
+  assert.deepEqual((await get()).settings,settings);
+  const folder=path.join(dir,'online-backups'),file=path.join(folder,id);
+  await __backups.tick();
+  const auto=(await get()).items.find(x=>x.id.startsWith('auto-')).id;
+  fs.renameSync(path.join(folder,auto),path.join(folder,auto.replace(/\d{13}/,'1000000000000')));
+  await __backups.tick();
+  assert.equal((await get()).items.length,2);
+  const target=path.join(dir,'restore');
+  await assert.rejects(restore(file,dir,__storage.key));
+  await assert.rejects(restore(file,target,Buffer.alloc(32,123)));
+  assert.equal(fs.existsSync(target),false);
+  await restore(file,target,__storage.key);
+  const db=new DatabaseSync(path.join(target,'inboxharbor.db'),{readOnly:true});
+  try{
+    assert.equal(db.prepare('SELECT count(*) n FROM users').get().n,1);
+    assert.equal(db.prepare('SELECT count(*) n FROM sessions').get().n,0);
+  }finally{db.close();}
+  bytes[50]^=1;fs.writeFileSync(file,bytes);
+  await call(mine,'POST',prefix+'/verify',{},500);
+  assert.ok(!fs.readdirSync(folder).some(n=>n.startsWith('.stage-')));
+});
