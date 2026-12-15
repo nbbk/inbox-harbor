@@ -1225,7 +1225,7 @@ async function fetchGoogleMails(acc, accessToken, persistBootstrap) {
 }
 
 function hasCurrentSendAuthorization(userId, snapshot) {
-  if(!features.enabled("sending"))return false;
+  if(!features.enabled("sending")||!storage.db.prepare("SELECT id FROM users WHERE id=? AND enabled=1").get(userId))return false;
   const current = new UserRepository(storage, userId).get("accounts", snapshot.id)?.payload;
   // Refresh can await user actions. Recheck only authorization fields so a
   // concurrent sync checkpoint cannot invalidate an otherwise permitted send.
@@ -2699,7 +2699,17 @@ app.delete("/api/classification-rules/:id", (req, res) => {
 
 require("./compose-templates").registerTemplates(app,storage,authService);
 const withDraft=require("./drafts").registerDrafts(app,storage);
-app.post("/api/mails/send", withDraft(async (req, res,clearDraft) => {
+function validMail(recipient,mailSubject,mailBody){
+  return !(/[\x00-\x20\x7f,;<>:"()\\]/.test(recipient)||recipient.length>254||
+    !/^[^@\s\r\n]+@[^@\s\r\n]+\.[^@\s\r\n]+$/.test(recipient) ||
+    !mailSubject ||
+    mailSubject.length > 200 ||
+    /[\r\n]/.test(mailSubject) ||
+    !mailBody ||
+    mailBody.length > 100000
+  );
+}
+async function deliverMail(req,res,clearDraft){
   const tenant = loadTenantState(storage, req.user.id);
   const { accountId, to, subject, body } = req.body || {};
   const recipient = String(to || "").trim();
@@ -2714,15 +2724,7 @@ app.post("/api/mails/send", withDraft(async (req, res,clearDraft) => {
     return res
       .status(403)
       .json({ success: false, message: "请先开启发信权限并重新授权该账户" });
-  if (
-    typeof to!=="string"||/[\x00-\x20\x7f,;<>:"()\\]/.test(recipient)||recipient.length>254||
-    !/^[^@\s\r\n]+@[^@\s\r\n]+\.[^@\s\r\n]+$/.test(recipient) ||
-    !mailSubject ||
-    mailSubject.length > 200 ||
-    /[\r\n]/.test(mailSubject) ||
-    !mailBody ||
-    mailBody.length > 100000
-  )
+  if(typeof to!=="string"||!validMail(recipient,mailSubject,mailBody))
     return res.status(400).json({
       success: false,
       message: "请填写有效收件人、主题和正文（主题最多 200 字，正文最多 100000 字）",
@@ -2817,7 +2819,9 @@ app.post("/api/mails/send", withDraft(async (req, res,clearDraft) => {
     return res.status(500).json({success:false,message:'服务商已接受发送，但本站归档未完成。请先查看原邮箱已发送目录，勿重复发送。'});
   }
   res.json({ success: true, message: "邮件已发送", mail: publicMail(sentMail) });
-}));
+}
+app.post("/api/mails/send",withDraft(deliverMail));
+const outbox=require('./scheduled-send').registerOutbox(app,storage,authService,features,withDraft,deliverMail,validMail);
 
 const trash=require('./mail-trash').registerTrash(app,storage,authService,mailSourceIdentity,getMailFingerprint);
 app.delete("/api/mails/:id", (req,res)=>{
@@ -2868,7 +2872,7 @@ function startServer(options = {}) {
   console.log(`====================================================`);
   });
   activeServer = server;
-  backupControl.start();
+  backupControl.start();outbox.start();
   const close = () => shutdown(server);
   process.once('SIGINT', close); process.once('SIGTERM', close);
   return server;
@@ -2877,7 +2881,7 @@ let shuttingDown = false;
 function shutdown(server, done = () => {}) {
   if (shuttingDown) return done();
   shuttingDown = true;
-  const pendingBackup=backupControl.stop();
+  const pendingBackup=Promise.all([backupControl.stop(),outbox.stop()]);
   let finished=false;
   const finish = async () => { if(finished)return;finished=true;clearInterval(backgroundPollTimer);if(pendingBackup)await pendingBackup; try { storage.close(); } finally { try { instanceLock?.release(); } finally { activeServer=null; done(); } } };
   if (!server) return finish();
@@ -2886,4 +2890,4 @@ function shutdown(server, done = () => {}) {
   server.close(() => { clearTimeout(timer); finish(); });
 }
 if(require.main===module)startServer();
-module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,__backups:backupControl,closeStorage:()=>{backupControl.stop();clearInterval(backgroundPollTimer);storage.close();instanceLock?.release();}};
+module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,__outbox:outbox,__backups:backupControl,closeStorage:()=>{backupControl.stop();clearInterval(backgroundPollTimer);storage.close();instanceLock?.release();}};
