@@ -10,18 +10,19 @@ function loadTenantState(storage, userId) {
   return {
     repo,
     get accounts(){return accounts??=repo.list('accounts').map((row) => ({ ...row.payload, id: row.id, storageCreatedAt: row.created_at, storageUpdatedAt: row.updated_at }));},
-    get mails(){return mails??=repo.list('messages').map((row) => {
+    get mails(){return mails??=repo.list('messages').map(projectMail);},
+    get channels(){return channels??=repo.list('channels').map((row) => ({ ...row.payload, id: row.id, type: row.type }));},
+    get rules(){return rules??=repo.list('rules').map((row) => ({ ...row.payload, id: row.id }));},
+    get tombstones(){return tombstones??=repo.list('tombstones').map((row) => row.mail_id);}
+  };
+}
+function projectMail(row){
     // id is the local relational id used by the API. Preserve the provider's id
     // separately so dedupe and tombstones survive a database UUID assignment.
     const sourceId = String(row.payload.sourceId || row.payload.providerMessageId || row.payload.id || row.id);
     const provider = row.payload.provider || '';
     const accountId = row.account_id || row.payload.accountId || null;
     return { ...row.payload, id: row.id, sourceId, providerMessageId: sourceId, sourceKey: row.payload.sourceKey || `${accountId || ''}:${provider}:${sourceId}`, accountId, storageCreatedAt: row.created_at, storageUpdatedAt: row.updated_at };
-  });},
-    get channels(){return channels??=repo.list('channels').map((row) => ({ ...row.payload, id: row.id, type: row.type }));},
-    get rules(){return rules??=repo.list('rules').map((row) => ({ ...row.payload, id: row.id }));},
-    get tombstones(){return tombstones??=repo.list('tombstones').map((row) => row.mail_id);}
-  };
 }
 function enforceQuota(storage, userId, kind) {
   const quota = require("./quota-groups").effective(storage.db,userId);
@@ -29,4 +30,4 @@ function enforceQuota(storage, userId, kind) {
   const limit = kind === 'accounts' ? quota.mail_account_limit : quota.notification_limit;
   if (Number.isInteger(limit) && limit >= 0 && storage.db.prepare(`SELECT count(*) AS count FROM ${table} WHERE user_id=?`).get(userId).count >= limit) throw new Error('已达到当前账户配额');
 }
-module.exports = { loadTenantState, enforceQuota };
+module.exports = { projectMail, loadTenantState, enforceQuota };
