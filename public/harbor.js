@@ -1040,7 +1040,10 @@
     privacy.id="ih-privacy-toggle";
     privacy.title="隐藏此页面内容（Alt + Shift + H）";
     privacy.onclick=coverPrivacy;
-    head.append(who,privacy,logout);
+    const searchAll=element("button","ih-button ih-button-quiet","全局搜索");
+    searchAll.title="全局搜索（Ctrl / ⌘ + K）";
+    searchAll.onclick=globalSearch;
+    head.append(who,searchAll,privacy,logout);
     const banner=element("button","ih-button ih-button-quiet");
     banner.id="ih-reminder-banner";banner.hidden=true;
     banner.setAttribute("aria-live","polite");banner.onclick=()=>showReminders();
@@ -1343,6 +1346,76 @@
     }
     load().catch(e=>status.textContent=e.message);
   }
+  function globalSearch(){
+    if(!currentUser||document.querySelector("dialog[open]"))return;
+    const dialog=element("dialog","ih-dialog"),box=element("section","ih-dialog-card");
+    dialog.id="ih-global-search";
+    box.innerHTML='<div class="ih-dialog-head"><h2>全局搜索</h2><button aria-label="关闭搜索" class="ih-dialog-close">×</button></div><form><label class="ih-field-label">搜索内容<input type="search" maxlength="100" required autocomplete="off" placeholder="主题、正文、邮箱、标签或网站"></label><div class="ih-board-row"><select aria-label="搜索范围"><option value="all">全部范围</option><option value="mail">收件与已发送</option><option value="draft">草稿</option><option value="account">邮箱账户</option><option value="alias">别名与网站</option></select><button class="ih-button">开始搜索</button></div></form><p role="status" class="ih-muted">仅搜索你在本站保存的内容，不含回收站和附件正文。</p><div class="ih-simple-list"></div><button class="ih-button ih-button-quiet" hidden>加载更多结果</button>';
+    const [close,submit,more]=box.querySelectorAll("button"),field=box.querySelector("input"),scope=box.querySelector("select");
+    const status=box.querySelector("[role=status]"),list=box.querySelector(".ih-simple-list");
+    const names={account:"邮箱账户",alias:"别名与网站",draft:"草稿",mail:"邮件"};
+    let seq=0,cursor=null,controller;
+    function reset(){
+      seq++;controller?.abort();cursor=null;more.hidden=true;submit.textContent="开始搜索";
+      list.replaceChildren();status.textContent="按回车开始搜索";
+    }
+    close.onclick=()=>dialog.close();
+    dialog.onclose=()=>{reset();dialog.remove();};
+    field.oninput=scope.onchange=reset;
+    function row(item){
+      const b=element("button","ih-card");
+      b.append(element("strong","",names[item.type]+" · "+item.title),element("small","ih-muted",item.detail));
+      b.onclick=async()=>{
+        const generation=seq;
+        b.disabled=true;
+        try{
+          const id=encodeURIComponent(item.id);
+          if(item.type==="mail"||item.type==="draft"){
+            const value=await request(item.type==="mail"?"/api/v1/search/mail/"+id:draftUrl+"/"+id);
+            if(!dialog.open||generation!==seq)return;
+            dialog.close();
+            if(item.type==="mail")openReading(value);else openCompose(null,"draft",value);
+          }else{
+            const account=allAccounts.find(a=>a.id===item.id);
+            if(!account)throw Error("账户已变化，请刷新页面");
+            dialog.close();
+            if(item.type==="alias")aliasDirectory(account,null,item.title);else editAccounts([account]);
+          }
+        }catch(e){if(generation===seq)status.textContent=e.message;}
+        finally{b.disabled=false;}
+      };
+      list.append(b);
+    }
+    async function run(){
+      if(!field.value.trim())return;
+      if(submit.textContent==="停止搜索"){
+        seq++;controller?.abort();submit.textContent="开始搜索";more.hidden=!cursor;
+        status.textContent="已停止，保留 "+list.childElementCount+" 条结果";return;
+      }
+      const generation=++seq;
+      controller=new AbortController();
+      more.hidden=true;submit.textContent="停止搜索";
+      const start=list.childElementCount;
+      try{
+        do{
+          status.textContent="正在搜索，已找到 "+list.childElementCount+" 条";
+          const out=await request("/api/v1/search",{method:"POST",signal:controller.signal,body:JSON.stringify({q:field.value.trim(),scope:scope.value,cursor})});
+          if(generation!==seq||!dialog.open)return;
+          cursor=out.next;
+          out.items.forEach(row);
+        }while(cursor&&list.childElementCount-start<20);
+        status.textContent=list.childElementCount?"已显示 "+list.childElementCount+" 条"+(cursor?"，可继续查找":"，搜索完成"):"没有匹配结果";
+      }catch(e){if(generation===seq)status.textContent=e.message;}
+      finally{if(generation===seq){more.hidden=!cursor;submit.textContent="开始搜索";}}
+    }
+    box.querySelector("form").onsubmit=e=>{e.preventDefault();if(submit.textContent!=="停止搜索")reset();run();};
+    more.onclick=run;
+    dialog.append(box);root.append(dialog);dialog.showModal();field.focus();
+  }
+  document.addEventListener("keydown",e=>{
+    if(!currentUser||e.repeat||e.isComposing||!(e.ctrlKey||e.metaKey)||e.altKey||e.shiftKey||e.code!=="KeyK"||document.querySelector("dialog[open]"))return;
+    e.preventDefault();globalSearch();
+  });
   function workbench() {
     const panel = element("section","ih-page");
     panel.id = "ih-workbench";
@@ -2607,7 +2680,7 @@
       if(focus===form.elements.body)focus.setSelectionRange(0,0);
     }
   }
-  function aliasDirectory(account,mail){
+  function aliasDirectory(account,mail,initial=""){
     if(!allAccounts.length)return alert("请先添加邮箱账户");
     const dialog=element("dialog","ih-dialog"),box=element("section","ih-dialog-card");
     dialog.id="ih-aliases";
@@ -2665,6 +2738,7 @@
       sync(next);
     };
     close.onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();
+    search.value=initial;
     if(mail)fill({alias:singleAddress(mail.recipient)||account.username,website:singleAddress(mail.sender).split("@")[1]||""});
     dialog.append(box);root.append(dialog);dialog.showModal();sync();
   }

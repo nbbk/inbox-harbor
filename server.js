@@ -2809,6 +2809,7 @@ app.delete("/api/classification-rules/:id", (req, res) => {
 
 require("./compose-templates").registerTemplates(app,storage,authService);
 const withDraft=require("./drafts").registerDrafts(app,storage);
+require('./global-search').register(app,storage);
 function validMail(recipient,mailSubject,mailBody){
   return !(/[\x00-\x20\x7f,;<>:"()\\]/.test(recipient)||recipient.length>254||
     !/^[^@\s\r\n]+@[^@\s\r\n]+\.[^@\s\r\n]+$/.test(recipient) ||
