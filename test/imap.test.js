@@ -1,0 +1,66 @@
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const imap=require("../imap");
+const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+const example={username:"demo@gmail.com",imapHost:"imap.gmail.com",smtpHost:"smtp.gmail.com",password:"test-only-secret",sendEnabled:true};
+test("pin validated IPv4 and TLS identity; prevent preset overrides and private destinations",async()=>{
+  imap.validate(example,new Map());
+  assert.throws(()=>imap.validate({...example,smtpHost:"bad.example.org"},new Map()));
+  assert.throws(()=>imap.parseRules("gmail.com wrong.example.com"));
+  assert.deepEqual(imap.presets["yahoo.com"],["imap.mail.yahoo.com","smtp.mail.yahoo.com"]);
+  for(const bad of ["127.0.0.1","169.254.169.254","10.1.1.1","::1","192.168.1.1","100.64.1.1"])
+    await assert.rejects(imap.endpoint(example.imapHost,async()=>["8.8.8.8",bad]));
+  const config=await imap.endpoint(example.imapHost,async()=>["8.8.8.8"]);
+  assert.equal(config.host,"8.8.8.8");
+  assert.equal(config.tls.servername,example.imapHost);
+  assert.equal(config.tls.rejectUnauthorized,true);
+});
+test("IMAP retry keeps UID checkpoint on missing or truncated body and decodes MIME",async()=>{
+  const box={uidValidity:9n,uidNext:24,exists:20};
+  const source=Buffer.from("From: sender@example.org\r\nSubject: Test\r\n\r\nHello");
+  const client={fetchAll:async range=>{
+    assert.equal(range,"6:20");
+    return [{uid:23,size:source.length}];
+  }};
+  for(const response of [false,{source:source.subarray(1)}]){
+    client.fetchOne=async()=>response;
+    await assert.rejects(imap.readBatch(example,client,box,()=>({})));
+    assert.equal(example.syncCursor,undefined);
+  }
+  client.fetchOne=async()=>({source});
+  const result=await imap.readBatch(example,client,box,()=>({}));
+  assert.equal(result.bootstrap,true);
+  assert.match(result.mails[0].content,/Hello/);
+  assert.deepEqual(result.cursor,{uid:23,validity:"9"});
+  const next=await imap.readBatch({...example,syncCursor:result.cursor},client,box);
+  assert.deepEqual(next.mails,[]);
+});
+test("verify does not persist; credentials stay private and SMTP honors permission",async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"ih-imap-"));
+  process.env.DATA_DIR=dir;
+  process.env.INBOXHARBOR_ADMIN_TOKEN="imap-test-token";
+  const {app,__auth,closeStorage}=require("../server");
+  const owner=await __auth.bootstrapOwner("owner@example.org","strong test password");
+  const cookie="inboxharbor_session="+__auth.createSession(owner);
+  const server=app.listen(0,"127.0.0.1");
+  await new Promise(r=>server.once("listening",r));
+  const base="http://127.0.0.1:"+server.address().port;
+  const call=(url,data,method=data?"POST":"GET")=>fetch(base+url,{method,headers:{cookie,origin:base,"content-type":"application/json",connection:"close"},body:JSON.stringify(data)});
+  t.mock.method(imap,"verify",async()=>true);
+  t.mock.method(imap,"smtp",async(a,msg,check)=>{assert.equal(a.password,example.password);assert.ok(check());});
+  try{
+    const url="/api/accounts/imap";
+    assert.equal((await call(url,{...example,verifyOnly:true})).status,200);
+    assert.equal((await(await call("/api/accounts")).json()).accounts.length,0);
+    const saved=await(await call(url,{...example,verifyOnly:false})).json();
+    assert.ok(saved.accountId);
+    const list=await(await call("/api/accounts")).json();
+    assert.equal(list.accounts[0].provider,"imap");
+    assert.ok(!JSON.stringify(list).includes(example.password));
+    const msg={accountId:saved.accountId,to:"recipient@example.org",subject:"test",body:"body"};
+    assert.equal((await call("/api/mails/send",msg)).status,200);
+    await call("/api/accounts/"+saved.accountId+"/permissions",{sendEnabled:false},"PUT");
+    assert.equal((await call("/api/mails/send",msg)).status,403);
+    assert.equal(imap.smtp.mock.calls.length,1);
+  }finally{await new Promise(r=>server.close(r));closeStorage();fs.rmSync(dir,{force:true,recursive:true});}
+});
