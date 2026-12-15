@@ -338,3 +338,46 @@ test('preview uses tenant-only channels, draft rules and read-only dedupe state'
   assert.deepEqual((await api(base,cookie,path)).body.policy,before);
   for(const table of ['notification_deliveries','share_links'])assert.equal(__storage.db.prepare('SELECT count(*) n FROM '+table).get().n,0);
 }));
+
+test('notification disclosure is per channel, opt-in, and rechecked before retry',()=>withHttp(async({base,__storage,__auth,pushTenantNotifications,retryTenantNotifications})=>{
+  user(__storage,'alice');
+  const repo=new UserRepository(__storage,'alice'),cookie=sessionCookie(__auth,'alice');
+  const url='/api/v1/notifications';
+  const legacy={type:'telegram',enabled:true,config:{token:'t',chatId:'1'}};
+  const id=repo.insert('channels',legacy,{type:'telegram'});
+  const count=()=>__storage.db.prepare('SELECT count(*) n FROM share_links').get().n;
+  const get=async()=> (await api(base,cookie,url)).body.configuration.channels[0];
+  assert.equal((await get()).disclosure,'private');
+  const save=async(disclosure,confirmed=true)=>api(base,cookie,url,'PUT',{channels:[{id,type:'telegram',enabled:true,disclosure,confirmDisclosure:confirmed}]});
+  assert.equal((await save('link',false)).response.status,400);
+  assert.equal((await get()).disclosure,'private');
+  const secret={account:'private-inbox@example.test',sender:'private-sender@example.test',subject:'private-subject',preview:'private-preview 934721',content:'private-body',code:'934721'};
+  const payloads=[];
+  const sendFn=async(c,payload)=>{payloads.push(JSON.stringify(payload));};
+  const push=async(fail=false)=>{
+    const mail={...secret,id:repo.insert('messages',secret)};
+    await pushTenantNotifications([{userId:'alice',mail}],{sendFn:async(c,p)=>{await sendFn(c,p);if(fail)throw Error('offline');}});
+    return mail.id;
+  };
+  await push();
+  assert.equal(count(),0);
+  assert.match(payloads[0],/收到新邮件/);
+  assert.doesNotMatch(payloads[0],/private-|934721|shared\/mail/);
+  assert.equal((await save('summary')).response.status,200);
+  await push();
+  assert.match(payloads[1],/private-subject/);
+  assert.doesNotMatch(payloads[1],/shared\/mail/);
+  assert.equal(count(),0);
+  assert.equal((await save('link')).response.status,200);
+  const failed=await push(true);
+  assert.match(payloads[2],/shared\/mail/);
+  assert.equal(count(),1);
+  const meta=JSON.parse(__storage.db.prepare('SELECT status FROM notification_deliveries WHERE message_id=?').get(failed).status);
+  assert.equal((await save('private')).response.status,200);
+  await retryTenantNotifications({now:meta.nextRetryAt+1,sendFn});
+  assert.equal(payloads.length,4);
+  assert.doesNotMatch(payloads[3],/private-|934721|shared\/mail/);
+  assert.equal(count(),1);
+  assert.equal((await api(base,cookie,url,'PUT',{channels:[]})).response.status,200);
+  assert.equal(await get(),undefined);
+}));
