@@ -328,7 +328,7 @@
       const values=Object.fromEntries(options.map(([key])=>[key,fields.elements[key].checked]));
       fields.disabled=true;buttons.forEach(b=>b.disabled=true);
       try{
-        const data=await request("/api/v1/system/features",action==="read"?{}:{method:"PUT",body:JSON.stringify({action,revision,values})});
+        const data=await request("/api/v1/system/features",action==="read"?{}:{method:"PUT",body:JSON.stringify({action,revision,values,idleMaxSeconds:fields.idleMaxSeconds.valueAsNumber})});
         revision=data.revision;canUndo=data.canUndo;authConfig.features=data.values;
         for(const [key] of options)fields.elements[key].checked=data.values[key];
         status.textContent=(action==="read"?"已读取":"已保存")+" · 版本 "+revision+(data.updatedAt?" · "+new Date(data.updatedAt).toLocaleString():" · 系统默认");
@@ -548,7 +548,8 @@
       <label class="ih-field-label">后台并发邮箱数（1–15）<input type="number" name="concurrency" min="1" max="15" required></label>
       <label class="ih-field-label">最短同步间隔（30–3600 秒）<input type="number" name="minSeconds" min="30" max="3600" required></label>
       <label class="ih-field-label">重试上限（30–86400 秒）<input type="number" name="maxRetrySeconds" min="30" max="86400" required></label>
-      </div><p class="ih-muted">实际间隔不短于各邮箱的独立设置。失败后逐次加倍，重试上限不会缩短正常间隔。</p>
+      <label class="ih-field-label">空闲轮询上限（秒，0 关闭）<input type="number" name="idleMaxSeconds" min="0" max="3600" required></label>
+      </div><p class="ih-muted">自适应轮询默认关闭。设置高于基础间隔的上限后，连续 3 次、6 次成功空收时，间隔分别延长至 2 倍、4 倍且不超过上限。收取到邮件后恢复。等待验证码可能变长，可手动取件。</p><p class="ih-muted">实际间隔不短于各邮箱的独立设置。失败后逐次加倍，重试上限不会缩短正常间隔。</p>
       <p data-info class="ih-muted"></p>
       <div class="ih-org-bar"><button class="ih-button" type="submit">保存同步设置</button>
       <button type="button" data-reset class="ih-button ih-button-quiet">恢复默认</button>
@@ -573,6 +574,7 @@
       revision=data.revision;
       const d=data.defaults;
       q("[data-info]").textContent="当前来源："+(data.source==="default"?"系统默认":"站点所有者")+" · 版本 "+revision+(data.updatedAt?" · "+time(data.updatedAt):"")+"。默认开启，并发 "+d.concurrency+"，最短 "+d.minSeconds+" 秒，重试上限 "+d.maxRetrySeconds+" 秒。";
+      fields.idleMaxSeconds.value=data.idleMaxSeconds??0;
       fields.enabled.checked=data.values.enabled;
       for(const key of ["concurrency","minSeconds","maxRetrySeconds"])fields[key].value=data.values[key];
       q("[data-undo]").disabled=!data.canUndo;
@@ -4649,6 +4651,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       const healthLabel = health.label || ({normal:"同步正常",network:"网络异常",authorization:"需要重新授权",permission:"权限不足",paused:"同步已暂停",unsynced:"尚未同步",configuration:"连接器未配置",sync_failed:"同步失败",syncing:"同步中",unsupported:"历史账户"}[healthState] || "状态未知");
       const checked = element("div", "ih-last-checked");
       checked.append(element("b", "", healthLabel), element("small", "", health.lastSyncedAt ? `最近同步：${new Date(health.lastSyncedAt).toLocaleString()}` : "最近同步：尚未同步"), element("small", "", health.nextSyncAt ? `下次同步：${new Date(health.nextSyncAt).toLocaleString()}` : "下次同步：未安排"), element("small", "", health.hint || a.lastSyncError || ""));
+      if(a.idleDelaySeconds>0&&healthState==="normal")checked.append(element("small","","空闲降频 · "+a.idleDelaySeconds+" 秒"));
       if ((a.provider === "imap" ? ["sync_failed","network"] : ["authorization","permission","configuration","sync_failed","network"]).includes(healthState)) {
         const recover = element("button", "ih-button ih-button-quiet", healthState === "authorization" ? "重新授权" : ["sync_failed","network"].includes(healthState) ? "重试同步" : healthState === "configuration" ? (currentUser?.role === "owner" ? "配置连接器" : "联系管理员") : "检查权限");
         recover.type="button";
