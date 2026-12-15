@@ -31,6 +31,11 @@ test('Owner features protect direct requests, notifications and existing share U
     const cookie=session(__auth.db.prepare('SELECT * FROM users WHERE email=?').get(email));
     await call(cookie,'GET',upgrade,undefined,403);
     await call(cookie,'POST',upgrade,{},403);
+    for(const method of ['GET','POST']){
+      const mismatch=await fetch(base+'/api/mails',{method,headers:{origin:base,cookie,'X-InboxHarbor-User':owner.id,connection:'close'}});
+      assert.equal(mismatch.status,401);
+      assert.equal((await mismatch.json()).sessionChanged,true);
+    }
     if(role==='user')member=cookie;
     await call(cookie,'GET',url,undefined,403);
     await call(cookie,'PUT',url,body,403);

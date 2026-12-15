@@ -48,7 +48,16 @@ test("invalid or inaccessible saved pages fall back without leaking another user
   await expect(page.locator("#ih-admin")).toHaveCount(0);
   await page.evaluate(key=>sessionStorage.setItem(key,"notifications"),key);
   await page.unroute("**/api/auth/config");
-  await page.route("**/api/auth/config",route=>route.fulfill({json:{...config,user:{...config.user,id:"different-user",role:"user"}}}));
+  // Use a real second session. Spoofing config alone is rejected by the identity guard.
+  const email="nav-"+Date.now()+"@example.com",password="navigation test password";
+  const invite=await page.request.post("/api/auth/invitations",{data:{email,role:"user"}});
+  expect(invite.ok()).toBeTruthy();
+  const {token}=await invite.json();
+  expect((await page.request.post("/api/auth/invitations/accept",{data:{email,password,token}})).ok()).toBeTruthy();
+  expect((await page.request.post("/api/auth/login",{data:{email,password}})).ok()).toBeTruthy();
+  const next=await (await page.request.get("/api/auth/config")).json();
+  expect(next.user.id).not.toBe(config.user.id);
+  expect(next.user.role).toBe("user");
   await page.reload();
   await expect(page.locator(".ih-page.active")).toHaveAttribute("id","ih-overview");
 });
