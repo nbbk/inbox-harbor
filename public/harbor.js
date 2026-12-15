@@ -2728,7 +2728,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
           .filter((x) => x.value)
           .map((x) => [x.dataset.key, x.value]),
       ),
-    }));
+    })).filter(c=>c.id||c.enabled||Object.keys(c.config).length);
     const exposed=channels.filter(c=>c.disclosure!=="private");
     if(exposed.length){
       const names=exposed.map(c=>catalog[c.type].name+"（"+(c.disclosure==="link"?"摘要及免登录全文链接":"摘要")+"）").join("、");
