@@ -1205,7 +1205,7 @@ async function fetchGoogleMails(acc, accessToken, persistBootstrap) {
               code: extracted.code,
               codeType: extracted.codeType,
               links: extracted.links,
-              hasAttachments: (item.payload?.parts || []).some((part) => Boolean(part.filename)),
+              hasAttachments: require("./attachments").gmailParts(item.payload).length>0,
               attachments: (item.payload?.parts || []).filter((part) => part.filename).map((part) => ({ name: part.filename, mimeType: part.mimeType || "application/octet-stream", size: part.body?.size || 0 })),
               isRead: !labelIds.includes("UNREAD"),
               receivedAt: validTime,
@@ -2591,6 +2591,7 @@ app.post("/api/accounts/send-test-mail", async (req, res) => {
   });
 });
 
+require('./attachments').registerAttachments(app,storage,features,authService,{imap,checkedImap,verifyGoogleAccount,verifyMicrosoftAccount});
 require('./mail-threads').registerThreads(app,storage,loadTenantState,publicMail);
 app.get("/api/mails", (req, res) => {
   const query = { ...req.query };
