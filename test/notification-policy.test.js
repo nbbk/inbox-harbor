@@ -381,3 +381,21 @@ test('notification disclosure is per channel, opt-in, and rechecked before retry
   assert.equal((await api(base,cookie,url,'PUT',{channels:[]})).response.status,200);
   assert.equal(await get(),undefined);
 }));
+
+test('disabling a user during the first delivery prevents the next share and push',()=>withHttp(async({__storage,pushTenantNotifications})=>{
+  user(__storage,'alice');
+  const repo=new UserRepository(__storage,'alice');
+  const channel={enabled:true,type:'telegram',config:{token:'t',chatId:'1'}};
+  for(let i=0;i<2;i++)repo.insert('channels',channel,{type:'telegram'});
+  const [first,second]=repo.list('channels');
+  repo.update('channels',second.id,{...channel,disclosure:'link'},{type:'telegram'});
+  const mail={subject:'private-test',content:'private-body'};
+  mail.id=repo.insert('messages',mail);
+  const sent=[];
+  await pushTenantNotifications([{userId:'alice',mail}],{sendFn:async c=>{
+    sent.push(c.id);
+    __storage.db.prepare('UPDATE users SET enabled=0 WHERE id=?').run('alice');
+  }});
+  assert.deepEqual(sent,[first.id]);
+  assert.equal(__storage.db.prepare('SELECT count(*) n FROM share_links').get().n,0);
+}));
