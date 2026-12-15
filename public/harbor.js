@@ -1357,7 +1357,7 @@
     status.setAttribute("role","status");
     const warning = element("small","ih-muted");
     const refresh = element("button","ih-button ih-button-quiet","刷新统计");
-    controls.append(refresh,element("span","ih-muted","显示模块"));
+    controls.append(refresh,reminderButton(),element("span","ih-muted","显示模块"));
     panel.append(element("h1","","我的工作台"),element("p","ih-muted","仅统计当前用户在本站保存的数据，不受邮件中心筛选影响。"),controls,warning,status,cards,actions);
     const modules = {};
     for (const [id,title] of [["mail","邮件统计"],["health","账户与同步"],["actions","快捷操作"]]) {
@@ -1410,7 +1410,7 @@
       } finally { refresh.disabled = false; }
     }
     refresh.onclick = update;
-    panel.addEventListener("open-board",update);
+    panel.addEventListener("open-board",()=>{update();if(reminderStamp)checkReminders();});
     return panel;
   }
   function overview() {
