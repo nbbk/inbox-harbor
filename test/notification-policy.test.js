@@ -594,3 +594,31 @@ test('manual timed links are independent, capped, private to manage and expire',
   assert.equal((await api(base,mine,'/api/share-links/'+daily.id+'/revoke','POST')).response.status,200);
   assert.equal((await view(daily)).status,404);
 }));
+
+test('alias directory is encrypted, confirmed, revisioned and removed on disconnect',()=>withHttp(async({base,__storage,__auth})=>{
+  user(__storage,'one');user(__storage,'two');
+  const mine=sessionCookie(__auth,'one'),other=sessionCookie(__auth,'two');
+  const repo=new UserRepository(__storage,'one');
+  const bind=()=>repo.insert('accounts',{username:'a@example.test'},{provider:'google',address:'a@example.test'});
+  const account=bind(),path='/api/v1/accounts/'+account+'/aliases';
+  const item={alias:'a+shop@example.test',website:'Shop.Example.org',note:'private remark'};
+  const data={revision:0,entries:[item],confirmed:true};
+  const put=(body,c=mine)=>api(base,c,path,'PUT',body);
+  assert.equal((await api(base,other,path)).response.status,404);
+  assert.equal((await put(data,other)).response.status,404);
+  assert.equal((await put({...data,confirmed:false})).response.status,400);
+  for(const website of ['https://example.org','a@b.test','x.test/abc','127.0.0.1']){
+    assert.equal((await put({...data,entries:[{...item,website}]})).response.status,400);
+  }
+  assert.equal((await put({...data,entries:[item,item]})).response.status,400);
+  const saved=await put(data);
+  assert.equal(saved.response.status,200);
+  assert.equal(saved.body.revision,1);
+  assert.equal(saved.body.entries[0].website,'shop.example.org');
+  assert.equal((await put(data)).response.status,409);
+  assert.doesNotMatch(__storage.db.prepare('SELECT payload FROM account_aliases').get().payload,/shop|private remark/i);
+  assert.equal((await api(base,mine,path)).body.entries[0].alias,item.alias);
+  __storage.db.prepare('DELETE FROM mail_accounts WHERE id=?').run(account);
+  assert.equal(__storage.db.prepare('SELECT count(*) n FROM account_aliases').get().n,0);
+  assert.deepEqual((await api(base,mine,'/api/v1/accounts/'+bind()+'/aliases')).body.entries,[]);
+}));
