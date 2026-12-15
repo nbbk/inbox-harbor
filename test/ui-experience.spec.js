@@ -244,3 +244,31 @@ for (const mode of ["success","failed","wrong-user","expired","paused","search"]
     expect(calls).toEqual(mode==="paused"?[]:[["POST",{ids:["account-a"]}]]);
   });
 }
+
+test("IMAP verifies before save and syncs only the new account",async({page})=>{
+  await unlock(page);
+  await mockMailExperience(page);
+  const calls=[];
+  await page.route("**/api/accounts/imap",r=>{
+    calls.push(r.request().postDataJSON());
+    return r.fulfill({json:{success:true,accountId:"imap-a"}});
+  });
+  await page.route("**/api/accounts",r=>r.fulfill({json:{accounts:[{id:"imap-a",username:"demo@gmail.com",provider:"imap",status:"active",readEnabled:true,syncEnabled:true,sendEnabled:true,smtpHost:"smtp.gmail.com"}]}}));
+  await page.route("**/api/accounts/fetch-mail",r=>r.fulfill({json:{results:[{accountId:"imap-a",ok:true,archivedCount:1}]}}));
+  await page.locator('[data-page="accounts"]').first().click();
+  await page.locator("#ih-add-imap").click();
+  const dialog=page.locator("dialog[open]");
+  await dialog.locator("[name=username]").fill("demo@gmail.com");
+  await dialog.locator("[name=password]").fill("fixture-only");
+  await expect(dialog.locator("[name=imapHost]")).toHaveValue("imap.gmail.com");
+  await dialog.locator("[name=sendEnabled]").check();
+  await dialog.getByRole("button",{name:"测试连接"}).click();
+  await expect(dialog.getByRole("status")).toContainText("尚未保存");
+  const body={username:"demo@gmail.com",password:"fixture-only",sendEnabled:true,imapHost:"imap.gmail.com",smtpHost:"smtp.gmail.com"};
+  expect(calls).toEqual([{...body,verifyOnly:true}]);
+  await dialog.getByRole("button",{name:"保存并同步"}).click();
+  await expect(page.locator("#ih-first-sync")).toContainText("demo@gmail.com");
+  await expect(page.locator("#ih-mail-account")).toHaveValue("demo@gmail.com");
+  expect(calls).toEqual([{...body,verifyOnly:true},{...body,verifyOnly:false}]);
+  expect(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).not.toContain("fixture-only");
+});

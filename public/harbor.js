@@ -727,6 +727,7 @@
 
   function openCompose() {
     const eligible = mailState.accounts.filter((account) => {
+      if(account.provider === "imap")return account.sendEnabled === true && account.status === "active";
       const requiredScope =
         account.provider === "google"
           ? "https://www.googleapis.com/auth/gmail.send"
@@ -794,7 +795,7 @@
   function accounts() {
     const s = element("section", "ih-page");
     s.id = "ih-accounts";
-    s.innerHTML = '<div class="ih-section-head"><div><h1>邮箱账户</h1><p class="ih-section-copy">统一管理 Google 与 Microsoft 邮箱授权、收件和发信权限。</p></div><div class="ih-section-actions"><button id="ih-fetch" class="ih-button ih-button-quiet">手动取件</button><button id="ih-add" class="ih-button">添加邮箱</button></div></div><div id="ih-fetch-summary" class="ih-fetch-summary" role="status"></div><div class="ih-account-surface" id="ih-accounts-list">正在加载账户…</div>';
+    s.innerHTML = '<div class="ih-section-head"><div><h1>邮箱账户</h1><p class="ih-section-copy">管理 OAuth 和 IMAP 邮箱的收件与发信权限。</p></div><div class="ih-section-actions"><button id="ih-fetch" class="ih-button ih-button-quiet">手动取件</button><button id="ih-add-imap" class="ih-button ih-button-quiet">添加 IMAP 邮箱</button><button id="ih-add" class="ih-button">添加邮箱</button></div></div><div id="ih-fetch-summary" class="ih-fetch-summary" role="status"></div><div class="ih-account-surface" id="ih-accounts-list">正在加载账户…</div>';
     if(currentUser?.role!=="owner") {
       const status=element("section","ih-card");status.id="ih-connector-status";status.setAttribute("aria-label","全站邮箱连接状态");
       status.append(element("h2","","邮箱连接状态"),element("p","ih-section-copy","连接器由站点 Owner 统一配置，你无需填写 Client ID 或密钥。添加自己的邮箱后，点击授权即可。"),element("p","ih-section-copy","正在读取连接状态…"));
@@ -811,6 +812,7 @@
       } catch(error) { summary.textContent=error.message; }
       finally { button.disabled=false; button.textContent="手动取件"; }
     };
+    s.querySelector("#ih-add-imap").onclick = openImap;
     s.querySelector("#ih-add").onclick = openAddAccounts;
     return s;
   }
@@ -936,7 +938,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');danger.id='ih-delete-account';danger.type='button';s.append(danger);}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});alert('密码已更新，请重新登录');lock();}catch(error){alert(error.message);}};
     s.querySelector('#ih-logout-all').onclick=async()=>{await request('/api/auth/logout-all',{method:'POST'});lock();}; return s;
   }
-  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(versionPanel(),brandingSettings(),legalSettings());return s;}
+  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(versionPanel(),imapSettings(),brandingSettings(),legalSettings());return s;}
   function brandingSettings() {
     const section = element("section", "ih-card ih-branding-settings");
     section.append(element("h2", "", "站点品牌"), element("p", "ih-section-copy", "站点名称会显示在登录页、侧边栏和浏览器标题中。名称支持 1–60 个 Unicode 字符；留空恢复默认名称。"));
@@ -1462,7 +1464,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
   let providerFilter = "all";
   let statusFilter = "all";
   let searchQuery = "";
-  const providerNames = {
+  const providerNames = { imap: "IMAP",
     microsoft: "Microsoft",
     google: "Google",
     qq: "历史账户",
@@ -1495,7 +1497,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         );
         account[field] = input.checked;
         if (
-          field === "sendEnabled" &&
+          account.provider !== "imap" && field === "sendEnabled" &&
           input.checked &&
           account.status === "active"
         ) {
@@ -1511,6 +1513,65 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       }
     };
     return wrap;
+  }
+  function imapSettings(){
+    const box=element("section","ih-card");
+    box.innerHTML='<h2>自定义邮箱服务器</h2><p>每行填写邮箱域名、IMAP 主机和可选 SMTP 主机，以空格分隔。仅允许公网 IPv4 和 TLS 993 / 465。只添加你信任的服务商，移除映射将停止对应连接。</p><textarea rows="4" style="width:100%" aria-label="自定义邮箱服务器" placeholder="example.org imap.example.org smtp.example.org" disabled></textarea><button class="ih-button" disabled>保存服务器</button><p role="status"></p>';
+    const input=box.querySelector("textarea"),save=box.querySelector("button"),status=box.querySelector("p[role]");
+    request("/api/v1/imap-servers").then(data=>{input.value=data.rules||"";save.disabled=input.disabled=false;}).catch(()=>status.textContent="读取失败，请刷新重试。");
+    save.onclick=async()=>{
+      save.disabled=true;
+      try{await request("/api/v1/imap-servers",{method:"PUT",body:JSON.stringify({rules:input.value})});status.textContent="服务器设置已保存。";}
+      catch(error){status.textContent=error.message;}
+      finally{save.disabled=false;}
+    };
+    return box;
+  }
+  function openImap(){
+    const dialog=element("dialog","ih-dialog"),form=element("form","ih-dialog-card");
+    form.autocomplete="off";
+    form.innerHTML=`<div class="ih-dialog-head"><h2>连接 IMAP 邮箱</h2><button type="button" aria-label="关闭" class="ih-dialog-close">×</button></div>
+      <p class="ih-dialog-help">仅在信任本站运营者时使用。服务器将加密保存凭据以定期收信。请勿输入 Google 登录密码。</p>
+      <p>Gmail 先<a target="_blank" rel="noreferrer" href="https://myaccount.google.com/security">启用两步验证</a>，再<a target="_blank" rel="noreferrer" href="https://myaccount.google.com/apppasswords">创建应用专用密码</a>。其他邮箱请先在服务商设置中启用 IMAP 并生成授权码。</p>
+      <label class="ih-field-label">邮箱地址<input name="username" type="email" required autocomplete="off"></label>
+      <label class="ih-field-label">应用专用密码或授权码<input name="password" type="password" required autocomplete="new-password"></label>
+      <label class="ih-field-label">IMAP 服务器 · TLS 993<input name="imapHost" readonly></label>
+      <label><input type="checkbox" name="sendEnabled" disabled> 同时启用 SMTP 发信</label>
+      <label class="ih-field-label">SMTP 服务器 · TLS 465<input name="smtpHost" readonly></label>
+      <p role="status">正在读取服务器设置…</p><div class="ih-dialog-actions"><button type="submit" value="test" class="ih-button ih-button-quiet">测试连接</button><button type="submit" value="save" class="ih-button">保存并同步</button></div>`;
+    const {username,password,imapHost,smtpHost,sendEnabled}=form.elements,status=form.querySelector("[role=status]");
+    let busy=false,servers;
+    function match(){
+      if(!servers)return;
+      const domain=username.value.trim().toLowerCase().split("@")[1];
+      const pair=Object.hasOwn(servers,domain)?servers[domain]:[];
+      imapHost.value=pair[0]||"";smtpHost.value=pair[1]||"";
+      sendEnabled.disabled=!pair[1];
+      if(!pair[1])sendEnabled.checked=false;
+      status.textContent=domain&&!pair[0]?"尚未配置此域名，请联系站点所有者。":"";
+    }
+    username.oninput=match;
+    request("/api/v1/imap-servers").then(data=>{servers=data.servers;match();}).catch(()=>status.textContent="无法读取服务器配置，请重试。");
+    form.querySelector(".ih-dialog-close").onclick=()=>dialog.close();
+    dialog.oncancel=e=>{if(busy)e.preventDefault();};
+    dialog.onclose=()=>{password.value="";dialog.remove();};
+    form.onsubmit=async e=>{
+      e.preventDefault();if(busy)return;
+      match();if(!imapHost.value)return;
+      const verifyOnly=e.submitter?.value!=="save";
+      const payload={username:username.value.trim(),password:password.value,imapHost:imapHost.value,smtpHost:sendEnabled.checked?smtpHost.value:"",sendEnabled:sendEnabled.checked,verifyOnly};
+      busy=true;
+      const controls=Array.from(form.elements).filter(n=>!n.disabled);
+      controls.forEach(n=>n.disabled=true);
+      status.textContent=verifyOnly?"正在测试连接…":"正在核验并保存…";
+      try{
+        const data=await request("/api/accounts/imap",{method:"POST",body:JSON.stringify(payload)});
+        if(verifyOnly){status.textContent="连接成功，尚未保存。";return;}
+        password.value="";dialog.close();await load(data.accountId);
+      }catch(error){status.textContent=error.message;}
+      finally{busy=false;controls.forEach(n=>n.disabled=false);}
+    };
+    dialog.append(form);root.append(dialog);dialog.showModal();
   }
   function openAddAccounts() {
     const dialog = element("dialog", "ih-dialog");
@@ -1578,7 +1639,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     const box = document.getElementById("ih-accounts-list");
     box.textContent = "";
     const counts = {
-      all: allAccounts.length,
+      all: allAccounts.length, imap: allAccounts.filter(a=>a.provider==="imap").length,
       google: allAccounts.filter((a) => a.provider === "google").length,
       microsoft: allAccounts.filter((a) => a.provider === "microsoft").length,
     };
@@ -1586,7 +1647,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     [
       ["all", "全部账户"],
       ["google", "Google"],
-      ["microsoft", "Microsoft"],
+      ["microsoft", "Microsoft"], ["imap", "IMAP"],
     ].forEach(([value, label]) => {
       const button = element(
         "button",
@@ -1663,10 +1724,10 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       );
       const permissions = element("div", "ih-permissions");
       const isSupported = a.provider === "google" || a.provider === "microsoft";
-      if (isSupported) {
+      if (isSupported || a.provider === "imap") {
         permissions.append(
           createSwitch(a, "readEnabled", "读取"),
-          createSwitch(a, "sendEnabled", "发信"),
+          a.provider==="imap"&&!a.smtpHost ? element("span","ih-muted","未配置发信") : createSwitch(a, "sendEnabled", "发信"),
           createSwitch(a, "syncEnabled", "同步"),
         );
       } else {
@@ -1677,7 +1738,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       const healthLabel = health.label || ({normal:"同步正常",network:"网络异常",authorization:"需要重新授权",permission:"权限不足",paused:"同步已暂停",unsynced:"尚未同步",configuration:"连接器未配置",sync_failed:"同步失败",syncing:"同步中",unsupported:"历史账户"}[healthState] || "状态未知");
       const checked = element("div", "ih-last-checked");
       checked.append(element("b", "", healthLabel), element("small", "", health.lastSyncedAt ? `最近同步：${new Date(health.lastSyncedAt).toLocaleString()}` : "最近同步：尚未同步"), element("small", "", health.nextSyncAt ? `下次同步：${new Date(health.nextSyncAt).toLocaleString()}` : "下次同步：未安排"), element("small", "", health.hint || a.lastSyncError || ""));
-      if (["authorization","permission","configuration","sync_failed","network"].includes(healthState)) {
+      if ((a.provider === "imap" ? ["sync_failed","network"] : ["authorization","permission","configuration","sync_failed","network"]).includes(healthState)) {
         const recover = element("button", "ih-button ih-button-quiet", healthState === "authorization" ? "重新授权" : ["sync_failed","network"].includes(healthState) ? "重试同步" : healthState === "configuration" ? (currentUser?.role === "owner" ? "配置连接器" : "联系管理员") : "检查权限");
         recover.type="button";
         recover.onclick=async()=>{ if(healthState==="configuration"){if(currentUser?.role==="owner")show("connectors");else checked.append(element("small","","请联系此站点 Owner 检查连接器设置。"));return;} recover.disabled=true;try{if(["authorization","permission"].includes(healthState))await authorize(a);else await request("/api/accounts/fetch-mail",{method:"POST",body:JSON.stringify({ids:[a.id]})});await load();}catch(error){handleAuthorizationError(error);}finally{recover.disabled=false;}};
