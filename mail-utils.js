@@ -152,7 +152,7 @@ function includesText(value, query) {
   return String(value || "").toLowerCase().includes(query);
 }
 
-function queryMails(mails, query = {}, rules = []) {
+function queryMails(mails, query = {}, rules = [], junk=null) {
   const positiveInt = (value, fallback, max) => {
     const parsed = Number.parseInt(value, 10);
     return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, max) : fallback;
@@ -178,10 +178,14 @@ function queryMails(mails, query = {}, rules = []) {
     : ["false", "0"].includes(String(query.hasCode).toLowerCase())
       ? false
       : null;
-  const prepared = sortMailsNewestFirst(mails.map((mail) => publicMail(mail, rules))).sort(
+  const prepared = sortMailsNewestFirst(mails.map(mail=>{
+    const value=publicMail(mail,rules);
+    const reason=junk?.(mail);
+    return reason?{...value,category:"垃圾邮件",junkReason:reason}:value;
+  })).sort(
     (a, b) => Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned)),
   );
-  const facets = { 全部: prepared.filter((mail) => mail.direction !== "sent").length };
+  const facets = { 全部: prepared.filter((mail) => mail.direction !== "sent" && !mail.junkReason).length };
   for (const mail of prepared) facets[mail.category] = (facets[mail.category] || 0) + 1;
   const normalizedDirection = ["inbox", "inbound"].includes(direction)
     ? "received"
@@ -194,6 +198,7 @@ function queryMails(mails, query = {}, rules = []) {
     if (from && !includesText(mail.sender, from)) return false;
     if (to && !includesText(mail.recipient, to)) return false;
     if (account && !includesText(mail.account, account)) return false;
+    if (mail.junkReason && category!=="垃圾邮件")return false;
     if (category && mail.category !== category) return false;
     if (normalizedDirection && normalizedDirection !== "all" && mailDirection !== normalizedDirection) return false;
     if (hasCode !== null && mailHasCode !== hasCode) return false;
