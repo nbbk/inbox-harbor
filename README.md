@@ -62,7 +62,7 @@ Compose 仅发布 `127.0.0.1:5555`，适合再由宝塔/Nginx 反向代理。完
 
 ```sh
 cd /www/wwwroot/InboxHarbor
-docker compose build --pull
+INBOXHARBOR_REVISION=$(git rev-parse HEAD) docker compose build --pull
 docker compose up -d
 docker compose ps
 docker compose exec -T inboxharbor npm run credentials
@@ -77,7 +77,7 @@ git config --global --add safe.directory /www/wwwroot/InboxHarbor
 cd /www/wwwroot/InboxHarbor
 git remote set-url origin https://github.com/nbbk/inbox-harbor.git
 git pull --ff-only origin main
-docker compose up -d --build
+INBOXHARBOR_REVISION=$(git rev-parse HEAD) docker compose up -d --build
 docker compose ps
 ```
 
@@ -207,3 +207,10 @@ UI 测试覆盖桌面与 390px 手机布局，由 Playwright 自动启动隔离�
 ## 📄 开源协议
 
 本项目采用 [MIT License](LICENSE) 开源协议。
+
+
+### 后台检查版本
+
+Owner 打开「管理后台 → 系统版本」即可查看包版本和构建提交。首次部署和更新请在干净的 Git 仓库使用上面的构建命令，或使用新版 scripts/update-linux.sh 更新。直接构建且未传入提交号的镜像显示未知。
+
+点击「检查更新」才会向 GitHub 查询 nbbk/inbox-harbor 的 main 提交，结果缓存一分钟。不同提交也可能是自定义分支，请先核对记录。检查不会修改数据或执行部署。本次改动不涉及数据迁移，可恢复原镜像。
