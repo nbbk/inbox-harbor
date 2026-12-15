@@ -17,10 +17,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
       - name: Validate version
@@ -43,10 +43,10 @@ jobs:
       packages: write
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
       - name: Check tag and branch
@@ -56,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh api repos/nbbk/inbox-harbor/commits/main --jq .sha)" = "$GITHUB_SHA"
-          test "$(gh api "repos/nbbk/inbox-harbor/git/matching-refs/tags/v$VERSION" --jq 'length')" = 0
+          test "$(gh api "repos/nbbk/inbox-harbor/git/matching-refs/tags/v$VERSION" | jq --arg ref "refs/tags/v$VERSION" '[.[] | select(.ref==$ref)] | length')" = 0
       - name: Build and smoke test exact revision
         run: |
           set -euo pipefail
