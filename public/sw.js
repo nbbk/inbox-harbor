@@ -8,3 +8,11 @@ self.addEventListener('fetch',event=>{
     {status:503,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; base-uri 'none'; frame-ancestors 'none'"}}
   )));
 });
+
+self.addEventListener('push',event=>{
+  event.waitUntil(self.registration.showNotification('有新邮件',{body:'打开应用查看',tag:'ih-new-mail'}));
+});
+self.addEventListener('notificationclick',event=>{
+  event.notification.close();
+  event.waitUntil(self.clients.openWindow('/'));
+});
