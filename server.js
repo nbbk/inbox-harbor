@@ -1287,7 +1287,8 @@ function hasCurrentSendAuthorization(userId, snapshot) {
   const current = new UserRepository(storage, userId).get("accounts", snapshot.id)?.payload;
   // Refresh can await user actions. Recheck only authorization fields so a
   // concurrent sync checkpoint cannot invalidate an otherwise permitted send.
-  return current?.sendEnabled === true &&
+  return current?.sendEnabled === true && !current.needsSetup &&
+    (current.provider!=="imap"||(current.password===snapshot.password&&current.smtpHost===snapshot.smtpHost)) &&
     current.provider === snapshot.provider && current.username === snapshot.username &&
     Number(current.oauthGeneration || 0) === Number(snapshot.oauthGeneration || 0) &&
     current.note === snapshot.note && current.providerScopes === snapshot.providerScopes;
@@ -2910,6 +2911,7 @@ async function sendOnce(url,options){
   return fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(30000)});
 }
 async function deliverMail(req,res,clearDraft){
+  const allowed=()=>!req.stillScheduled||req.stillScheduled();
   const tenant = loadTenantState(storage, req.user.id);
   const { accountId, to, subject, body } = req.body || {};
   const recipient = String(to || "").trim();
@@ -2931,7 +2933,7 @@ async function deliverMail(req,res,clearDraft){
     });
   const sendAuthorization = { ...account };
   if(account.provider==="imap") {
-    try { await imap.smtp(checkedImap(account),{to:recipient,subject:mailSubject,text:mailBody},()=>hasCurrentSendAuthorization(req.user.id,sendAuthorization)); }
+    try { await imap.smtp(checkedImap(account),{to:recipient,subject:mailSubject,text:mailBody},()=>allowed()&&hasCurrentSendAuthorization(req.user.id,sendAuthorization)); }
     catch {return res.status(502).json({success:false,message:"SMTP 发信未确认，请先检查已发送邮件和账户权限。"});}
   } else {
   const verified =
@@ -2951,7 +2953,7 @@ async function deliverMail(req,res,clearDraft){
       success: false,
       message: "发信授权无效，请在账户页重新授权并允许发信",
     });
-  if (!hasCurrentSendAuthorization(req.user.id, sendAuthorization))
+  if (!allowed()||!hasCurrentSendAuthorization(req.user.id, sendAuthorization))
     return res.status(403).json({ success: false, message: "账户已移除或发信授权已变更，请检查账户权限后重试。" });
   let response;
   if (account.provider === "google") {
