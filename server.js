@@ -112,6 +112,7 @@ app.use(express.static(path.join(__dirname, "public")));
 const DATA_FILE = path.join(DATA_DIR, "data.json");
 const storage = new Storage(DATA_DIR);
 authService = new AuthService(storage);
+const features=require("./features").registerFeatures(app,authService);
 registerBrandingRoutes(app, authService);
 require("./version-check").registerVersion(app);
 const syncPolicy=require("./system-sync");
@@ -119,7 +120,7 @@ const syncControl=syncPolicy.registerSync(app,authService);
 require("./diagnostics").registerDiagnostics(app,storage,syncControl);
 require("./code-center").registerCodes(app,storage);
 require("./account-organize").registerOrganize(app,storage,authService);
-app.get('/api/auth/config',(req,res)=>res.json({success:true,ownerInitialized:authService.setting('owner_initialized','0')==='1',allowPublicRegistration:authService.setting('allow_public_registration','false')==='true',user:authService.session(readSessionToken(req))}));
+app.get('/api/auth/config',(req,res)=>res.json({success:true,features:features.values(),ownerInitialized:authService.setting('owner_initialized','0')==='1',allowPublicRegistration:authService.setting('allow_public_registration','false')==='true',user:authService.session(readSessionToken(req))}));
 app.get('/api/auth/me',(req,res)=>{if(!req.user)return res.status(401).json({success:false,message:'未登录'});res.json({success:true,user:req.user});});
 app.post('/api/auth/change-password',async(req,res)=>{if(!req.user)return res.status(401).json({success:false});try{await authService.changePassword(req.user.id,req.body.currentPassword,req.body.newPassword);res.clearCookie('inboxharbor_session',{path:'/'});res.json({success:true,message:'密码已更新，请重新登录'});}catch(e){res.status(400).json({success:false,message:e.message});}});
 app.post('/api/auth/recovery/reset',async(req,res)=>{if(!sameOrigin(req))return res.status(403).json({success:false,message:'跨站写操作已被拒绝'});const wait=authWait(req,'recovery',req.body.email);if(wait){res.set('Retry-After',String(wait));return res.status(429).json({success:false,message:'请求过于频繁'});}try{await authService.resetWithRecoveryCode(req.body.email,req.body.code,req.body.newPassword);res.json({success:true,message:'密码已重置，请登录'});}catch(e){res.status(e.code==='KDF_BUSY'?429:400).json({success:false,message:e.code==='KDF_BUSY'?e.message:'邮箱或恢复码错误'});}});
@@ -331,6 +332,7 @@ function recordTenantTestDelivery(userId, channelId, type, ok, failure = null) {
 }
 
 async function pushTenantNotifications(events, deps = {}) {
+  if(!features.enabled("notifications"))return;
   const now = deps.now || Date.now(), sendFn = deps.sendFn || send, messageFn = deps.messageForFn || messageFor, claimTtlMs = deps.claimTtlMs || 120000;
   for (const { userId, mail } of events || []) {
     if (!userId || !mail?.id) continue;
@@ -343,6 +345,7 @@ async function pushTenantNotifications(events, deps = {}) {
       ? tenant.channels.filter((channel) => channel.enabled && channel.id === directChannelId)
       : tenant.channels.filter((channel) => matchingChannelIds(policy, mail, tenant.channels).includes(channel.id));
     for (const channel of candidates) {
+      if(!features.enabled("notifications"))return;
       const flightKey = `${userId}:${channel.id}:${mail.id}`;
       if (deliverySendFlights.has(flightKey)) continue;
       const existing = storage.db.prepare('SELECT status FROM notification_deliveries WHERE user_id=? AND channel_id=? AND message_id=?').get(userId, channel.id, mail.id);
@@ -367,9 +370,9 @@ async function pushTenantNotifications(events, deps = {}) {
       const flight = (async () => {
         let ok = false, failure = null;
         try {
-          const share = getOrCreateShare(userId, mail.id, Number(storage.db.prepare('SELECT value FROM instance_settings WHERE key=?').get(`user:${userId}:shareLinkDays`)?.value) || 30);
+          const share = features.enabled("sharing") && getOrCreateShare(userId, mail.id, Number(storage.db.prepare('SELECT value FROM instance_settings WHERE key=?').get(`user:${userId}:shareLinkDays`)?.value) || 30);
           validateChannelPolicy(channel, user.role);
-          await sendFn(channel, messageFn({ ...mail, appUrl: `${PUBLIC_BASE_URL}/shared/mail/${share.token}`, siteName: readSiteName(authService) }), user.role);
+          await sendFn(channel, messageFn({ ...mail, appUrl: share ? `${PUBLIC_BASE_URL}/shared/mail/${share.token}` : PUBLIC_BASE_URL, siteName: readSiteName(authService) }), user.role);
           ok = true;
         } catch (e) {
           failure = e;
@@ -384,6 +387,7 @@ async function pushTenantNotifications(events, deps = {}) {
   }
 }
 async function retryTenantNotifications(deps = {}) {
+  if(!features.enabled("notifications"))return;
   const now = deps.now || Date.now();
   const rows = storage.db.prepare('SELECT d.user_id,d.channel_id,d.message_id,d.status,m.payload FROM notification_deliveries d JOIN mail_messages m ON m.id=d.message_id AND m.user_id=d.user_id JOIN users u ON u.id=d.user_id AND u.enabled=1').all();
   const events = [];
@@ -1211,6 +1215,7 @@ async function fetchGoogleMails(acc, accessToken, persistBootstrap) {
 }
 
 function hasCurrentSendAuthorization(userId, snapshot) {
+  if(!features.enabled("sending"))return false;
   const current = new UserRepository(storage, userId).get("accounts", snapshot.id)?.payload;
   // Refresh can await user actions. Recheck only authorization fields so a
   // concurrent sync checkpoint cannot invalidate an otherwise permitted send.
@@ -1378,7 +1383,7 @@ app.post("/api/auth/microsoft/device-code", async (req, res) => {
   params.append("client_id", clientId);
   params.append(
     "scope",
-    `openid profile email https://graph.microsoft.com/Mail.Read${requested && requested.sendEnabled ? " https://graph.microsoft.com/Mail.Send" : ""} offline_access`,
+    `openid profile email https://graph.microsoft.com/Mail.Read${features.enabled("sending") && requested && requested.sendEnabled ? " https://graph.microsoft.com/Mail.Send" : ""} offline_access`,
   );
 
   try {
@@ -1570,7 +1575,7 @@ app.get("/api/auth/google/url", (req, res) => {
     .createHash("sha256")
     .update(verifier)
     .digest("base64url");
-  const scope = `https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/userinfo.email${account.sendEnabled ? " https://www.googleapis.com/auth/gmail.send" : ""}`;
+  const scope = `https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/userinfo.email${features.enabled("sending") && account.sendEnabled ? " https://www.googleapis.com/auth/gmail.send" : ""}`;
   const redirectUri = `${PUBLIC_BASE_URL}/auth/google/callback`;
   googleOAuthTransactions.set(state, {
     userId: req.user.id, sessionHash: crypto.createHash('sha256').update(readSessionToken(req)).digest('hex'),
@@ -1769,6 +1774,7 @@ app.put("/api/accounts/:id/permissions", (req, res) => {
   const tenant = loadTenantState(storage, req.user.id); const account = tenant.accounts.find((a) => a.id === req.params.id);
   if (!account)
     return res.status(404).json({ success: false, message: "账号不存在" });
+  if(req.body.sendEnabled===true&&!features.enabled("sending"))return res.status(403).json({success:false,message:"全站发信已暂停"});
   if(account.needsSetup)return res.status(409).json({success:false,message:"请先完成邮箱连接。"});
   if(account.provider==="imap" && req.body.sendEnabled===true && !account.smtpHost) return res.status(400).json({success:false,message:"此连接未配置 SMTP，请在连接时勾选发信。"});
   const oauthPermissionChanged =
@@ -2109,7 +2115,7 @@ app.put("/api/v1/imap-servers",(req,res)=>{
   authService.audit(req.user,"imap.servers.updated","instance",null,{});
   res.json({success:true});
 });
-require("./account-csv").registerCsv(app,storage,authService,()=>({...imap.presets,...Object.fromEntries(imapRules())}));
+require("./account-csv").registerCsv(app,storage,authService,()=>({...imap.presets,...Object.fromEntries(imapRules())}),features.enabled);
 const imapProbes=new Map();
 app.post("/api/accounts/imap",async(req,res)=>{
   const userId=req.user.id, input=req.body||{};
@@ -2119,6 +2125,7 @@ app.post("/api/accounts/imap",async(req,res)=>{
   if(state.busy||state.count>=6) return res.status(429).json({success:false,message:"连接测试过于频繁，请稍后重试"});
   const username=String(input.username||"").trim().toLowerCase();
   const sendEnabled=input.sendEnabled===true;
+  if(sendEnabled&&!features.enabled("sending"))return res.status(403).json({success:false,message:"全站发信已暂停"});
   const account={username,provider:"imap",password:input.password,imapHost:input.imapHost,
     smtpHost:sendEnabled?input.smtpHost:"",sendEnabled,readEnabled:true,syncEnabled:true,
     status:"active",syncStatus:"pending",syncFailures:0,pollIntervalSeconds:120,mailCount:0,
@@ -2136,6 +2143,7 @@ app.post("/api/accounts/imap",async(req,res)=>{
   state.busy=true;state.count++;imapProbes.set(userId,state);
   try {
     await imap.verify(account);
+    if(!features.enabled("imap")||(sendEnabled&&!features.enabled("sending")))return res.status(403).json({success:false,message:"站点功能设置已变更"});
     checkedImap(account);
     if(input.verifyOnly!==false) return res.json({success:true});
     let accountId;
@@ -2182,6 +2190,7 @@ app.post("/api/accounts/add", (req, res) => {
       success: false,
       message: "当前版本仅支持 Google 与 Microsoft 邮箱。",
     });
+  if(!features.enabled(provider))return res.status(403).json({success:false,message:"已暂停新增此类邮箱"});
   const account = {
     username,
     provider,
