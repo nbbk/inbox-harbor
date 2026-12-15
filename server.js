@@ -2826,7 +2826,7 @@ app.post("/api/mails/clear", (req, res) => {
 });
 
 // Polling and manual fetches share the per-account single-flight guard.
-const backgroundPollTimer=setInterval(()=>syncPolicy.poll(syncControl,{
+const runBackgroundPoll=()=>syncPolicy.poll(syncControl,{
   list:()=>listAllAccountsWithUser(storage),
   sync:async(userId,id)=>{
     // A queued mailbox may have been paused, removed, disabled or fetched manually.
@@ -2839,7 +2839,8 @@ const backgroundPollTimer=setInterval(()=>syncPolicy.poll(syncControl,{
   },
   notify:pushTenantNotifications,
   retry:retryTenantNotifications
-}),5000).unref();
+});
+const backgroundPollTimer=setInterval(runBackgroundPoll,5000).unref();
 
 // Seed initial memory set from disk
 loadDataFromDisk();
@@ -2869,4 +2870,4 @@ function shutdown(server, done = () => {}) {
   server.close(() => { clearTimeout(timer); finish(); });
 }
 if(require.main===module)startServer();
-module.exports={app,startServer,shutdown,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,closeStorage:()=>{clearInterval(backgroundPollTimer);storage.close();instanceLock?.release();}};
+module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,closeStorage:()=>{clearInterval(backgroundPollTimer);storage.close();instanceLock?.release();}};
