@@ -77,11 +77,32 @@ test("verify does not persist; credentials stay private and SMTP honors permissi
     assert.match((await failed.json()).message,/勿重复发送/);
     assert.equal(count(),before);
     assert.equal((await call('/api/v1/drafts/'+uncertain.id)).status,200);
+    const {__outbox,__storage}=require('../server');
+    const url='/api/v1/outbox',due=Date.now()+600000;
+    const schedule=async (subject,offset=0)=>{
+      const res=await call(url,{...msg,subject,due:due+offset,confirm:true});
+      assert.equal(res.status,201);
+      return (await res.json()).id;
+    };
+    assert.equal((await call(url,{...msg,due})).status,400);
+    const cancelled=await schedule("cancel-me");
+    assert.equal((await call(url+'/'+cancelled+'/cancel',{state:'pending'})).status,200);
+    await schedule("restored");
+    require('../scheduled-send').suspendOutbox(__storage.db);
+    await schedule("once");
+    await schedule("blocked",5000);
+    await __outbox.tick(due-1);
+    assert.equal(imap.smtp.mock.calls.length,2);
+    await Promise.all([__outbox.tick(due),__outbox.tick(due)]);
+    assert.equal(imap.smtp.mock.calls.at(-1).arguments[1].subject,"once");
     await call("/api/accounts/"+saved.accountId+"/permissions",{sendEnabled:false},"PUT");
     assert.equal((await call("/api/mails/send",msg)).status,403);
     const savedAgain=await (await call('/api/v1/drafts',msg)).json();
     assert.equal((await call('/api/mails/send',{...msg,draftId:savedAgain.id,revision:savedAgain.revision})).status,403);
     assert.equal((await call('/api/v1/drafts/'+savedAgain.id)).status,200);
-    assert.equal(imap.smtp.mock.calls.length,2);
+    await __outbox.tick(due+6000);
+    await __outbox.tick(due+7000);
+    assert.equal(imap.smtp.mock.calls.length,3);
+    assert.deepEqual((await (await call(url)).json()).items.map(x=>x.state),['uncertain','blocked']);
   }finally{await new Promise(r=>server.close(r));closeStorage();fs.rmSync(dir,{force:true,recursive:true});}
 });
