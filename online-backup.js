@@ -2,6 +2,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const {randomBytes}=require('node:crypto');
 const {Worker}=require('node:worker_threads');
+const {classify,describe,recent}=require('./backup-diagnostics');
 const pattern=/^(manual|auto)-(\d{13})-[a-f0-9]{24}\.ihb$/;
 function registerBackups(app,storage,auth){
   const url='/api/v1/system/backups',dir=path.join(storage.directory,'online-backups');
@@ -20,36 +21,51 @@ function registerBackups(app,storage,auth){
       return stat.isFile()&&stat.nlink===1?[{id,bytes:stat.size,created:Number(pattern.exec(id)[2])}]:[];
     }).sort((a,b)=>b.created-a.created);
   }
+  function recordFailure(actor,action,id,detail){
+    const {stage,code}=detail;
+    console.warn('Backup failed',action,stage,code);
+    try{auth.audit(actor,action+'.failed','instance',id,{stage,code});}
+    catch{console.warn('Backup audit unavailable');}
+    return Object.assign(Error(detail.message),{detail});
+  }
   function job(actor,kind,existing){
-    ensure();
+    let stage='prepare';
     const id=existing||kind+'-'+Date.now()+'-'+randomBytes(12).toString('hex')+'.ihb';
     const action='backup.'+kind;
     active=new Promise((resolve,reject)=>{
+      ensure();
+      stage='worker';
       const worker=new Worker(require.resolve('./snapshot'),{workerData:{
         snapshotJob:true,preview:kind==='preview'?storage.dbPath:null,dir,file:path.join(dir,id),key:storage.key,source:existing?null:storage.dbPath
       }});
-      let summary;
-      worker.once('message',result=>{summary=result;});
-      worker.once('error',()=>{summary=null;});
-      worker.once('exit',code=>!code&&summary?resolve(summary):reject(Error('Backup failed')));
+      let result;
+      worker.once('message',data=>{result=data;});
+      worker.once('error',()=>{result=null;});
+      worker.once('exit',code=>{
+        if(!code&&result?.summary)return resolve(result.summary);
+        reject(Object.assign(Error('Backup failed'),{workerReport:describe(result?.stage,result?.code)}));
+      });
     }).then(async summary=>{
+      stage='upload';
       if(kind==='upload')await dav.upload(actor,path.join(dir,id),id,false);
       if(kind==='auto'){
         try{await dav.upload(actor,path.join(dir,id),id,true);}
         catch{console.warn('WebDAV 上传未验证，请检查后台异地备份状态');}
       }
       if(kind==='auto'){
+        stage='rotate';
         const {keep}=settings();
         if(Number.isInteger(keep)&&keep>=1&&keep<=30){
           for(const old of list().filter(x=>x.id.startsWith('auto-')&&x.id!==id).slice(keep-1))
             fs.unlinkSync(path.join(dir,old.id));
         }
       }
+      stage='audit';
       auth.audit(actor,action,'instance',id);
       return kind==='preview'?{success:true,id,...summary}:{success:true,id,summary};
     }).catch(error=>{
-      auth.audit(actor,action+'.failed','instance',id);
-      throw error;
+      const report=error.workerReport;
+      throw recordFailure(actor,action,id,report?describe(report.stage,report.code):describe(stage,classify(error,stage)));
     }).finally(()=>{active=null;});
     return active;
   }
@@ -61,8 +77,8 @@ function registerBackups(app,storage,auth){
       try{
         if(req.params.id&&!list().some(x=>x.id===req.params.id))return res.status(404).json({message:'备份不存在'});
         await fn(req,res);
-      }catch{
-        if(!res.headersSent)res.status(500).json({message:'操作失败，请检查备份完整性、目录权限、可用空间和主密钥'});
+      }catch(error){
+        if(!res.headersSent)res.status(500).json(error.detail||describe('prepare',classify(error,'prepare')));
       }
     };
   }
@@ -75,9 +91,9 @@ function registerBackups(app,storage,auth){
   app.post(url+'/:id/upload',route(async(req,res)=>{
     if(!dav.view().configured)return res.status(400).json({message:'请先配置 WebDAV'});
     try{res.json(await job(req.user,'upload',req.params.id));}
-    catch{res.status(502).json({message:'上传或校验失败，请检查备份、目录、读写权限及是否已存在同名文件'});}
+    catch(error){res.status(502).json(error.detail||describe('upload','DAV'));}
   }));
-  app.get(url,route((req,res)=>res.json({success:true,items:list(),settings:settings(),busy:!!active})));
+  app.get(url,route((req,res)=>res.json({success:true,items:list(),settings:settings(),busy:!!active,failures:recent(storage.db)})));
   app.put(url,route((req,res)=>{
     const {intervalHours,keep}=req.body||{};
     if(![0,6,12,24,168].includes(intervalHours)||!Number.isInteger(keep)||keep<1||keep>30)
@@ -104,7 +120,8 @@ function registerBackups(app,storage,auth){
       if(!intervalHours)return;
       const last=list().find(x=>x.id.startsWith('auto-'));
       if(!last||Date.now()-last.created>=intervalHours*3600000)await job('system','auto');
-    }catch{
+    }catch(error){
+      if(!error.detail)recordFailure('system','backup.auto',null,describe('schedule',classify(error,'schedule')));
       retryAt=Date.now()+900000;
       console.warn('自动备份未完成，15 分钟后重试');
     }
