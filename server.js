@@ -2057,8 +2057,12 @@ app.put("/api/v1/notifications", (req, res) => {
     // Keep service-bound rows when an older client or disabled service hides the card.
     for(const old of previous)if(pushServices.supports(old.type)&&!channels.some(c=>c.type===old.type))channels.push(old);
     const quota = authService.quota(req.user.id).notification_limit;
-    const used=rows=>rows.filter(c=>!pushServices.supports(c.type)||availablePushChannel(c)&&(c.enabled||Object.keys(c.config||{}).length)).length;
-    if (Number.isInteger(quota) && quota >= 0 && used(channels)>Math.max(quota,used(previous))) throw new Error('已达到当前账户配额');
+    const counted=c=>!pushServices.supports(c.type)||availablePushChannel(c)&&(c.enabled||Object.keys(c.config||{}).length);
+    if (Number.isInteger(quota) && quota >= 0) {
+      const existing=new Set(previous.filter(counted).map(c=>c.id));
+      const next=channels.filter(counted);
+      if(next.length>quota && next.some(c=>!existing.delete(c.id)))throw new Error('已达到当前账户配额');
+    }
     storage.db.exec('BEGIN IMMEDIATE');
     try{
     for (const channel of channels) { const old = previous.find((item) => item.id === channel.id); if (old) tenant.repo.update('channels', old.id, channel, { type: channel.type }); else channel.id = tenant.repo.insert('channels', channel, { type: channel.type }); }
