@@ -293,7 +293,7 @@
   const featureOn=key=>authConfig?.features?.[key]!==false;
   function applyFeatures(){
     localAlerts?.connect();
-    for(const [selector,key] of [["#ih-compose","sending"],["#ih-add-imap","imap"],["#ih-csv","csvImport"],["#ih-delete-account","selfDelete"],["#ih-invite-form","invitations"]]){
+    for(const [selector,key] of [["#ih-compose","sending"],["#ih-add-imap","imap"],["#ih-csv","csvImport"],["#ih-export-profiles","profileExport"],["#ih-delete-account","selfDelete"],["#ih-invite-form","invitations"]]){
       const node=root.querySelector(selector);
       if(node)node.style.display=featureOn(key)?"":"none";
     }
@@ -309,12 +309,12 @@
     panel.id="ih-features";
     const options=[
       ["google","新增 Google OAuth 邮箱"],["microsoft","新增 Microsoft OAuth 邮箱"],["imap","新增及完成 IMAP 连接"],
-      ["downloads","附件下载"],["csvImport","CSV 导入"],["sending","邮箱发信及测试发送"],["notifications","通知推送、测试和重试"],
+      ["downloads","附件下载"],["csvImport","CSV 导入"],["profileExport","邮箱账户资料导出（JSON）"],["sending","邮箱发信及测试发送"],["notifications","通知推送、测试和重试"],
       ["sharing","公开邮件分享"],["invitations","创建及接受邀请"],["selfDelete","普通用户自助注销"]
     ];
     panel.innerHTML=`<h2>全站功能开关</h2><p class="ih-muted">默认全部开启。保存后服务端立即执行，其他已打开的页面刷新后更新入口。已开始的请求可能继续完成。公开注册在上方单独管理。</p>
       <fieldset disabled style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px;border:0;padding:12px 0;min-width:0"></fieldset>
-      <p class="ih-muted">关闭新增连接不影响已绑定邮箱的收信与 OAuth 续期。发信与通知渠道分别控制。暂停通知时新邮件不会补推，已有待重试记录恢复后继续处理。</p>
+      <p class="ih-muted">关闭资料导出会停用批量下载入口，用户仍能查看和复制本人可见的邮箱资料。关闭新增连接不影响已绑定邮箱的收信与 OAuth 续期。发信与通知渠道分别控制。暂停通知时新邮件不会补推，已有待重试记录恢复后继续处理。</p>
       <p class="ih-muted">暂停分享后通知指向登录页。重新开启时，未过期且未撤销的旧链接可再次访问。暂停邀请不会撤销已有邀请。</p>
       <div class="ih-org-bar"><button class="ih-button">保存功能开关</button><button class="ih-button ih-button-quiet">恢复全部开启</button><button class="ih-button ih-button-quiet">撤销上次更改</button><button class="ih-button ih-button-quiet">重新读取开关</button></div><p role="status"></p>`;
     const fields=panel.querySelector("fieldset"),buttons=[...panel.querySelectorAll("button")],status=panel.querySelector("[role=status]");
@@ -3707,7 +3707,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     let seq=0,next=null,filter;
     const labels={"login.success":"登录成功","totp.enable":"启用双重验证","totp.disable":"关闭双重验证",
       "totp.recovered":"恢复后解除绑定","recovery.used":"使用恢复码","recovery.regenerated":"重新生成恢复码",
-      "password.changed":"修改密码","session.revoked":"撤销登录","session.others_revoked":"退出其他设备",
+      "accounts.exported":"导出邮箱资料","password.changed":"修改密码","session.revoked":"撤销登录","session.others_revoked":"退出其他设备",
       "user.deleted":"删除成员","user.self_deleted":"自行注销","user.update":"更新成员","invite.create":"创建邀请",
       "invite.accept":"接受邀请","invite.revoke":"撤销邀请","notification.delivery.failed":"通知投递失败"};
     async function fetchPage(append=false){
@@ -4753,23 +4753,30 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     for(const [name,action] of [["调整分组","group"],["暂停同步","pause"],["恢复同步","resume"],["暂停通知","mute"],["恢复通知","unmute"],["立即取件","fetch"],["检测连接","check"],["导出资料","export"]]){
       const button=element("button","ih-button ih-button-quiet",name);
       buttons.push(button);
+      if(action==="export"){
+        button.id="ih-export-profiles";
+        button.style.display=featureOn("profileExport")?"":"none";
+        button.title="最多 100 个邮箱，含地址、服务商、分组、备注、标签、置顶和排序，请妥善保管。";
+      }
       button.type="button";
       button.onclick=async()=>{
         const rows=selected(), ids=rows.map(a=>a.id);
         if(!ids.length)return;
         if(action==="group")return editAccounts(rows);
-        if(action==="export"){
-          const data=rows.map(({username,provider,groupName,remark,tags,pinned,sortOrder})=>({username,provider,groupName,remark,tags,pinned,sortOrder}));
-          const link=element("a","");
-          link.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
-          link.download="mailbox-profiles.json";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);return;
-        }
         buttons.forEach(b=>b.disabled=true);
         master.disabled=true;checks.forEach(c=>c.disabled=true);
         count.textContent="正在处理 "+ids.length+" 个邮箱…";
         const status=document.getElementById("ih-fetch-summary");
         try{
-          if(action==="mute"||action==="unmute"){
+          if(action==="export"){
+            const {profiles}=await request("/api/accounts/export-profiles",{method:"POST",body:JSON.stringify({ids})});
+            if(!bar.isConnected)return;
+            const link=element("a","");
+            link.href=URL.createObjectURL(new Blob([JSON.stringify(profiles,null,2)],{type:"application/json"}));
+            link.download="mailbox-profiles.json";
+            try{link.click();}finally{setTimeout(()=>URL.revokeObjectURL(link.href),1000);}
+            status.textContent="已请求下载 "+profiles.length+" 个邮箱的资料，包含备注和标签，请妥善保管。";
+          }else if(action==="mute"||action==="unmute"){
             await organize(ids,{notificationsEnabled:action==="unmute"});
             status.textContent=ids.length+" 个邮箱已"+name+"，收信设置不变";
           }else if(action==="pause"||action==="resume"){
