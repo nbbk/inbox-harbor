@@ -38,6 +38,9 @@ function atomic(file,value){
 async function activate(ref,expected){
   ensure(/^inboxharbor:rollback-[a-f0-9]{64}$/.test(ref)||
     (ref.startsWith(image+'@')&&hash.test(ref.slice(image.length+1))));
+  ensure(hash.test(expected.id));
+  if(ref.startsWith('inboxharbor:'))ensure(ref==='inboxharbor:rollback-'+expected.id.slice(7));
+  ensure(await docker('image','inspect','--format','{{.Id}}',ref)===expected.id);
   atomic(path.join(root,'compose.active.yaml'),JSON.stringify({services:{inboxharbor:{image:ref}}}));
   await docker('compose','-f','compose.yaml','-f','compose.upgrade.yaml','-f','compose.active.yaml',
     'up','-d','--no-build','--pull','never','--wait','--wait-timeout','120','inboxharbor');
@@ -69,7 +72,7 @@ async function recover(record,save,ops=operations){
 async function upgrade(input,save,ops=operations){
   let record;
   try{
-    ensure(hash.test(input.digest)&&backup.test(input.backup));
+    ensure(typeof input.digest==='string'&&typeof input.backup==='string'&&hash.test(input.digest)&&backup.test(input.backup));
     save({phase:'checking'});
     const old=await ops.inspect();
     ensure(old.schema===schema&&/^\d+\.\d+\.\d+$/.test(old.version)&&hash.test(old.id));
@@ -110,7 +113,7 @@ function start(){
       req.on('end',()=>{
         if(busy||read().phase==='emergency')return res.writeHead(409).end();
         let input;
-        try{input=JSON.parse(body);ensure(hash.test(input.digest)&&backup.test(input.backup));}
+        try{input=JSON.parse(body);ensure(typeof input.digest==='string'&&typeof input.backup==='string'&&hash.test(input.digest)&&backup.test(input.backup));}
         catch{return res.writeHead(400).end();}
         busy=true;
         res.writeHead(202).end();
@@ -122,4 +125,4 @@ function start(){
   listen().catch(()=>process.exit(1));
 }
 if(require.main===module)start();
-module.exports={upgrade,recover};
+module.exports={upgrade,recover,operations};
