@@ -995,3 +995,36 @@ test('a standby tab takes over the alert stream when its peer closes',async({pag
   await expect.poll(()=>other.evaluate(()=>window.streams)).toBe(1);
   await other.close();
 });
+
+test("workbench loads on demand, retries, remembers modules and returns to mail",async({page})=>{
+  let calls=0;
+  await page.route("**/api/stats",route=>++calls===1?route.fulfill({status:503,json:{}}):route.fulfill({json:{
+    totalMails:321,totalCodes:23,totalAccounts:4,activeAccounts:3,invalidAccounts:1,
+    syncFailures:1,notificationFailures:2,lastSuccessfulSyncAt:null
+  }}));
+  await unlock(page);
+  expect(calls).toBe(0);
+  await page.locator('.ih-nav [data-page="workbench"]').click();
+  const panel=page.locator("#ih-workbench");
+  await expect(panel.getByRole("status")).toContainText("统计暂不可用");
+  await panel.getByRole("button",{name:"刷新统计"}).click();
+  await expect(panel.getByText("321",{exact:true})).toBeVisible();
+  await expect(panel.getByRole("status")).toContainText("检查连接");
+  const stats=panel.getByRole("checkbox",{name:"邮件统计",exact:true});
+  for(const checked of [false,true]){
+    await stats.setChecked(checked);
+    await page.reload();
+    await expect(panel).toBeVisible();
+    await expect(stats).toBeChecked({checked});
+    await expect(panel.getByRole("status")).toContainText("更新于");
+    await expect(panel.getByText("321",{exact:true})).toBeVisible({visible:checked});
+  }
+  await page.setViewportSize({width:390,height:844});
+  await expect(panel.getByRole("button",{name:"返回邮件中心"})).toBeVisible();
+  expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  await panel.getByRole("button",{name:"返回邮件中心"}).click();
+  await expect(panel).toBeHidden();
+  await expect(page.locator("#ih-overview")).toBeVisible();
+  await page.locator('.ih-mobile [data-page="workbench"]').click();
+  await expect(panel).toBeVisible();
+});
