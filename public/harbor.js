@@ -328,7 +328,7 @@
       const values=Object.fromEntries(options.map(([key])=>[key,fields.elements[key].checked]));
       fields.disabled=true;buttons.forEach(b=>b.disabled=true);
       try{
-        const data=await request("/api/v1/system/features",action==="read"?{}:{method:"PUT",body:JSON.stringify({action,revision,values,idleMaxSeconds:fields.idleMaxSeconds.valueAsNumber})});
+        const data=await request("/api/v1/system/features",action==="read"?{}:{method:"PUT",body:JSON.stringify({action,revision,values})});
         revision=data.revision;canUndo=data.canUndo;authConfig.features=data.values;
         for(const [key] of options)fields.elements[key].checked=data.values[key];
         status.textContent=(action==="read"?"已读取":"已保存")+" · 版本 "+revision+(data.updatedAt?" · "+new Date(data.updatedAt).toLocaleString():" · 系统默认");
@@ -587,7 +587,7 @@
       const values={enabled:fields.enabled.checked,concurrency:fields.concurrency.valueAsNumber,minSeconds:fields.minSeconds.valueAsNumber,maxRetrySeconds:fields.maxRetrySeconds.valueAsNumber};
       busy=true;fieldset.disabled=true;
       try{
-        const data=await request(url,write?{method:"PUT",body:JSON.stringify({action,revision,values})}:{});
+        const data=await request(url,write?{method:"PUT",body:JSON.stringify({action,revision,values,idleMaxSeconds:fields.idleMaxSeconds.valueAsNumber})}:{});
         status.textContent=write?"已保存，无需重启。":"";
         update(data,action!=="refresh"||revision===undefined);
       }catch(error){status.textContent=error.message;}
