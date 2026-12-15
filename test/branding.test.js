@@ -24,6 +24,39 @@ test('only owner changes branding; public endpoint survives restart and reset us
     const login = async email => (await call('/api/auth/login',{method:'POST',body:JSON.stringify({email,password:'branding safe password'})})).headers.get('set-cookie').split(';')[0];
     const admin = await login('brand-admin@example.com'), cookie = await login('brand-owner@example.com');
     {
+      const url='/api/auth/sessions';
+      const read=async session=>(await call(url,{headers:{cookie:session}})).json();
+      const revoke=(session,id)=>call(url+'/'+encodeURIComponent(id),{method:'DELETE',headers:{cookie:session}});
+      const extra=()=> 'inboxharbor_session='+__auth.createSession(owner);
+      const second=extra();
+      assert.equal((await call(url)).status,401);
+      const {sessions}=await read(cookie);
+      assert.equal(sessions.filter(s=>s.current).length,1);
+      const other=(await read(second)).sessions.find(s=>s.current);
+      assert.equal(other.device,'未知设备');
+      assert.ok(sessions.some(s=>!s.current&&s.id===other.id));
+      for(const s of sessions)assert.deepEqual(Object.keys(s).sort(),['createdAt','current','device','expiresAt','id','lastSeenAt']);
+      assert.equal((await revoke(admin,other.id)).status,404);
+      assert.equal((await revoke(second,other.id)).status,404);
+      assert.equal((await revoke(cookie,other.id)).status,200);
+      const me=session=>call('/api/auth/me',{headers:{cookie:session}});
+      assert.equal((await me(second)).status,401);
+      const third=extra();
+      const tagged=await call('/api/auth/login',{method:'POST',headers:{'user-agent':'Firefox/130.0 Windows private-marker'},body:JSON.stringify({email:owner.email,password:'branding safe password'})});
+      const taggedCookie=tagged.headers.get('set-cookie').split(';')[0];
+      const taggedSession=(await read(taggedCookie)).sessions.find(s=>s.current);
+      assert.equal(taggedSession.device,'Firefox · Windows');
+      const expired=__auth.createSession(owner,-1);
+      assert.equal((await read(cookie)).sessions.length,3);
+      assert.equal((await revoke(cookie,'others')).status,200);
+      assert.equal((await me(third)).status,401);
+      assert.equal((await me(taggedCookie)).status,401);
+      assert.equal(__auth.db.prepare('SELECT device FROM session_devices WHERE session_id=?').get(taggedSession.id),undefined);
+      assert.equal((await me(admin)).status,200);
+      assert.equal((await read(cookie)).sessions.length,1);
+      __auth.logout(expired);
+    }
+    {
       const url='/api/v1/quota-groups',email='quota-user@example.com';
       await __auth.acceptInvitation(__auth.createInvitation(owner,email,'user'),email,'branding safe password');
       const user=__auth.db.prepare('SELECT * FROM users WHERE email=?').get(email);
