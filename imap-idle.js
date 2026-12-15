@@ -5,7 +5,7 @@ const {endpoint}=require("./imap");
 
 // An IDLE socket only signals work. The regular scheduler remains the sole
 // background reader and owns the UID cursor, rate limits and notifications.
-function createIdle({validate,resolve=endpoint,Client=ImapFlow,now=Date.now}){
+function createIdle({validate,current,resolve=endpoint,Client=ImapFlow,now=Date.now}){
   const slots=new Map(),retry=new Map(),pending=new Set();
   let offset=0,rotateAt=0;
   const stats={connected:0,waiting:0,fallback:0};
@@ -23,7 +23,7 @@ function createIdle({validate,resolve=endpoint,Client=ImapFlow,now=Date.now}){
     retry.clear();pending.clear();
     stats.connected=stats.waiting=stats.fallback=0;
   }
-  function start(a,key){
+  function start(a,key,userId){
     const id=a.id,slot={key,since:now()};
     slots.set(id,slot);
     const live=()=>slots.get(id)===slot;
@@ -33,19 +33,27 @@ function createIdle({validate,resolve=endpoint,Client=ImapFlow,now=Date.now}){
       retry.set(id,{count,after:now()+Math.min(1800000,30000*2**(count-1))});
       drop(id);
     }
+    function authorized(){
+      if(!live())return false;
+      const fresh=current(userId,a);
+      if(!fresh||!eligible(fresh)||fresh.username!==a.username||fresh.password!==a.password||fresh.imapHost!==a.imapHost){
+        drop(id);pending.delete(id);return false;
+      }
+      validate(fresh);
+      return true;
+    }
     async function listen(){
       const target=await resolve(a.imapHost);
-      if(!live())return;
-      validate(a);
+      if(!authorized())return;
       const client=slot.client=new Client({...target,port:993,auth:{user:a.username,pass:a.password},
         disableCompression:true,disableAutoIdle:true,logger:false,connectionTimeout:10000,
         greetingTimeout:10000,socketTimeout:1500000,maxLiteralSize:65536});
       client.on("error",fail);client.on("close",fail);
       await client.connect();
-      if(!live()){client.close();return;}
+      if(!authorized()){client.close();return;}
       if(!client.capabilities.has("IDLE"))return fail();
       await client.mailboxOpen("INBOX",{readOnly:true});
-      if(!live()){client.close();return;}
+      if(!authorized()){client.close();return;}
       client.on("exists",event=>{
         if(live()&&event.count>event.prevCount)pending.add(id);
       });
@@ -62,7 +70,7 @@ function createIdle({validate,resolve=endpoint,Client=ImapFlow,now=Date.now}){
       if(!eligible(a))continue;
       try{validate(a);}catch{continue;}
       const key=createHash("sha256").update(JSON.stringify([userId,a.username,a.imapHost,a.password])).digest("hex");
-      pool.set(a.id,{a,key});
+      pool.set(a.id,{a,key,userId});
     }
     for(const id of retry.keys())if(!pool.has(id))retry.delete(id);
     for(const id of pending)if(!pool.has(id))pending.delete(id);
@@ -78,8 +86,8 @@ function createIdle({validate,resolve=endpoint,Client=ImapFlow,now=Date.now}){
       if(!chosen.includes(id)||slot.key!==pool.get(id).key||now()-slot.since>=(slot.ready?1200000:45000))drop(id);
     }
     for(const id of chosen)if(!slots.has(id)){
-      const {a,key}=pool.get(id);
-      start(a,key);
+      const {a,key,userId}=pool.get(id);
+      start(a,key,userId);
     }
     stats.connected=[...slots.values()].filter(s=>s.ready).length;
     stats.waiting=slots.size-stats.connected;
