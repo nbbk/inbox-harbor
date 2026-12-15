@@ -803,3 +803,33 @@ test('tenant projections skip unrelated encrypted rows and retain request-local 
   assert.equal(loadTenantState(__storage,'lazy').mails.length,1);
   assert.equal(hits,2);
 }));
+
+test('mail paging agrees with full projection and refreshes on edits, rules and tenant change',()=>withHttp(async({base,__storage,__auth})=>{
+  const {loadTenantState}=require('../tenant-state'),{queryMails}=require('../mail-utils');
+  user(__storage,'pages');user(__storage,'otherpages');
+  const a=sessionCookie(__auth,'pages'),b=sessionCookie(__auth,'otherpages');
+  const repo=new UserRepository(__storage,'pages'),foreign=new UserRepository(__storage,'otherpages');
+  const insert=(i,r=repo)=>r.insert('messages',{subject:'item'+i,content:'body '+i,account:'a@example.test',sender:'news@example.test',
+    code:i===3?'123456':'',direction:i===4?'sent':'received',isPinned:i===1,isRead:i===2,isStarred:i%2===0,
+    receivedAt:new Date(1700000000000+Math.floor(i/2)*1000).toISOString()});
+  const ids=[1,2,3,4,5,6,7].map(i=>insert(i));
+  const other=insert(10,foreign);
+  async function check(query){
+    const state=loadTenantState(__storage,'pages');
+    const filtered=state.mails.filter(m=>(!query.unread||!m.isRead)&&(!query.starred||m.isStarred));
+    const expected=queryMails(filtered,query,state.rules,require('../junk-rules').matcher(__storage,'pages'));
+    const {response,body}=await api(base,a,'/api/mails?'+new URLSearchParams(query));
+    assert.equal(response.status,200);
+    for(const k of ['mails','pagination','facets'])assert.deepEqual(body[k],JSON.parse(JSON.stringify(expected[k])));
+  }
+  for(const query of [{pageSize:2},{direction:'received',page:2,pageSize:2},{starred:true},{unread:true},{hasCode:true},{direction:'sent'},{from:'news'},{q:'body 3'},{account:'example'},{dateFrom:'2023-11-14'}])await check(query);
+  assert.deepEqual((await api(base,b,'/api/mails')).body.mails.map(m=>m.id),[other]);
+  await check({pageSize:2});
+  repo.update('messages',ids[0],{subject:'changed',isRead:true,receivedAt:new Date().toISOString()});
+  await check({unread:true});
+  insert(9);repo.delete('messages',ids[2]);await check({pageSize:3});
+  repo.insert('rules',{type:'sender',value:'news@example.test',category:'社交'});
+  await check({category:'社交'});
+  await api(base,a,'/api/v1/junk-rules','PUT',{revision:0,domains:['example.test'],subjects:[],senders:[],allowed:[]});
+  await check({category:'垃圾邮件'});await check({direction:'received'});
+}));
