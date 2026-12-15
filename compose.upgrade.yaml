@@ -1,0 +1,6 @@
+services:
+  inboxharbor:
+    environment:
+      INBOXHARBOR_UPDATER: "1"
+    volumes:
+      - /run/inboxharbor-updater:/run/inboxharbor-updater:ro
