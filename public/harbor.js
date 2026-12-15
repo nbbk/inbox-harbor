@@ -1327,12 +1327,13 @@
   async function trashAction(action,ids){
     return mailMutation(trashUrl+"/"+action,{method:"POST",body:JSON.stringify({ids,confirm:action==="purge"})});
   }
-  async function moveToTrash(ids){
-    if(batchBusy||!ids.length||!confirm("将 "+ids.length+" 封邮件移至本站回收站？已有分享链接将失效，原邮箱不受影响。"))return;
+  async function moveToTrash(ids,single=false){
+    if(batchBusy||!ids.length||!confirm("将 "+ids.length+" 封邮件移至本站回收站？已有分享链接将失效。仅删除 InboxHarbor 本地副本，不会删除 Gmail / Microsoft 等原邮箱中的邮件，也不会更改原邮箱标签。"))return;
     const epoch=sessionEpoch;
     batchBusy=true;renderBatchToolbar(mailState.mails);
     try{
-      await trashAction("move",ids);
+      if(single)await mailMutation("/api/mails/"+encodeURIComponent(ids[0]),{method:"DELETE"});
+      else await trashAction("move",ids);
       mailState.selectedIds=[];
       const banner=document.getElementById("ih-trash-undo");
       if(!banner)return;
@@ -1409,7 +1410,7 @@
     prev.onclick=()=>loadTrash(page-1);next.onclick=()=>loadTrash(page+1);
     restore.onclick=()=>apply("restore");purge.onclick=()=>apply("purge");loadTrash(1);
   }
-  function deleteMail(mail){return moveToTrash([mail.id]);}
+  function deleteMail(mail){return moveToTrash([mail.id],true);}
 
   function singleAddress(value){
     if(typeof value!=="string"||/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(value))return "";
