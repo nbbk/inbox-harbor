@@ -512,3 +512,48 @@ test('live alerts only publish committed new mail once per session and stop afte
     await bob.cancel().catch(()=>{});
   }finally{controllers.forEach(c=>c.abort());}
 }));
+
+test('background push is session bound, encrypted and revocation survives DNS races',()=>withHttp(async({storage,authService,base})=>{
+  const push=require('../web-push'),db=storage.db;
+  user(storage,'push1');user(storage,'push2');
+  const cookie=sessionCookie(authService,'push1'),other=sessionCookie(authService,'push2');
+  const url='https://fcm.googleapis.com/fcm/send/abcdefghijklmnopqrstuvwxyz';
+  const call=(method,endpoint=url,c=cookie,id='push1')=>fetch(base+'/api/v1/web-push',{method,headers:{cookie:c,'X-InboxHarbor-User':id,'Content-Type':'application/json',origin:base},body:method==='PUT'?JSON.stringify({endpoint}):undefined});
+  assert.equal((await call('PUT','https://localhost/test')).status,400);
+  assert.equal((await call('PUT')).status,200);
+  assert.equal((await call('PUT',url,other,'push2')).status,409);
+  assert.equal((await (await call('GET',url,other,'push2')).json()).subscribed,false);
+  const state=await (await call('GET')).json();
+  assert.equal(state.subscribed,true);
+  assert.ok(!db.prepare('SELECT payload FROM web_push').get().payload.includes(url));
+  let count=0,revoke=false;
+  const publish=push.register({get(){},put(){},delete(){}},storage,{enabled:()=>true},null,()=>({quietHours:{enabled:false}}),{
+    lookup:async()=>{if(revoke)db.exec("DELETE FROM sessions WHERE user_id='push1'");return ['8.8.8.8'];},
+    dispatch:async(u,pin,key,contact)=>{
+      count++;
+      assert.equal(u.href,url);
+      await push.send(u,pin,key,contact,opts=>{
+        assert.equal(opts.headers['Content-Length'],'0');
+        const [token,k]=opts.headers.Authorization.slice(8).split(', k=');
+        assert.equal(k,state.publicKey);
+        const [a,b,sig]=token.split('.');
+        assert.equal(JSON.parse(Buffer.from(b,'base64url')).aud,u.origin);
+        const crypto=require('node:crypto');
+        assert.ok(crypto.verify('sha256',Buffer.from(a+'.'+b),{key:crypto.createPublicKey({key,format:'jwk'}),dsaEncoding:'ieee-p1363'},Buffer.from(sig,'base64url')));
+        count++;
+        return {on(){},end(){throw Error('mock stop');}};
+      });
+    }
+  });
+  await publish('push2',new Map());
+  await publish('push1',new Map([[db.prepare("SELECT token_hash FROM sessions WHERE user_id='push1'").get().token_hash,true]]));
+  assert.equal(count,0);
+  await publish('push1',new Map());
+  assert.equal(count,2);
+  assert.equal((await call('DELETE')).status,200);
+  assert.equal((await call('PUT')).status,200);
+  revoke=true;
+  await publish('push1',new Map());
+  assert.equal(count,2);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM web_push').get().n,0);
+}));
