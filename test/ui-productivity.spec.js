@@ -143,3 +143,30 @@ test("branding stays text safe, preserves logo, restores preferences, and fits m
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
   await page.screenshot({path:"test-results/ui-branding-mobile.png",fullPage:true});
 });
+
+test("notification preview uses unsaved rules and clears outdated results",async({page})=>{
+  await unlock(page);
+  let saved=false,body;
+  await mockProductivity(page,()=>{saved=true;});
+  await page.route("**/api/v1/notification-rules/preview",route=>{
+    body=route.request().postDataJSON();
+    return route.fulfill({json:{rules:[{number:1,reasons:[]}],outcomes:[{id:"channel-a",state:"quiet"}],quiet:true,disabled:[],dedupeMinutes:5}});
+  });
+  await page.locator("[data-page=notifications]").first().click();
+  await page.locator(".ih-rule-keyword").first().fill("invoice");
+  const panel=page.locator("#ih-rule-preview");
+  await panel.locator("summary").click();
+  await panel.getByLabel("模拟主题").fill("invoice 1");
+  await panel.getByText("运行预览").click();
+  await expect(panel).toContainText("Bark · 免打扰延后");
+  expect(body.sample.subject).toBe("invoice 1");
+  expect(body.policy.rules[0].keyword).toBe("invoice");
+  await page.locator(".ih-rule-keyword").first().fill("other");
+  await expect(panel).not.toContainText("免打扰延后");
+  await panel.getByLabel("邮件来源").selectOption("m1");
+  await panel.getByText("运行预览").click();
+  await expect(panel).toContainText("规则 1 · 命中");
+  expect(body.mailId).toBe("m1");
+  expect(body.sample).toBeUndefined();
+  expect(saved).toBe(false);
+});
