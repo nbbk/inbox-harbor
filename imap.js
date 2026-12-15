@@ -95,4 +95,16 @@ async function readBatch(a,client,box,extract){
   return out;
 }
 const fetchMail=(a,extract)=>inbox(a,(client,box)=>readBatch(a,client,box,extract));
-module.exports={validate,parseRules,endpoint,verify,fetchMail,smtp,readBatch,presets};
+async function readAttachments(client,box,source){
+  const match=/^imap_(\d+)_(\d+)$/.exec(source);
+  if(!match||String(box.uidValidity)!==match[1])throw Error();
+  const uid=match[2];
+  const info=await client.fetchOne(uid,{size:true,uid:true},{uid:true});
+  if(String(info?.uid)!==uid||!Number.isSafeInteger(info.size)||info.size>3*1024*1024)throw Error();
+  const raw=await client.fetchOne(uid,{source:true,uid:true},{uid:true});
+  if(String(raw?.uid)!==uid||!Buffer.isBuffer(raw.source)||raw.source.length!==info.size)throw Error();
+  const parsed=await simpleParser(raw.source,{skipTextToHtml:true,skipImageLinks:true});
+  return parsed.attachments.map(x=>({id:x.checksum,name:x.filename,size:x.content.length,load:async()=>x.content}));
+}
+const attachments=(a,source)=>inbox(a,(client,box)=>readAttachments(client,box,source));
+module.exports={attachments,readAttachments,validate,parseRules,endpoint,verify,fetchMail,smtp,readBatch,presets};
