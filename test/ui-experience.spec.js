@@ -961,3 +961,33 @@ test('browser alerts are opt-in and expose only counts, close on account switch'
   await expect(panel).toHaveCount(0);
   expect((await stats()).closed).toBe(2);
 });
+
+test('a standby tab takes over the alert stream when its peer closes',async({page,context})=>{
+  await unlock(page);
+  await context.addInitScript(()=>{
+    window.Notification=class {
+      static permission='granted';
+      static async requestPermission(){return 'granted';}
+    };
+    window.streams=0;
+    const original=window.fetch;
+    window.fetch=(url,opts)=>{
+      if(url!=='/api/v1/browser-alerts')return original(url,opts);
+      window.streams++;
+      return Promise.resolve(new Response(new ReadableStream({start(c){
+        opts.signal.addEventListener('abort',()=>c.close());
+      }}),{headers:{'content-type':'text/event-stream'}}));
+    };
+  });
+  await page.reload();
+  await page.locator('[data-page=notifications]').first().click();
+  await page.getByText('开启浏览器通知',{exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.streams)).toBe(1);
+  const other=await context.newPage();
+  await other.goto('/');
+  await expect(other.locator('#ih-browser-alerts [role=status]')).toContainText('待命');
+  expect(await other.evaluate(()=>window.streams)).toBe(0);
+  await page.close();
+  await expect.poll(()=>other.evaluate(()=>window.streams)).toBe(1);
+  await other.close();
+});
