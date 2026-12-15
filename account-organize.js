@@ -52,6 +52,23 @@ function registerOrganize(app,storage,auth){
     PRIMARY KEY(user_id,account_id),
     FOREIGN KEY(account_id,user_id) REFERENCES mail_accounts(id,user_id) ON DELETE CASCADE
   )`);
+  app.post("/api/accounts/export-profiles",(req,res)=>{
+    res.set("Cache-Control","private, no-store");
+    const ids=req.body?.ids;
+    if(!Array.isArray(ids)||!ids.length||ids.length>100||new Set(ids).size!==ids.length||
+       ids.some(id=>typeof id!=="string"||!id.trim()||id.length>100))
+      return res.status(400).json({message:"请选择 1–100 个不同的邮箱"});
+    // Never read the credentials payload when exporting mailbox profiles.
+    const read=storage.db.prepare("SELECT a.address,a.provider,o.payload FROM mail_accounts a LEFT JOIN account_organization o ON o.user_id=a.user_id AND o.account_id=a.id WHERE a.user_id=? AND a.id=?");
+    const rows=ids.map(id=>read.get(req.user.id,id));
+    if(rows.some(row=>!row))return res.status(404).json({message:"部分邮箱不可用，请刷新列表后重试"});
+    const profiles=rows.map(row=>{
+      const {groupName,remark,tags,pinned,sortOrder}=row.payload?storage.decrypt(row.payload):{};
+      return {username:row.address,provider:row.provider,groupName,remark,tags,pinned,sortOrder};
+    });
+    auth.audit(req.user,"accounts.exported","mail_account",null,{count:profiles.length});
+    res.json({success:true,profiles});
+  });
   app.put("/api/accounts/organize",(req,res)=>{
     let input;
     try {input=normalize(req.body);}
