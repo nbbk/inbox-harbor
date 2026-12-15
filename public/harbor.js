@@ -1797,6 +1797,8 @@
   function addReadingTools(reader,mail){
     const {bar,make}=readingControls();
     make("独立阅读","独立阅读",()=>openReading(mail));
+    const ownerAccount=allAccounts.find(a=>a.username===mail.account);
+    if(ownerAccount&&mail.direction!=="sent")make("记录别名与网站","关联网站",()=>aliasDirectory(ownerAccount,mail));
     if(featureOn("sharing"))make("限时分享","限时分享",()=>shareMail(mail));
     const label=element("label"),enable=element("input");
     enable.type="checkbox";enable.className="ih-key-toggle";enable.checked=!!mailState.readerKeys;
@@ -2498,10 +2500,71 @@
       if(focus===form.elements.body)focus.setSelectionRange(0,0);
     }
   }
+  function aliasDirectory(account,mail){
+    if(!allAccounts.length)return alert("请先添加邮箱账户");
+    const dialog=element("dialog","ih-dialog"),box=element("section","ih-dialog-card");
+    dialog.id="ih-aliases";
+    box.innerHTML='<div class="ih-dialog-head"><h2>别名与网站</h2><button class="ih-dialog-close" aria-label="关闭">×</button></div><p>仅用于本站记录，不创建邮箱或转发规则。请核实收件人和注册网站，发件域名可能不同。请勿填写密码。解绑邮箱时一并清除。</p><label class="ih-field-label">所属邮箱<select name="account"></select></label><label class="ih-field-label">别名或收件地址<input name="alias" maxlength="254" autocomplete="off"></label><label class="ih-field-label">网站域名（可选）<input name="website" placeholder="example.org" maxlength="253" autocomplete="off"></label><label class="ih-field-label">备注（可选）<input name="note" maxlength="100" autocomplete="off"></label><div class="ih-dialog-actions"><button class="ih-button">确认保存关联</button><button class="ih-button ih-button-quiet">清空输入</button></div><p role="status"></p><label class="ih-field-label">搜索当前邮箱的别名、网站或备注<input type="search"></label><div class="ih-simple-list"></div>';
+    const select=box.querySelector("select"),[alias,site,note,search]=box.querySelectorAll("input");
+    const [close,save,reset]=box.querySelectorAll("button"),list=box.lastElementChild,status=box.querySelector("[role=status]");
+    for(const a of allAccounts)select.append(new Option(a.username,a.id));
+    if(account)select.value=account.id;
+    let entries=[],revision=0,index=-1,busy=false;
+    const endpoint=()=>"/api/v1/accounts/"+encodeURIComponent(select.value)+"/aliases";
+    function fill(item={},pos=-1){
+      index=pos;alias.value=item.alias||"";site.value=item.website||"";note.value=item.note||"";
+      save.textContent=index<0?"确认保存关联":"确认修改关联";
+    }
+    function render(){
+      list.replaceChildren();
+      const term=search.value.trim().toLowerCase();
+      entries.forEach((item,i)=>{
+        if(![item.alias,item.website,item.note].some(v=>v.toLowerCase().includes(term)))return;
+        const row=element("div","ih-simple-row"),label=element("span","",[item.alias,item.website,item.note].filter(Boolean).join(" · "));
+        label.style.overflowWrap="anywhere";row.style.flexWrap="wrap";
+        const edit=element("button","ih-button ih-button-quiet","编辑"),drop=element("button","ih-button ih-button-quiet","移除");
+        edit.onclick=()=>{if(!busy){fill(item,i);alias.focus();}};
+        drop.onclick=()=>{if(!busy&&confirm("移除 "+item.alias+" "+item.website+" 的本站记录？"))sync(entries.filter((_,j)=>j!==i));};
+        row.append(label,edit,drop);list.append(row);
+      });
+      if(!list.childElementCount)list.textContent=term?"没有匹配记录":"暂无记录";
+    }
+    async function sync(next){
+      if(busy)return;
+      busy=true;
+      for(const el of [select,save,alias,site,note,reset])el.disabled=true;
+      status.textContent=next?"正在保存…":"正在加载…";
+      if(!next){revision=-1;entries=[];list.replaceChildren();}
+      try{
+        const out=await request(endpoint(),next?{method:"PUT",body:JSON.stringify({entries:next,revision,confirmed:true})}:{});
+        if(!dialog.isConnected)return;
+        entries=out.entries;revision=out.revision;
+        if(next){fill();search.value="";}
+        status.textContent=(next?"已保存 · ":"")+"共 "+entries.length+" 条";
+        render();
+      }catch(e){status.textContent=e.message;}
+      finally{
+        busy=false;
+        for(const el of [select,alias,site,note,reset])el.disabled=false;
+        save.disabled=revision<0;
+      }
+    }
+    select.onchange=()=>{fill();search.value="";sync();};
+    reset.onclick=()=>fill();
+    search.oninput=render;
+    save.onclick=()=>{
+      const next=entries.slice();
+      next[index<0?entries.length:index]={alias:alias.value.trim(),website:site.value.trim(),note:note.value.trim()};
+      sync(next);
+    };
+    close.onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();
+    if(mail)fill({alias:singleAddress(mail.recipient)||account.username,website:singleAddress(mail.sender).split("@")[1]||""});
+    dialog.append(box);root.append(dialog);dialog.showModal();sync();
+  }
   function accounts() {
     const s = element("section", "ih-page");
     s.id = "ih-accounts";
-    s.innerHTML = '<div class="ih-section-head"><div><h1>邮箱账户</h1><p class="ih-section-copy">管理 OAuth 和 IMAP 邮箱的收件与发信权限。</p></div><div class="ih-section-actions"><button id="ih-fetch" class="ih-button ih-button-quiet">手动取件</button><button id="ih-csv" class="ih-button ih-button-quiet">CSV 导入</button><button id="ih-add-imap" class="ih-button ih-button-quiet">添加 IMAP 邮箱</button><button id="ih-add" class="ih-button">添加邮箱</button></div></div><div id="ih-fetch-summary" class="ih-fetch-summary" role="status"></div><div class="ih-account-surface" id="ih-accounts-list">正在加载账户…</div>';
+    s.innerHTML = '<div class="ih-section-head"><div><h1>邮箱账户</h1><p class="ih-section-copy">管理 OAuth 和 IMAP 邮箱的收件与发信权限。</p></div><div class="ih-section-actions"><button id="ih-alias-directory" class="ih-button ih-button-quiet">别名与网站</button><button id="ih-fetch" class="ih-button ih-button-quiet">手动取件</button><button id="ih-csv" class="ih-button ih-button-quiet">CSV 导入</button><button id="ih-add-imap" class="ih-button ih-button-quiet">添加 IMAP 邮箱</button><button id="ih-add" class="ih-button">添加邮箱</button></div></div><div id="ih-fetch-summary" class="ih-fetch-summary" role="status"></div><div class="ih-account-surface" id="ih-accounts-list">正在加载账户…</div>';
     if(currentUser?.role!=="owner") {
       const status=element("section","ih-card");status.id="ih-connector-status";status.setAttribute("aria-label","全站邮箱连接状态");
       status.append(element("h2","","邮箱连接状态"),element("p","ih-section-copy","连接器由站点 Owner 统一配置，你无需填写 Client ID 或密钥。添加自己的邮箱后，点击授权即可。"),element("p","ih-section-copy","正在读取连接状态…"));
@@ -2518,6 +2581,7 @@
       } catch(error) { summary.textContent=error.message; }
       finally { button.disabled=false; button.textContent="手动取件"; }
     };
+    s.querySelector("#ih-alias-directory").onclick=()=>aliasDirectory();
     s.querySelector("#ih-add-imap").onclick = ()=>openImap();
     s.querySelector("#ih-csv").onclick = openCsv;
     s.querySelector("#ih-add").onclick = openAddAccounts;
@@ -4380,7 +4444,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       const del = element("button", "ih-button ih-button-danger", "删除");
       del.type = "button";
       del.onclick = async () => {
-        if (!confirm(`删除 ${a.username} 的 InboxHarbor 连接？\n仅移除本站连接与保存的授权信息，已归档邮件仍保留。不会删除 Gmail / Microsoft 等原邮箱账户、邮件，也不会更改原邮箱标签。`)) return;
+        if (!confirm(`删除 ${a.username} 的 InboxHarbor 连接？\n移除本站连接、授权信息及别名与网站记录，已归档邮件仍保留。不会删除 Gmail / Microsoft 等原邮箱账户、邮件，也不会更改原邮箱标签。`)) return;
         del.disabled = true;
         try {
           await request(`/api/accounts/${encodeURIComponent(a.id)}`, {

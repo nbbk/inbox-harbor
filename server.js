@@ -1816,6 +1816,7 @@ app.get("/api/stats", (req, res) => {
   });
 });
 
+require('./account-aliases').register(app,storage,authService);
 app.get("/api/accounts", (req, res) => {
   const accounts = require("./account-organize").withOrganization(storage,req.user.id,loadTenantState(storage, req.user.id).accounts.map(publicAccount));
   res.json({ success: true, accounts });
