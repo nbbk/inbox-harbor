@@ -2696,6 +2696,7 @@ app.delete("/api/classification-rules/:id", (req, res) => {
   res.json({ success: true });
 });
 
+require("./compose-templates").registerTemplates(app,storage,authService);
 const withDraft=require("./drafts").registerDrafts(app,storage);
 app.post("/api/mails/send", withDraft(async (req, res,clearDraft) => {
   const tenant = loadTenantState(storage, req.user.id);
