@@ -1764,6 +1764,7 @@ app.put("/api/accounts/:id/permissions", (req, res) => {
   const tenant = loadTenantState(storage, req.user.id); const account = tenant.accounts.find((a) => a.id === req.params.id);
   if (!account)
     return res.status(404).json({ success: false, message: "账号不存在" });
+  if(account.provider==="imap" && req.body.sendEnabled===true && !account.smtpHost) return res.status(400).json({success:false,message:"此连接未配置 SMTP，请在连接时勾选发信。"});
   const oauthPermissionChanged =
     (typeof req.body.readEnabled === "boolean" && req.body.readEnabled !== account.readEnabled) ||
     (typeof req.body.sendEnabled === "boolean" && req.body.sendEnabled !== account.sendEnabled);
@@ -1795,6 +1796,7 @@ app.post("/api/accounts/:id/revoke", (req, res) => {
   const tenant = loadTenantState(storage, req.user.id); const account = tenant.accounts.find((item) => item.id === req.params.id);
   if (!account)
     return res.status(404).json({ success: false, message: "账号不存在" });
+  if(account.provider==="imap") return res.status(400).json({success:false,message:"请在服务商处撤销专用密码。"});
   clearOAuthSecrets(account);
   clearCachedOAuthToken(account);
   account.oauthGeneration = Number(account.oauthGeneration || 0) + 1;
@@ -2083,6 +2085,57 @@ app.post("/api/accounts/add-outlook-tool", (req, res) =>
   }),
 );
 
+const imap = require("./imap");
+const imapRules = () => imap.parseRules(authService.setting("imap_servers",""));
+function checkedImap(account) {
+  imap.validate(account,imapRules());
+  return account;
+}
+app.get("/api/v1/imap-servers",(req,res)=>{
+  res.json({success:true,servers:{...imap.presets,...Object.fromEntries(imapRules())},
+    rules:req.user.role==="owner"?authService.setting("imap_servers",""):undefined});
+});
+app.put("/api/v1/imap-servers",(req,res)=>{
+  if(req.user.role!=="owner") return res.status(403).json({success:false,message:"仅 Owner 可以管理服务器"});
+  try { imap.parseRules(req.body.rules); }
+  catch { return res.status(400).json({success:false,message:"请按每行一个邮箱域名、IMAP 主机、可选 SMTP 主机填写。不可覆盖预设或重复域名。"}); }
+  authService.setSetting("imap_servers",req.body.rules.trim().toLowerCase());
+  authService.audit(req.user,"imap.servers.updated","instance",null,{});
+  res.json({success:true});
+});
+const imapProbes=new Map();
+app.post("/api/accounts/imap",async(req,res)=>{
+  const userId=req.user.id, input=req.body||{};
+  const now=Date.now();
+  for(const [id,state] of imapProbes) if(state.until<=now&&!state.busy) imapProbes.delete(id);
+  const state=imapProbes.get(userId)||{until:now+60000,count:0};
+  if(state.busy||state.count>=6) return res.status(429).json({success:false,message:"连接测试过于频繁，请稍后重试"});
+  const username=String(input.username||"").trim().toLowerCase();
+  const sendEnabled=input.sendEnabled===true;
+  const account={username,provider:"imap",password:input.password,imapHost:input.imapHost,
+    smtpHost:sendEnabled?input.smtpHost:"",sendEnabled,readEnabled:true,syncEnabled:true,
+    status:"active",syncStatus:"pending",syncFailures:0,pollIntervalSeconds:120,mailCount:0,
+    createdAt:new Date().toISOString(),lastChecked:new Date().toISOString()};
+  if(username.endsWith("@gmail.com")&&typeof account.password==="string") account.password=account.password.replace(/ /g,"");
+  try {checkedImap(account);enforceQuota(storage,userId,"accounts");}
+  catch {return res.status(400).json({success:false,message:"请检查账户配额、邮箱地址、专用密码及后台允许的服务器。"});}
+  if(loadTenantState(storage,userId).accounts.some(a=>a.username.toLowerCase()===username))
+    return res.status(409).json({success:false,message:"此邮箱已添加，请勿重复绑定。"});
+  state.busy=true;state.count++;imapProbes.set(userId,state);
+  try {
+    await imap.verify(account);
+    checkedImap(account);
+    if(input.verifyOnly!==false) return res.json({success:true});
+    enforceQuota(storage,userId,"accounts");
+    const tenant=loadTenantState(storage,userId);
+    const accountId=tenant.repo.insert("accounts",account,{provider:"imap",address:username});
+    authService.audit(req.user,"imap.connected","mail_account",accountId,{sendEnabled});
+    res.json({success:true,accountId});
+  } catch {
+    res.status(422).json({success:false,message:"未能连接或保存，请核对专用密码、IMAP 服务及 SMTP 发信设置。"});
+  } finally {state.busy=false;}
+});
+
 app.post("/api/accounts/add", (req, res) => {
   const tenant = loadTenantState(storage, req.user.id);
   const username = String(req.body.username || "")
@@ -2174,7 +2227,7 @@ app.post("/api/accounts/check-status", async (req, res) => {
   let checkedCount = 0;
 
   for (let acc of targetAccounts) {
-    if (!supportsOAuth(acc.provider)) {
+    if (acc.provider !== "imap" && !supportsOAuth(acc.provider)) {
       acc.status = "unsupported";
       acc.errorDetail = "该服务商连接器暂未接入";
       acc.lastChecked = now;
@@ -2182,7 +2235,9 @@ app.post("/api/accounts/check-status", async (req, res) => {
       continue;
     }
     let result;
-    if (acc.provider === "google") {
+    if (acc.provider === "imap") {
+      try { await imap.verify(checkedImap(acc)); result={status:"active"}; } catch {result={status:"error",error:"邮箱连接失败"};}
+    } else if (acc.provider === "google") {
       result = await verifyGoogleAccount(acc);
     } else {
       result = await verifyMicrosoftAccount(acc);
@@ -2231,7 +2286,7 @@ async function processSingleAccountFetchCore(acc, dataStore) {
   if (acc.readEnabled === false || acc.syncEnabled === false) return [];
   acc.syncStatus = "syncing";
   acc.lastSyncError = null;
-  if (!supportsOAuth(acc.provider)) {
+  if (acc.provider !== "imap" && !supportsOAuth(acc.provider)) {
     acc.status = "unsupported";
     acc.errorDetail = "该服务商连接器暂未接入";
     acc.lastChecked = new Date().toISOString();
@@ -2239,7 +2294,7 @@ async function processSingleAccountFetchCore(acc, dataStore) {
     acc.lastSyncError = acc.errorDetail;
     return [];
   }
-  let verify =
+  let verify = acc.provider === "imap" ? {status:"active"} :
     acc.provider === "google"
       ? await verifyGoogleAccount(acc)
       : await verifyMicrosoftAccount(acc);
@@ -2250,7 +2305,7 @@ async function processSingleAccountFetchCore(acc, dataStore) {
   const newMails = [];
   if (verify.status === "active") {
     try {
-    const fetchResult =
+    const fetchResult = acc.provider === "imap" ? await imap.fetchMail(checkedImap(acc),extractCodeAndLinks) :
       acc.provider === "google"
         ? await fetchGoogleMails(acc, verify.accessToken, dataStore.persistAccount)
         : await fetchMicrosoftMails(acc, verify.accessToken);
@@ -2269,7 +2324,7 @@ async function processSingleAccountFetchCore(acc, dataStore) {
     } catch (error) {
       acc.syncStatus = "failed";
       acc.syncFailures = (acc.syncFailures || 0) + 1;
-      acc.lastSyncError = error.message || "同步失败";
+      acc.lastSyncError = acc.provider === "imap" ? "IMAP 同步失败，请检查专用密码和服务器设置" : error.message || "同步失败";
     }
   } else {
     acc.syncStatus = "failed";
@@ -2610,7 +2665,7 @@ app.post("/api/mails/send", async (req, res) => {
   const mailSubject = String(subject || "").trim();
   const mailBody = String(body || "").trim();
   const account = tenant.accounts.find((item) => item.id === accountId);
-  if (!account || !supportsOAuth(account.provider))
+  if (!account || (account.provider !== "imap" && !supportsOAuth(account.provider)))
     return res
       .status(400)
       .json({ success: false, message: "请选择已接入的邮箱账户" });
@@ -2631,6 +2686,10 @@ app.post("/api/mails/send", async (req, res) => {
       message: "请填写有效收件人、主题和正文（主题最多 200 字，正文最多 100000 字）",
     });
   const sendAuthorization = { ...account };
+  if(account.provider==="imap") {
+    try { await imap.smtp(checkedImap(account),{to:recipient,subject:mailSubject,text:mailBody},()=>hasCurrentSendAuthorization(req.user.id,sendAuthorization)); }
+    catch {return res.status(502).json({success:false,message:"SMTP 发信未确认，请先检查已发送邮件和账户权限。"});}
+  } else {
   const verified =
     account.provider === "google"
       ? await verifyGoogleAccount(account)
@@ -2688,6 +2747,7 @@ app.post("/api/mails/send", async (req, res) => {
       success: false,
       ...await mailSendFailure(response, account.provider),
     });
+  }
   const sentMail = {
     id: `sent_${crypto.randomUUID()}`,
     direction: "sent",
