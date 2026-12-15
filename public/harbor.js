@@ -203,7 +203,48 @@
   window.addEventListener("storage",event=>{
     if(currentUser&&(event.key===null||event.key==="inboxharbor.active-user")&&event.newValue!==currentUser.id)lock(false);
   });
+  const privacyKey=()=> "ih.privacy."+currentUser.id;
+  function clearPrivacy(){
+    if(currentUser)try{sessionStorage.removeItem(privacyKey());}catch{}
+    document.getElementById("ih-privacy-screen")?.close();
+  }
+  function coverPrivacy(){
+    if(!currentUser||document.getElementById("ih-privacy-screen")?.open)return;
+    const screen=element("dialog");
+    screen.id="ih-privacy-screen";
+    screen.setAttribute("aria-label","隐私模式");
+    const resume=element("button","ih-button","恢复显示");
+    resume.type="button";
+    resume.onclick=clearPrivacy;
+    screen.append(element("h2","","已隐藏页面内容"),element("p","","仅遮挡此标签页，任何人均可恢复显示。离开设备请锁屏。"),resume);
+    screen.oncancel=e=>e.preventDefault();
+    document.body.append(screen);
+    screen.showModal();
+    try{sessionStorage.setItem(privacyKey(),"on");}catch{}
+    // Later async dialogs enter the browser top layer above the current modal.
+    const observer=new MutationObserver(records=>{
+      if(!screen.open)return;
+      if(records.some(r=>r.target!==screen&&r.target.matches?.("dialog:modal"))){
+        screen.close();screen.showModal();
+      }
+    });
+    observer.observe(document.body,{subtree:true,attributes:true,attributeFilter:["open"]});
+    screen.onclose=()=>{
+      if(screen.open)return;
+      observer.disconnect();screen.remove();
+    };
+  }
+  document.addEventListener("keydown",e=>{
+    if(!currentUser||e.repeat||e.isComposing||!e.altKey||!e.shiftKey||e.ctrlKey||e.metaKey||e.code!=="KeyH")return;
+    e.preventDefault();e.stopImmediatePropagation();coverPrivacy();
+  },true);
+  function autoCover(){
+    if(currentUser&&appearance.privacy==="on")coverPrivacy();
+  }
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)autoCover();});
+  window.addEventListener("pagehide",autoCover);
   function lock(broadcast=true) {
+    clearPrivacy();
     localAlerts?.stop();localAlerts=null;
     document.querySelectorAll(".ih-compose-dialog,.ih-draft-dialog,.ih-template-dialog,.ih-trash-dialog,.ih-reading-dialog").forEach(node=>node.remove());
     const leaving=currentUser?.id;
@@ -993,7 +1034,11 @@
     who.append(element("span", "ih-user-email", currentUser?.email || ""), element("span", "ih-role", currentUser?.role === "owner" ? "Owner" : currentUser?.role === "admin" ? "管理员" : "成员"));
     const logout = element("button", "ih-button ih-button-quiet", "退出");
     logout.onclick = async()=>{try{await request("/api/auth/logout",{method:"POST"});}finally{lock();}};
-    head.append(who, logout);
+    const privacy=element("button","ih-button ih-button-quiet","隐私模式");
+    privacy.id="ih-privacy-toggle";
+    privacy.title="隐藏此页面内容（Alt + Shift + H）";
+    privacy.onclick=coverPrivacy;
+    head.append(who,privacy,logout);
     main.append(
       head,
       overview(),
@@ -1024,6 +1069,8 @@
     });
     navigationControls(shell,side,nav,mobile);
     root.append(shell);
+    try{if(sessionStorage.getItem(privacyKey())==="on")coverPrivacy();}catch{}
+    if(document.hidden)autoCover();
     mountNotice();
     connectionBanner(shell);
     updateInstall();
@@ -2928,6 +2975,8 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     setting("theme","主题模式",[["light","浅色"],["dark","深色"],["system","跟随系统"]]);
     setting("density","列表密度",[["comfortable","舒适"],["compact","紧凑"]]);
     setting("size","邮件列表字号",[["normal","标准"],["large","大号"]]);
+    setting("privacy","切到后台自动遮挡",[["off","关闭"],["on","开启"]]);
+    panel.append(element("p","ih-muted","页面顶部的隐私模式或 Alt + Shift + H 可立即遮挡当前标签页，保留编辑内容。不会隐藏系统通知，不能替代锁屏。"));
     setting("swipe","手机正文滑动",[["off","关闭"],["on","左右翻信"]]);
     panel.append(element("p","ih-muted","开启后在正文左滑查看本页下一封，右滑查看上一封。打开未读邮件会标为本站已读。"));
     const reset=element("button","ih-button ih-button-quiet","恢复默认外观");
