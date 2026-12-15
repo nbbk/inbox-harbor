@@ -456,3 +456,54 @@ test('blank push cards do not block a full-quota user from disabling an existing
   },()=>{connected=true;}),/服务已变更/);
   assert.equal(connected,false);
 }));
+
+test('live alerts only publish committed new mail once per session and stop after revocation',()=>withHttp(async({base,__storage,__auth,syncAndPersistAccount,setSyncCoreForTest})=>{
+  user(__storage,'alice');user(__storage,'bob');
+  const cookie=sessionCookie(__auth,'alice'),other=sessionCookie(__auth,'bob');
+  const repo=new UserRepository(__storage,'alice');
+  const accountId=repo.insert('accounts',{username:'a@example.test',provider:'google'},{provider:'google',address:'a@example.test'});
+  const url=base+'/api/v1/browser-alerts';
+  const controllers=[];
+  async function open(cookie,user){
+    const ctrl=new AbortController();controllers.push(ctrl);
+    const response=await fetch(url,{headers:{cookie,'X-InboxHarbor-User':user},signal:ctrl.signal});
+    assert.equal(response.status,200);
+    const reader=response.body.getReader();
+    assert.match(Buffer.from((await reader.read()).value).toString(),/connected/);
+    return reader;
+  }
+  try{
+    assert.equal((await fetch(url,{headers:{cookie,'X-InboxHarbor-User':'bob'}})).status,401);
+    const first=await open(cookie,'alice'),second=await open(cookie,'alice'),bob=await open(other,'bob');
+    let seq=0;
+    const sync=async(n,bootstrap=false)=>{
+      setSyncCoreForTest(async(account,store)=>{
+        const rows=Array.from({length:n},()=>({id:'private-'+(++seq),account:account.username,provider:'google',sender:'private@example.test',subject:'secret',content:'123456'}));
+        store.mails.push(...rows);
+        return bootstrap?[]:rows;
+      });
+      return syncAndPersistAccount('alice',accountId);
+    };
+    await sync(1,true);
+    const policy='user:alice:notificationPolicy';
+    __auth.setSetting(policy,JSON.stringify({rules:[{sender:'no-match',channelIds:['c']}]}));
+    await sync(1);
+    const now=new Date();
+    const end=new Date(+now+3600000).toISOString().slice(11,16);
+    __auth.setSetting(policy,JSON.stringify({rules:[],quietHours:{enabled:true,start:now.toISOString().slice(11,16),end,timeZone:'UTC'}}));
+    await sync(1);
+    __auth.setSetting(policy,JSON.stringify({rules:[]}));
+    await sync(2);
+    const read=async reader=>{
+      const timer=setTimeout(()=>controllers.forEach(c=>c.abort()),3000);
+      try{return await reader.read();}finally{clearTimeout(timer);}
+    };
+    assert.equal(Buffer.from((await read(first)).value).toString(),'data: {"count":2}\n\n');
+    __auth.logout(cookie.split('=')[1]);
+    await sync(1);
+    assert.equal((await read(second)).done,true);
+    assert.equal((await read(first)).done,true);
+    controllers[2].abort();
+    await bob.cancel().catch(()=>{});
+  }finally{controllers.forEach(c=>c.abort());}
+}));
