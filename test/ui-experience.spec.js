@@ -1617,3 +1617,28 @@ test('reminder shortcut, due banner, original mail, snooze and completion',async
   await dialog.getByText('完成',{exact:true}).click();
   await expect(dialog).toContainText('暂无提醒');
 });
+
+test('global search follows empty batches and reads results without replacing current filters',async({page})=>{
+  await unlock(page);await mockMailExperience(page);
+  const calls=[];
+  await page.route('**/api/v1/search',r=>{
+    const data=r.request().postDataJSON();calls.push(data);
+    return r.fulfill({json:data.cursor?{items:[{type:'mail',id:'other',title:'搜索命中',detail:'收件'}],next:null}:{items:[],next:{type:'mail',before:12,skip:0}}});
+  });
+  await page.route('**/api/v1/search/mail/other',r=>r.fulfill({json:{id:'other',subject:'搜索命中',content:'结果正文'}}));
+  await page.keyboard.press('Control+k');
+  const box=page.locator('#ih-global-search');
+  await box.getByLabel('搜索范围').selectOption('mail');
+  await box.getByRole('searchbox').fill('命中');
+  await box.getByRole('searchbox').press('Enter');
+  await box.getByText('邮件 · 搜索命中').click();
+  expect(calls).toHaveLength(2);
+  expect(calls[0]).toEqual({scope:'mail',q:'命中',cursor:null});
+  await expect(page.locator('.ih-reading-dialog')).toContainText('结果正文');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#ih-mail-reader .ih-mail-body')).toContainText('123456');
+  await page.setViewportSize({width:360,height:740});
+  await page.getByRole('button',{name:'全局搜索',exact:true}).click();
+  await expect(box).toBeVisible();
+  expect(await box.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+});
