@@ -10,7 +10,7 @@ function conversation(mails,root){
   if(!root.accountId)return [root];
   const index=new Map(),seen=new Set([root]),queue=[root];
   function keys(m){
-    const result=['local:'+m.id];
+    const result=['local:'+(m.threadLocalId||m.id)];
     if(m.parentMailId)result.push('local:'+m.parentMailId);
     if(m.provider==='imap'){
       for(const ref of m.threadRefs||[])result.push('ref:'+ref);
