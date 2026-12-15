@@ -161,6 +161,23 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
   fs.writeFileSync(file,bytes);
   assert.deepEqual((await (await call(mine,'POST',prefix+'/verify',{})).json()).summary,summary);
   assert.equal((await get()).failures.length,5);
+
+  // Keep the real SQLite source locked across all worker attempts. Use the
+  // service method so session updates cannot interfere with the lock.
+  const existing=fs.readdirSync(folder).sort();
+  __storage.db.exec('BEGIN EXCLUSIVE');
+  try{
+    await assert.rejects(__backups.beforeUpgrade(owner),error=>{
+      assert.equal(error.detail.stage,'snapshot');
+      assert.equal(error.detail.code,'BUSY');
+      return true;
+    });
+    assert.deepEqual(fs.readdirSync(folder).sort(),existing);
+  }finally{__storage.db.exec('ROLLBACK');}
+  assert.equal((await get()).busy,false);
+  const recovered=await __backups.beforeUpgrade(owner);
+  assert.equal(recovered.summary.users,3);
+  await call(mine,'POST','/'+recovered.id+'/verify',{});
 });
 
 test('backup errors allowlist only stage and safe reason',()=>{
