@@ -352,6 +352,7 @@ async function pushTenantNotifications(events, deps = {}) {
       : tenant.channels.filter((channel) => matchingChannelIds(policy, mail, tenant.channels).includes(channel.id));
     for (const channel of candidates) {
       if(!features.enabled("notifications"))return;
+      if(!storage.db.prepare('SELECT 1 FROM mail_messages WHERE user_id=? AND id=?').get(userId,mail.id))break;
       const flightKey = `${userId}:${channel.id}:${mail.id}`;
       if (deliverySendFlights.has(flightKey)) continue;
       const existing = storage.db.prepare('SELECT status FROM notification_deliveries WHERE user_id=? AND channel_id=? AND message_id=?').get(userId, channel.id, mail.id);
@@ -2308,7 +2309,7 @@ function mergeFetchedMails(acc, dataStore, fetched, bootstrap) {
     const fingerprint = getMailFingerprint(mail);
     // Raw source ids remain read-only compatibility for old tombstones. New writes
     // use sourceKey, which includes the local account id and cannot cross-suppress.
-    if (existingSourceKeys.has(identity.sourceKey) || existingFps.has(fingerprint) || clearedSet.has(identity.sourceId) || clearedSet.has(identity.sourceKey) || clearedSet.has(fingerprint)) continue;
+    if (existingSourceKeys.has(identity.sourceKey) || existingFps.has(fingerprint) || clearedSet.has(identity.sourceId) || clearedSet.has(identity.sourceKey) || clearedSet.has(fingerprint) || clearedSet.has(require('./mail-trash').digest(fingerprint))) continue;
     dataStore.mails.unshift(mail);
     if (!bootstrap) newMails.push(mail);
     existingSourceKeys.add(identity.sourceKey);
@@ -2818,21 +2819,10 @@ app.post("/api/mails/send", withDraft(async (req, res,clearDraft) => {
   res.json({ success: true, message: "邮件已发送", mail: publicMail(sentMail) });
 }));
 
-app.delete("/api/mails/:id", (req, res) => {
-  const tenant = loadTenantState(storage, req.user.id);
-  const id = String(req.params.id || "");
-  const removed = tenant.mails.find((mail) => mail.id === id);
-  if (!removed)
-    return res.status(404).json({ success: false, message: "邮件不存在或已删除" });
-  tenant.repo.delete('messages', id);
-  storage.db.prepare('UPDATE share_links SET revoked_at=? WHERE user_id=? AND mail_id=? AND revoked_at IS NULL').run(new Date().toISOString(), req.user.id, id);
-  tenant.repo.insert('tombstones', {}, { mail_id: id });
-  const source = mailSourceIdentity(removed, removed.accountId);
-  if (source.sourceKey) tenant.repo.insert('tombstones', {}, { mail_id: source.sourceKey });
-  const fingerprint = getMailFingerprint(removed);
-  if (fingerprint) tenant.repo.insert('tombstones', {}, { mail_id: fingerprint });
-  authService.audit(req.user, 'mail.deleted', 'mail', id, {});
-  res.json({ success: true, message: "邮件已从本地归档删除" });
+const trash=require('./mail-trash').registerTrash(app,storage,authService,mailSourceIdentity,getMailFingerprint);
+app.delete("/api/mails/:id", (req,res)=>{
+  if(!trash.move(req.user,[req.params.id]))return res.status(404).json({success:false,message:"邮件不存在或已删除"});
+  res.json({success:true,message:"已移至本站回收站"});
 });
 
 function getOrCreateShare(userId,mailId,days=30){const now=new Date().toISOString();storage.db.exec('BEGIN IMMEDIATE');try{let row=storage.db.prepare('SELECT * FROM share_links WHERE user_id=? AND mail_id=? AND revoked_at IS NULL AND expires_at>? AND token_ciphertext IS NOT NULL ORDER BY created_at DESC LIMIT 1').get(userId,mailId,now);if(row){const token=storage.decrypt(row.token_ciphertext);storage.db.exec('COMMIT');return {id:row.id,token,expiresAt:row.expires_at};}const token=crypto.randomBytes(32).toString('base64url'),id=crypto.randomUUID(),expiresAt=new Date(Date.now()+days*86400000).toISOString();storage.db.prepare('INSERT INTO share_links (id,user_id,mail_id,token_hash,payload,expires_at,access_count,created_at,token_ciphertext) VALUES (?,?,?,?,?,?,?,?,?)').run(id,userId,mailId,crypto.createHash('sha256').update(token).digest('hex'),storage.encrypt({}),expiresAt,0,new Date().toISOString(),storage.encrypt(token));storage.db.exec('COMMIT');return{id,token,expiresAt};}catch(e){storage.db.exec('ROLLBACK');throw e;}}
@@ -2842,18 +2832,10 @@ app.post('/api/share-links/:id/revoke',(req,res)=>{const changed=storage.db.prep
 app.delete('/api/share-links/:id',(req,res)=>{const changed=storage.db.prepare('DELETE FROM share_links WHERE id=? AND user_id=?').run(req.params.id,req.user.id).changes;if(!changed)return res.status(404).json({success:false});authService.audit(req.user,'share.deleted','share_link',req.params.id,{});res.json({success:true});});
 app.get('/shared/mail/:token',(req,res)=>{const hash=crypto.createHash('sha256').update(String(req.params.token)).digest('hex'),now=new Date().toISOString();storage.db.exec('BEGIN IMMEDIATE');try{const row=storage.db.prepare("SELECT s.*,m.payload,u.enabled FROM share_links s JOIN mail_messages m ON m.id=s.mail_id AND m.user_id=s.user_id JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.enabled=1").get(hash,now);if(!row|| (row.max_accesses!==null&&row.access_count>=row.max_accesses)){storage.db.exec('ROLLBACK');return res.status(404).send('Not found');}storage.db.prepare('UPDATE share_links SET access_count=access_count+1,last_accessed_at=? WHERE id=?').run(now,row.id);storage.db.exec('COMMIT');const mail=storage.decrypt(row.payload);res.set({'X-Robots-Tag':'noindex','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}).send(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(readSiteName(authService))}</title><main style="max-width:760px;margin:24px auto;font-family:system-ui"><h1>${escapeHtml(mail.subject||'邮件')}</h1><p>${escapeHtml(mail.sender||'')}</p><article style="white-space:pre-wrap">${escapeHtml(mail.content||'')}</article></main>`);}catch(e){try{storage.db.exec('ROLLBACK')}catch{}res.status(404).send('Not found');}});
 
-app.post("/api/mails/clear", (req, res) => {
-  const tenant = loadTenantState(storage, req.user.id);
-  for (let m of tenant.mails) {
-    if (m.id) tenant.repo.insert('tombstones', {}, { mail_id: m.id });
-    const source = mailSourceIdentity(m, m.accountId);
-    if (source.sourceKey) tenant.repo.insert('tombstones', {}, { mail_id: source.sourceKey });
-    const fp = getMailFingerprint(m);
-    if (fp) tenant.repo.insert('tombstones', {}, { mail_id: fp });
-  }
-  for (const mail of tenant.mails) { storage.db.prepare('UPDATE share_links SET revoked_at=? WHERE user_id=? AND mail_id=? AND revoked_at IS NULL').run(new Date().toISOString(), req.user.id, mail.id); tenant.repo.delete('messages', mail.id); }
-  authService.audit(req.user, 'mail.cleared', 'mail', null, { count: tenant.mails.length });
-  res.json({ success: true });
+app.post("/api/mails/clear", (req,res)=>{
+  const ids=storage.db.prepare('SELECT id FROM mail_messages WHERE user_id=?').all(req.user.id).map(row=>row.id);
+  trash.move(req.user,ids);
+  res.json({success:true,message:"已移至本站回收站"});
 });
 
 // Polling and manual fetches share the per-account single-flight guard.
