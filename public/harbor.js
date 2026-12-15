@@ -418,7 +418,7 @@
     actions.style.cssText = "display:flex;flex-wrap:wrap;gap:10px";
     actions.append(button,history);
     box.append(element("h2","","系统版本"),current,
-      element("p","ih-muted","点击检查时，服务器会查询 GitHub 主分支。结果缓存 1 分钟，不会安装更新。"),actions,result);
+      element("p","ih-muted","检查更新会查询 GitHub 主分支和最近 100 条发布中的最高稳定版本号，缓存 1 分钟。预检仅在本机运行，两项操作均不会安装更新。"),actions,result);
     async function load(check) {
       button.disabled = true;
       if (check) result.textContent = "正在查询 GitHub…";
@@ -432,9 +432,60 @@
       } catch {
         if (!check) current.textContent = "运行版本未知";
         result.textContent = "版本信息读取失败，请稍后重试。";
-      } finally { button.disabled = false; }
+      } finally { if(!check) button.disabled = false; }
     }
-    button.onclick = () => load(true);
+    const pre=element("button","ih-button ih-button-quiet","升级前预检");
+    pre.type="button";
+    const releases=element("a","ih-button ih-button-quiet","正式发布 ↗");
+    releases.href="https://github.com/nbbk/inbox-harbor/releases";
+    releases.target="_blank";releases.rel="noopener noreferrer";
+    actions.append(pre,releases);
+    const release=element("div",""),report=element("div","");
+    release.style.overflowWrap="anywhere";
+    for(const item of [release,report])item.setAttribute("aria-live","polite");
+    box.append(release,report);
+    async function loadRelease(){
+      release.replaceChildren(element("p","ih-muted","正在查询正式版本…"));
+      try{
+        const data=await request("/api/v1/system/version?check=release");
+        const labels={empty:"暂无正式发布",unknown:"无法确定正式版本，请查看发布列表",current:"运行提交与发布标签一致",newer:"发现更高版本号，请核对提交和兼容性",older:"发布版本号低于当前版本",different:"版本号相同或无法比较，尚未确认运行提交一致",unresolved:"发布标签对应的提交尚未确认",unavailable:"正式版本查询失败，稍后可重试"};
+        release.replaceChildren(element("h3","","正式版 "+(data.tag||"")),element("p","",labels[data.state]||"未知"));
+        if(data.tag){
+          const link=element("a","","查看发布详情 ↗");
+          link.href=releases.href+"/tag/"+encodeURIComponent(data.tag);
+          link.target="_blank";link.rel="noopener noreferrer";
+          release.append(element("p","ih-muted",[data.publishedAt?new Date(data.publishedAt).toLocaleDateString():"",data.sha?.slice(0,12)].filter(Boolean).join(" · ")),link);
+          const notes=element("p","",data.notes||"暂无更新说明");
+          notes.style.whiteSpace="pre-wrap";release.append(notes);
+        }
+      }catch{release.textContent="正式版本查询失败";}
+    }
+    pre.onclick=async()=>{
+      pre.disabled=true;report.textContent="正在检查本机环境…";
+      try{
+        const data=await request("/api/v1/system/version?check=preflight");
+        const {free,required,sufficient}=data.capacity;
+        const size=n=>n==null?"未知":(n/1048576).toFixed(1)+" MiB";
+        const warnings=[];
+        if(!data.nodeSupported)warnings.push("当前服务需要 Node.js 24 或更新版本");
+        if(data.queryOnly)warnings.push("数据库连接处于只读查询模式");
+        if(sufficient!==true)warnings.push(sufficient===false?"数据卷空间不足":"无法确认数据卷空间");
+        if(!data.lastCheck)warnings.push("未找到成功备份或校验记录");
+        report.replaceChildren(element("h3","","本机预检 · "+new Date(data.checkedAt).toLocaleString()),
+          element("p","",warnings.length?"请先处理："+warnings.join("；"):"当前环境基础检查通过"),
+          element("p","","Node.js "+data.node+" · 数据库结构版本 "+data.schema),
+          element("p","","数据卷可用空间 "+size(free)+" · 备份预计至少需要 "+size(required)),
+          element("p","","最近备份或校验记录："+(data.lastCheck?new Date(data.lastCheck).toLocaleString():"无")),
+          element("p","ih-muted","历史记录不能保证文件仍可恢复。请先生成并校验新备份，另存主密钥。此处未检查镜像磁盘、目标签名和迁移兼容性。"));
+        const go=element("button","ih-button ih-button-quiet","前往加密备份");
+        go.type="button";go.onclick=()=>document.getElementById("ih-backups")?.scrollIntoView({block:"start"});
+        report.append(go);
+      }catch(error){report.textContent=error.message;}
+      finally{pre.disabled=false;}
+    };
+    button.onclick = async () => {
+      try{await Promise.all([load(true),loadRelease()]);}finally{button.disabled=false;}
+    };
     load(false);
     return box;
   }

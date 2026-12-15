@@ -180,6 +180,7 @@ test("ignore background sender autofill and recover an empty filtered list", asy
 
 test("Owner version card checks only on demand and handles offline upstream", async ({page}) => {
   let checks = 0;
+  await page.route("**/api/v1/system/version?check=release",route=>route.fulfill({json:{tag:"v1.2.0",state:"newer",notes:"<b>更新说明</b>"}}));
   await page.route("**/api/v1/system/version?check=1", route => {
     checks++;
     return route.fulfill({json:{success:true,version:"1.0.0",revision:null,status:"unavailable",checkedAt:Date.now()}});
@@ -191,6 +192,8 @@ test("Owner version card checks only on demand and handles offline upstream", as
   expect(checks).toBe(0);
   await panel.getByRole("button",{name:"检查更新"}).click();
   await expect(panel).toContainText("无法获取版本");
+  await expect(panel).toContainText("<b>更新说明</b>");
+  await expect(panel).toContainText("发现更高版本号");
   expect(checks).toBe(1);
 });
 
@@ -481,4 +484,20 @@ test('Owner configures and clears WebDAV without echoing secrets',async({page})=
   page.once('dialog',d=>d.accept());
   await box.getByText('移除配置').click();
   await expect(box.getByRole('status')).toContainText('未配置异地备份');
+});
+
+test('Owner runs local upgrade preflight on demand',async({page})=>{
+  const reads=[];
+  page.on('request',req=>{if(req.url().includes('/system/version?check='))reads.push(req.method()+new URL(req.url()).search);});
+  await unlock(page);
+  await page.locator('[data-page="admin"]').first().click();
+  const panel=page.locator('#ih-version');
+  await expect(panel).toContainText('运行版本 v');
+  expect(reads).toEqual([]);
+  await panel.getByRole('button',{name:'升级前预检'}).click();
+  await expect(panel).toContainText('数据卷可用空间');
+  await expect(panel).toContainText('数据库结构版本');
+  await panel.getByText('前往加密备份').click();
+  await expect(page.locator('#ih-backups')).toBeInViewport();
+  expect(reads).toEqual(['GET?check=preflight']);
 });
