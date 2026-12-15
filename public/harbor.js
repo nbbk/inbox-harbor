@@ -1266,6 +1266,7 @@
         const card=element("article","ih-card ih-code-card");
         const head=element("div","ih-code-line");
         head.append(element("strong","",item.platform),element("time","ih-muted",new Date(item.receivedAt).toLocaleString()));
+        if(item.custom)head.append(element("span","ih-muted","个人规则"));
         card.append(head,element("div","ih-muted",item.account));
         if(item.code){
           const row=element("div","ih-code-line"),value=element("strong","ih-code-number","••••••");
@@ -1317,6 +1318,58 @@
       },1000);
     }
     select.onchange=start;refresh.onclick=start;search.oninput=expired.onchange=()=>{if(visible)draw();};
+    const edit=element("button","ih-button ih-button-quiet","识别规则");
+    page.querySelector(".ih-code-tools").append(edit);
+    edit.onclick=async()=>{
+      const path="/api/v1/code-rules";
+      const dialog=element("dialog","ih-dialog"),form=element("form","ih-dialog-card");
+      form.innerHTML='<div class="ih-dialog-head"><h2>个人识别规则</h2><button type="button" class="ih-dialog-close" aria-label="关闭规则">×</button></div>';
+      form.querySelector("button").onclick=()=>dialog.close();
+      const rows=element("div"),add=element("button","ih-button ih-button-quiet","添加规则");
+      const info=element("p","ih-muted","正在读取…"),save=element("button","ih-button","保存规则");
+      info.setAttribute("role","status");
+      add.type="button";save.disabled=add.disabled=true;
+      form.append(element("p","ih-muted","仅用于我的验证码中心，保存后重新识别近期邮件。按顺序优先匹配完整发件域名和区分大小写的关键词，未命中仍用内置规则。例如「取件号：A12B45」填取件号和 6。仅支持含数字的连续英数字。发件域名不能证明身份。"),rows,add,info,save);
+      function appendRule(rule={}){
+        const row=element("div","ih-card");
+        row.style.cssText="display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin-bottom:10px";
+        for(const [name,label,hint] of [["domain","发件域名","alerts.example.org"],["keyword","关键词","取件号"],["length","码长","6"]]){
+          const wrap=element("label","ih-field-label",label),input=element("input");
+          wrap.style.cssText="flex:1 1 "+(name==="length"?"72px":"150px")+";min-width:0";
+          input.name=name;input.required=true;input.placeholder=hint;input.autocomplete="off";
+          if(name==="length"){input.type="number";input.min=4;input.max=10;}
+          else input.maxLength=name==="domain"?253:40;
+          input.value=rule[name]??(name==="length"?6:"");
+          wrap.append(input);row.append(wrap);
+        }
+        const remove=element("button","ih-button ih-button-quiet","移除");
+        remove.type="button";remove.onclick=()=>{row.remove();add.disabled=false;};
+        row.append(remove);rows.append(row);add.disabled=rows.children.length>=20;
+      }
+      add.onclick=()=>appendRule();
+      dialog.append(form);root.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();
+      try{
+        const data=await request(path);
+        if(!dialog.isConnected)return;
+        save.disabled=add.disabled=false;
+        if(data.rules.length)data.rules.forEach(appendRule);else appendRule();
+        info.textContent="最多 20 条。移除全部后保存可恢复内置识别。";
+        form.onsubmit=async event=>{
+          event.preventDefault();
+          if(save.disabled)return;
+          const rules=Array.from(rows.children,row=>{
+            const [domain,keyword,length]=row.querySelectorAll("input");
+            return {domain:domain.value,keyword:keyword.value,length:Number(length.value)};
+          });
+          save.disabled=true;rows.inert=add.disabled=true;
+          try{
+            await request(path,{method:"PUT",body:JSON.stringify({rules,revision:data.revision})});
+            dialog.close();
+            if(page.isConnected&&visible){copied.clear();start();}
+          }catch(error){info.textContent=error.message;save.disabled=rows.inert=false;add.disabled=rows.children.length>=20;}
+        };
+      }catch(error){info.textContent=error.message;}
+    };
     codesController={start,stop};
     return page;
   }
