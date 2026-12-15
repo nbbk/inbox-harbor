@@ -152,6 +152,7 @@
     codesController?.stop();codesController=null;
     ++sessionEpoch;
     currentUser = null;
+    appearance={};applyAppearance();
     pendingRecoveryCodes = null;
     resetMailState();
     try { if(broadcast&&leaving&&localStorage.getItem("inboxharbor.active-user")===leaving)localStorage.removeItem("inboxharbor.active-user"); } catch {}
@@ -2710,6 +2711,59 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     panel.addEventListener("refresh-devices",()=>update());
     return panel;
   }
+  const systemDark=window.matchMedia("(prefers-color-scheme: dark)");
+  let appearance={};
+  function applyAppearance(){
+    const html=document.documentElement;
+    const dark=appearance.theme==="dark"||(appearance.theme==="system"&&systemDark.matches);
+    html.dataset.ihTheme=dark?"dark":"light";
+    html.dataset.ihDensity=appearance.density==="compact"?"compact":"comfortable";
+    html.dataset.ihListSize=appearance.size==="large"?"large":"normal";
+  }
+  systemDark.addEventListener("change",applyAppearance);
+  function appearancePanel(){
+    const key="inboxharbor.appearance."+currentUser.id;
+    let saved;
+    try{saved=JSON.parse(localStorage.getItem(key));}catch{}
+    appearance={};
+    const panel=element("section","ih-card");
+    panel.id="ih-appearance";
+    const fields=element("div","ih-board-row");
+    const status=element("p","ih-muted");
+    status.setAttribute("role","status");
+    panel.append(element("h2","","外观与列表"),fields,status);
+    function save(){
+      applyAppearance();
+      try{
+        localStorage.setItem(key,JSON.stringify(appearance));
+        status.textContent="已为当前账号保存到此浏览器。";
+      }catch{status.textContent="无法保存偏好，仅在当前页面生效。";}
+    }
+    const controls=[];
+    function setting(name,title,options){
+      const label=element("label","ih-field-label",title);
+      const select=element("select");
+      select.setAttribute("aria-label",title);
+      for(const [value,text] of options)select.append(new Option(text,value));
+      appearance[name]=options.some(([v])=>v===saved?.[name])?saved[name]:options[0][0];
+      select.value=appearance[name];
+      select.onchange=()=>{appearance[name]=select.value;save();};
+      label.append(select);fields.append(label);
+      controls.push([name,select]);
+    }
+    setting("theme","主题模式",[["light","浅色"],["dark","深色"],["system","跟随系统"]]);
+    setting("density","列表密度",[["comfortable","舒适"],["compact","紧凑"]]);
+    setting("size","邮件列表字号",[["normal","标准"],["large","大号"]]);
+    const reset=element("button","ih-button ih-button-quiet","恢复默认外观");
+    reset.onclick=()=>{
+      for(const [name,control] of controls){control.selectedIndex=0;appearance[name]=control.value;}
+      save();
+    };
+    fields.append(reset);
+    status.textContent="紧凑模式缩短邮件摘要和列表间距。正文大小可在阅读区单独调整。";
+    applyAppearance();
+    return panel;
+  }
   function profile() {
     const s = element("section", "ih-page"); s.id="ih-profile";
     s.innerHTML='<div class="ih-section-head"><div><h1>个人中心</h1><p class="ih-section-copy">管理你的登录安全、用量和邮件共享链接。</p></div></div><div class="ih-profile-grid"><section class="ih-card"><h2>账户信息</h2><p id="ih-profile-identity">正在读取…</p><div id="ih-profile-quota" class="ih-quota"></div><button id="ih-recovery" class="ih-button ih-button-quiet" type="button">重新生成恢复码</button></section><form id="ih-password-form" class="ih-card"><h2>修改密码</h2><label class="ih-field-label">当前密码<input name="currentPassword" type="password" required></label><label class="ih-field-label">新密码<input name="newPassword" type="password" minlength="12" required></label><div class="ih-section-actions"><button class="ih-button" type="submit">更新密码</button><button class="ih-button ih-button-quiet" type="button" id="ih-logout-all">退出全部设备</button></div></form></div><section class="ih-card"><div class="ih-section-head"><div><h2>我的共享链接</h2><p class="ih-section-copy">已撤销或过期链接不会再公开邮件内容。</p></div></div><div id="ih-shares" class="ih-simple-list"></div></section>';
@@ -2731,7 +2785,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       }catch(error){if(recovery.isConnected)alert(error.message);}
       finally{recovery.disabled=false;}
     };
-    s.querySelector(".ih-profile-grid").after(totpPanel(),devicePanel());
+    s.querySelector(".ih-profile-grid").after(appearancePanel(),totpPanel(),devicePanel());
     if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');danger.id='ih-delete-account';danger.type='button';s.append(danger);danger.onclick=async()=>{const currentPassword=await confirmPassword("注销账户","将永久删除 InboxHarbor 账户及本站数据。","继续注销");if(!currentPassword)return;if(!confirm('你的 InboxHarbor 账户、本站邮件归档、通知和共享链接将被永久删除。Gmail / Microsoft 等原邮箱账户、邮件及标签不受影响。'))return;try{await request('/api/auth/me',{method:'DELETE',body:JSON.stringify({currentPassword})});lock();}catch(error){alert(error.message);}};}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});alert('密码已更新，请重新登录');lock();}catch(error){alert(error.message);}};
     s.querySelector('#ih-logout-all').onclick=async()=>{await request('/api/auth/logout-all',{method:'POST'});lock();}; return s;
   }
