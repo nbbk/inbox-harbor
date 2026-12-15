@@ -779,6 +779,7 @@ test('schedule explicitly instead of sending immediately',async({page})=>{
   await mockMailExperience(page);
   const accounts=[{id:'account-a',username:'a@example.com',provider:'imap',status:'active',readEnabled:true,sendEnabled:true}];
   await page.route('**/api/accounts',r=>r.fulfill({json:{accounts}}));
+  await page.route('**/api/v1/drafts**',r=>r.fulfill({json:{id:'draft-a',revision:1,updatedAt:Date.now()}}));
   const scheduled=[],sent=[];
   await page.route('**/api/mails/send',r=>{sent.push(1);return r.fulfill({json:{}});});
   await page.route('**/api/v1/outbox',r=>{
