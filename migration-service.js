@@ -81,6 +81,12 @@ function verifyGeneration(root, stage, manifest, suppliedKey = null) {
   if (!fs.existsSync(dbPath)) return true;
   let db; try { db = new DatabaseSync(dbPath); if (db.prepare('PRAGMA foreign_key_check').all().length) return false; const row = db.prepare("SELECT value FROM kv WHERE key='state'").get(); if (row) { const key = suppliedKey || (fs.existsSync(path.join(stage, 'inboxharbor.key')) ? fs.readFileSync(path.join(stage, 'inboxharbor.key')) : null); if (!key) return false; const item = JSON.parse(row.value); const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(item.iv, 'base64')); decipher.setAuthTag(Buffer.from(item.tag, 'base64')); JSON.parse(Buffer.concat([decipher.update(Buffer.from(item.data, 'base64')), decipher.final()]).toString('utf8')); } return true; } catch { return false; } finally { try { db?.close(); } catch {} }
 }
+function pauseRestoredMail(root){
+  const file=path.join(root,'inboxharbor.db');
+  if(!fs.existsSync(file))return;
+  const db=new DatabaseSync(file);
+  try{require('./scheduled-send').suspendOutbox(db);}finally{db.close();}
+}
 function verifyLiveGeneration(root, suppliedKey = null) {
   const dbPath = path.join(root, 'inboxharbor.db'); if (!fs.existsSync(dbPath)) return true;
   let db; try { db = new DatabaseSync(dbPath); if (db.prepare('PRAGMA foreign_key_check').all().length) return false; const row = db.prepare("SELECT value FROM kv WHERE key='state'").get(); if (row) { const key = suppliedKey || (fs.existsSync(path.join(root, 'inboxharbor.key')) ? fs.readFileSync(path.join(root, 'inboxharbor.key')) : null); if (!key) return false; const item = JSON.parse(row.value), decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(item.iv, 'base64')); decipher.setAuthTag(Buffer.from(item.tag, 'base64')); JSON.parse(Buffer.concat([decipher.update(Buffer.from(item.data, 'base64')), decipher.final()]).toString('utf8')); } return true; } catch { return false; } finally { try { db?.close(); } catch {} }
@@ -104,6 +110,7 @@ function recoverInterruptedRestore(directory) {
       update('recover-restoring-previous');
       for (const name of journal.files) { const live = path.join(root, name), old = path.join(previous, name); if (fs.existsSync(old)) { if (fs.existsSync(live)) durableRename(live, path.join(stage, `${name}.partial`), true); durableRename(old, live, true); update(`old:${name}`); } }
     }
+    pauseRestoredMail(root);
     if (!verifyLiveGeneration(root, suppliedKey)) throw new Error('恢复后 generation 校验失败');
     durableUnlink(journalPath, true); fs.rmSync(stage, { recursive: true, force: true }); directorySync(root, { critical: true }); fs.rmSync(previous, { recursive: true, force: true }); directorySync(root, { critical: true }); return { recovered: true };
   } catch (error) { throw new Error(`中断恢复未完成：${error.message}`); }
@@ -127,6 +134,7 @@ function restoreBackup(directory, backupPath, options = {}) {
     let changes = 0; const tick = () => { changes += 1; if (options.failAfterRename === changes) throw new Error('injected restore interruption'); };
     for (const item of manifest.files) { const live = path.join(root, item.name); if (fs.existsSync(live)) { durableRename(live, path.join(previous, item.name), true); journal.phase = `previous:${item.name}`; atomicJson(journalPath, journal); tick(); } }
     for (const item of manifest.files) { durableRename(path.join(stage, item.name), path.join(root, item.name), true); journal.phase = `live:${item.name}`; atomicJson(journalPath, journal); tick(); }
+    pauseRestoredMail(root);
     if (!verifyLiveGeneration(root, suppliedKey)) throw new Error('恢复 generation 校验失败');
     // Keep the completed journal if cleanup durability cannot be confirmed.
     preflightCritical(root); durableUnlink(journalPath, true); fs.rmSync(stage, { recursive: true, force: true }); directorySync(root, { critical: true }); fs.rmSync(previous, { recursive: true, force: true }); directorySync(root, { critical: true });
