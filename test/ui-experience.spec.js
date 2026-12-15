@@ -1213,6 +1213,9 @@ test("optional authenticator setup, recovery notice, login challenge and disable
   await expect(page.getByText("fixture-recovery")).toBeVisible();
   await page.getByText("我已安全保存",{exact:true}).click();
   await expect(panel).not.toContainText("LOCALSETUPFIXTURE");
+  await page.locator("#ih-recovery").click();
+  await expect(page.getByLabel("恢复码轮换动态码")).toBeVisible();
+  await page.getByRole("dialog",{name:"重新生成恢复码"}).getByText("取消").click();
   await page.locator(".ih-head button").first().click();
   await page.route("**/api/auth/login",route=>{
     if(route.request().postDataJSON().otp!=="005924")return route.fulfill({json:{requiresTotp:true}});
