@@ -622,3 +622,37 @@ test('alias directory is encrypted, confirmed, revisioned and removed on disconn
   assert.equal(__storage.db.prepare('SELECT count(*) n FROM account_aliases').get().n,0);
   assert.deepEqual((await api(base,mine,'/api/v1/accounts/'+bind()+'/aliases')).body.entries,[]);
 }));
+
+test('reminders isolate tenants, preserve deadlines and reject stale snooze or completion',()=>withHttp(async({base,__storage,__auth})=>{
+  user(__storage,'early');user(__storage,'late');
+  const mine=sessionCookie(__auth,'early'),other=sessionCookie(__auth,'late');
+  const id=new UserRepository(__storage,'early').insert('messages',{subject:'reminder',content:'private-body',secret:'never send'});
+  const path='/api/v1/reminders',target=path+'/'+id;
+  const dueAt=Date.now()+3600000,data={dueAt,revision:0};
+  const call=(suffix='',method='GET',body,cookie=mine)=>api(base,cookie,path+suffix,method,body);
+  const put=(d,c=mine)=>api(base,c,target,'PUT',d);
+  assert.equal((await put(data,other)).response.status,404);
+  for(const value of ['invalid',Date.now()-1,Date.now()+367*86400000])assert.equal((await put({...data,dueAt:value})).response.status,400);
+  const first=await put(data);
+  assert.equal(first.response.status,200);
+  assert.equal(first.body.next,dueAt);
+  assert.equal((await put(data)).response.status,409);
+  assert.equal((await call('', 'GET',undefined,other)).body.total,0);
+  assert.equal((await api(base,other,target+'/mail')).response.status,404);
+  const list=(await call()).body;
+  assert.equal(list.items[0].subject,'reminder');
+  assert.ok(!JSON.stringify(list).includes('private-body'));
+  const full=(await api(base,mine,target+'/mail')).body;
+  assert.equal(full.content,'private-body');assert.equal(full.secret,undefined);
+  __storage.db.prepare('UPDATE mail_reminders SET due_at=0 WHERE mail_id=?').run(id);
+  assert.equal((await call('/summary')).body.due,1);
+  const revision=first.body.revision;
+  const moved=await put({revision,dueAt});
+  assert.equal(moved.body.due,0);
+  assert.equal((await api(base,mine,target,'DELETE',{revision})).response.status,409);
+  assert.equal((await api(base,mine,target,'DELETE',{revision:moved.body.revision})).body.total,0);
+  assert.equal((await put(data)).response.status,200);
+  assert.equal((await put({revision,dueAt})).response.status,409);
+  assert.equal((await api(base,mine,'/api/mails/'+id,'DELETE')).response.status,200);
+  assert.equal((await call()).body.total,0);
+}));
