@@ -148,7 +148,7 @@ test("IDLE is bounded, read-only, coalesced and falls back to polling",async()=>
     idle(){return new Promise(resolve=>this.finish=resolve);}
     close(){this.closed=true;this.finish?.();this.emit("close");}
   }
-  const pool=createIdle({validate:a=>{if(a.invalid)throw Error();},resolve:async()=>({secure:true}),Client,now:()=>now});
+  const pool=createIdle({current:(_,a)=>a,validate:a=>{if(a.invalid)throw Error();},resolve:async()=>({secure:true}),Client,now:()=>now});
   const entries=["a","b","c"].map(id=>({userId:id,account:{id,username:id,password:"fixture",provider:"imap",syncStatus:"idle",lastSyncAt:new Date(now).toISOString(),nextSyncAt:new Date(now+3600000).toISOString()}}));
   const tick=async(rows=entries)=>{pool.reconcile(rows,1);await new Promise(r=>setImmediate(r));};
   await tick();await tick();
@@ -174,4 +174,18 @@ test("IDLE is bounded, read-only, coalesced and falls back to polling",async()=>
   now+=31000;supported=true;await tick();assert.equal(clients.length,4);
   a.invalid=true;await tick();assert.equal(clients[3].closed,true);
   pool.stop();assert.ok(clients.every(c=>c.closed));
+});
+
+test("IDLE rechecks account consent after DNS even before the next scan",async()=>{
+  let finish,allowed=true,opened=0;
+  const account={id:"a",provider:"imap",username:"a@example.org",password:"fixture",syncStatus:"idle",lastSyncAt:new Date().toISOString()};
+  const pool=require("../imap-idle").createIdle({
+    validate(){},resolve:()=>new Promise(r=>finish=r),current:()=>allowed?account:null,
+    Client:class{constructor(){opened++;}}
+  });
+  pool.reconcile([{userId:"member",account}],1);
+  allowed=false;finish({});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(opened,0);
+  pool.stop();
 });
