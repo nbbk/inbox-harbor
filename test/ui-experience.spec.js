@@ -1752,3 +1752,36 @@ test('personal code rules persist, refresh masked results and can be removed',as
   await save();
   await expect(list).toContainText('暂无符合条件');
 });
+
+test("mailbox health alerts preserve selections and open only actionable accounts",async({page})=>{
+  await unlock(page);
+  const accounts=["normal","network","authorization","paused"].map(state=>({
+    id:state,username:state+"@example.org",provider:"google",status:state==="authorization"?"invalid":"active",
+    syncEnabled:state!=="paused",readEnabled:true,health:{state},attentionRequired:["network","authorization"].includes(state)
+  }));
+  await page.route("**/api/accounts",r=>r.fulfill({json:{success:true,accounts}}));
+  let count=2;
+  await page.route("**/api/v1/account-health",r=>r.fulfill({json:{success:true,count}}));
+  await page.reload();
+  const banner=page.locator("#ih-account-health");
+  const rows=page.locator("#ih-accounts-list .ih-account-row:not(.ih-account-row-head)");
+  await expect(banner).toContainText("2 个邮箱需要处理");
+  await expect(banner).not.toContainText("@");
+  await page.locator('.ih-nav [data-page="accounts"]').click();
+  await page.getByLabel("搜索邮箱账户").fill("normal");
+  await expect(rows).toHaveCount(1);
+  await banner.getByText("查看异常").click();
+  await expect(rows).toHaveCount(2);
+  await expect(rows.filter({hasText:"network@example.org"})).toHaveCount(1);
+  const selected=page.getByLabel("选择 network@example.org",{exact:true});
+  await selected.check();
+  count=0;
+  await page.evaluate(()=>window.dispatchEvent(new Event("online")));
+  await expect(banner).toContainText("当前没有需要处理的邮箱");
+  await expect(selected).toBeChecked();
+  await selected.uncheck();
+  accounts.forEach(a=>a.attentionRequired=false);
+  await banner.getByText("显示全部邮箱").click();
+  await expect(rows).toHaveCount(4);
+  await expect(banner).toBeHidden();
+});
