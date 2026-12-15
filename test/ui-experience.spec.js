@@ -1642,3 +1642,26 @@ test('global search follows empty batches and reads results without replacing cu
   await expect(box).toBeVisible();
   expect(await box.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
 });
+
+test('junk sender shortcut requires confirmation and rule editor restores saved values',async({page})=>{
+  await unlock(page);await mockMailExperience(page);
+  let saved={revision:0,senders:[],domains:[],allowed:[],subjects:[]},writes=0;
+  await page.route('**/api/v1/junk-rules',route=>{
+    if(route.request().method()==='PUT'){saved=route.request().postDataJSON();writes++;}
+    return route.fulfill({json:saved});
+  });
+  const dialog=page.locator('dialog[open]');
+  await page.getByRole('button',{name:'拦截此发件人'}).click();
+  await expect(dialog.locator('[name=senders]')).toHaveValue('alerts@example.com');
+  expect(writes).toBe(0);
+  await dialog.locator('[name=domains]').fill('promo.test');
+  await dialog.locator('[name=allowed]').fill('vip@promo.test');
+  await dialog.locator('[name=subjects]').fill('促销');
+  await dialog.getByRole('button',{name:'保存规则'}).click();
+  await expect(dialog).toHaveCount(0);
+  expect(saved).toMatchObject({senders:['alerts@example.com'],allowed:['vip@promo.test'],domains:['promo.test'],subjects:['促销']});
+  await page.locator('#ih-junk-rules').click();
+  await expect(dialog.locator('[name=domains]')).toHaveValue('promo.test');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#ih-mail-categories')).toContainText('垃圾邮件');
+});
