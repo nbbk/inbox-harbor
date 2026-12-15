@@ -43,7 +43,7 @@ function registerOutbox(app,storage,auth,features,withDraft,deliver,valid){
   app.post(url,withDraft((req,res,clear)=>{
     const user=req.user.id,{accountId,to,subject,body,due,confirm}=req.body||{};
     const now=Date.now();
-    if(confirm!==true||!Number.isSafeInteger(due)||due<now+10000||due>now+90*86400000||
+    if(!clear||confirm!==true||!Number.isSafeInteger(due)||due<now+10000||due>now+90*86400000||
        ![accountId,to,subject,body].every(v=>typeof v==='string')||subject.length>200||body.length>100000||to.length>254||
        !valid(to.trim(),subject.trim(),body.trim()))
       return res.status(400).json({message:'请检查邮件内容并确认 10 秒至 90 天内的发送时间'});
