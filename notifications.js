@@ -1,6 +1,8 @@
 const crypto = require('crypto');
 const { cleanMailText } = require('./mail-utils');
 const CHANNELS = {
+  ntfy:{name:'ntfy',icon:'N',fields:[{key:'topic',label:'订阅主题',placeholder:'随机且难猜的主题'},{key:'token',label:'访问令牌（可选）',placeholder:'tk_…'}],guide:'在 ntfy 客户端订阅同一服务器与主题。公开主题可能被他人订阅，请优先使用受访问控制的主题。'},
+  gotify:{name:'Gotify',icon:'G',fields:[{key:'token',label:'应用令牌',placeholder:'Application Token'}],guide:'在 Gotify 的 Apps 页面创建应用，使用应用令牌，勿填写客户端令牌。'},
   telegram: { name: 'Telegram Bot', icon: '✈', fields: [{ key: 'token', label: 'Bot Token', placeholder: '123456:AA...'}, { key: 'chatId', label: 'Chat ID', placeholder: '-1001234567890'}], guide: '在 @BotFather 创建机器人，将 Token 粘贴至此；把机器人加入目标聊天后填写 Chat ID。' },
   bark: { name: 'Bark (iOS)', icon: '●', fields: [{ key: 'deviceKey', label: 'Device Key', placeholder: 'YOUR_BARK_DEVICE_KEY' }, { key: 'serverUrl', label: '自定义服务器（可选）', placeholder: 'https://api.day.app' }], guide: '打开 Bark iOS 应用，复制 Device Key。官方服务默认使用 https://api.day.app。' },
   wxpusher: { name: 'WxPusher', icon: '◌', fields: [{ key: 'appToken', label: 'AppToken', placeholder: 'AT_xxxxxxxxxxxx' }, { key: 'uids', label: 'UID（多个以逗号分隔）', placeholder: 'UID_xxx,UID_yyy' }], guide: '在 WxPusher 后台创建应用并复制 AppToken；在用户管理中复制 UID。' },
@@ -16,6 +18,7 @@ function publicConfig(config = {}) {
   const channels = Array.isArray(config.channels) ? config.channels : [];
   return { includeFullBody: false, shareLinkDays: Math.min(365, Math.max(1, Number(config.shareLinkDays) || 30)), channels: channels.map(channel => ({
     id: channel.id, type: channel.type, enabled: channel.enabled, disclosure: disclosure(channel),
+    ...(channel.serviceId?{serviceId:channel.serviceId}:{}),
     // Credentials are write-only: the browser only learns that a value is present.
     configured: Object.fromEntries(Object.entries(channel.config || {}).map(([key, value]) => [key, Boolean(value)]))
   })) };
@@ -85,7 +88,7 @@ function validateEmailConfig(config = {}) {
 // browser catalog for this: saved configuration and "test" requests use this
 // same policy so a crafted request cannot turn a normal member into an SSRF
 // proxy.
-const MEMBER_FIXED_CHANNELS = new Set(['telegram', 'bark', 'wxpusher', 'pushplus', 'serverchan', 'wecom', 'dingtalk']);
+const MEMBER_FIXED_CHANNELS = new Set(['ntfy','gotify','telegram', 'bark', 'wxpusher', 'pushplus', 'serverchan', 'wecom', 'dingtalk']);
 const OFFICIAL_WEBHOOK_HOSTS = {
   wecom: new Set(['qyapi.weixin.qq.com']),
   dingtalk: new Set(['oapi.dingtalk.com']),
@@ -120,6 +123,7 @@ function validateChannelPolicy(channel = {}, role = 'user') {
   if (!Object.hasOwn(CHANNELS, type)) throw new Error(`未知通知渠道: ${type || '未提供'}`);
   if (role !== 'owner' && !MEMBER_FIXED_CHANNELS.has(type)) throw new Error('此通知渠道仅 Owner 可配置');
   const config = { ...(channel.config || {}) };
+  if(require('./push-services').supports(type))require('./push-services').validate(type,config,channel.enabled);
   if (type === 'bark' && config.serverUrl) {
     config.serverUrl = validateExternalUrl(config.serverUrl, {
       allowedHosts: role === 'owner' ? undefined : new Set(['api.day.app']),
@@ -141,6 +145,7 @@ async function send(channel, message, role) {
   if (!role) throw new Error('通知发送缺少用户角色上下文');
   const checked = validateChannelPolicy(channel, role), c = checked.config || {};
   switch (checked.type) {
+    case 'ntfy':case 'gotify':return require('./push-services').publish(checked,message);
     case 'telegram': return postJson(`https://api.telegram.org/bot${c.token}/sendMessage`, { chat_id: c.chatId, text: `${message.title}\n\n${message.content}` });
     case 'bark': return postJson(`${(c.serverUrl || 'https://api.day.app').replace(/\/$/, '')}/push`, { device_key: c.deviceKey, title: message.title, body: message.content });
     case 'wxpusher': return postJson('https://wxpusher.zjiecode.com/api/send/message', { appToken: c.appToken, content: `${message.title}\n\n${message.content}`, summary: message.title, contentType: 1, uids: String(c.uids || '').split(',').map(x => x.trim()).filter(Boolean) });
