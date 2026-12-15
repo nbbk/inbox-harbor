@@ -63,7 +63,7 @@ test("verify does not persist; credentials stay private and SMTP honors permissi
     const data=Buffer.from('fixture-only-attachment');
     const mid=repo.insert('messages',{account:example.username,provider:'imap',providerMessageId:'imap_9_23',hasAttachments:true,subject:'Invoice',content:'Attachment'},{account_id:saved.accountId});
     const files='/api/mails/'+mid+'/attachments';
-    let revoke=false;
+    let revoke=false,expired;
     const features='/api/v1/system/features';
     const toggle=async enabled=>{
       const {values,revision}=await (await call(features)).json();
@@ -71,6 +71,7 @@ test("verify does not persist; credentials stay private and SMTP honors permissi
     };
     const remote=t.mock.method(imap,'attachments',async()=>[{name:'invoice.txt',size:data.length,load:async()=>{
       if(revoke)await toggle(false);
+      if(expired)__auth.logout(expired);
       return data;
     }}]);
     const metadata=await call(files);
@@ -94,6 +95,11 @@ test("verify does not persist; credentials stay private and SMTP honors permissi
     assert.equal((await call(filePath)).status,403);
     assert.equal((await call(files)).status,403);
     await toggle(true);
+    revoke=false;
+    expired=__auth.createSession(owner);
+    const revoked=await fetch(base+filePath,{headers:{cookie:'inboxharbor_session='+expired,connection:'close'}});
+    assert.equal(revoked.status,403);
+    assert.equal((await revoked.arrayBuffer()).byteLength,0);
     const parentMailId=repo.insert('messages',{account:example.username,provider:'imap',sender:'recipient@example.org',subject:'Original',content:'Original',receivedAt:new Date().toISOString()},{account_id:saved.accountId});
     const msg={parentMailId,accountId:saved.accountId,to:"recipient@example.org",subject:"test",body:"body"};
     for(const to of ["a@example.org,b@example.org","a@example.org;hidden",["a@example.org"],"a@example.org\r\nBcc:x@example.org"])
