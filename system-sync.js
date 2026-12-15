@@ -7,6 +7,16 @@ function valid(v){
     typeof v.enabled==="boolean" && within(v.concurrency,1,15) &&
     within(v.minSeconds,30,3600) && within(v.maxRetrySeconds,v.minSeconds,86400);
 }
+function schedule(account,settings,idleMaxSeconds,result){
+  const base=Math.max(settings.minSeconds,Number(account.pollIntervalSeconds)||60);
+  const empty=idleMaxSeconds>base&&account.syncStatus==="idle"&&!account.syncFailures&&
+    result?.mails?.length===0&&!result.bootstrap&&result.complete!==false;
+  account.emptyPolls=empty?Math.min(6,Math.max(0,Number(account.emptyPolls)||0)+1):0;
+  const factor=account.emptyPolls>=6?4:account.emptyPolls>=3?2:1;
+  const delay=factor>1?Math.min(idleMaxSeconds,base*factor):delaySeconds(account,settings);
+  account.idleDelaySeconds=factor>1?delay:0;
+  account.nextSyncAt=new Date(Date.now()+1000*delay).toISOString();
+}
 function delaySeconds(account,settings){
   const base=Math.max(settings.minSeconds, Number(account.pollIntervalSeconds)||60);
   const failures=Math.max(0,Math.min(12,Number(account.syncFailures)||0));
@@ -36,11 +46,17 @@ function registerSync(app,auth){
     if(!valid(data.values)||!Number.isSafeInteger(data.revision))throw Error("无效同步配置");
     return data;
   }
-  let current=read();
+  // Keep the v1 settings JSON readable by older versions after rollback.
+  const idleKey="system_sync_idle_v1";
+  function idleFor(revision){
+    const saved=JSON.parse(auth.setting(idleKey,"null")||"null");
+    return saved?.revision===revision?saved:{limit:0,previous:0};
+  }
+  let current=read(),idle=idleFor(current.revision);
   const metrics={running:false,active:0,last:null};
   function output(){
     const {values,source,revision,updatedAt,previous}=current;
-    return {success:true,defaults,values,source,revision,updatedAt,canUndo:!!previous,metrics};
+    return {success:true,idleMaxSeconds:idle.limit,defaults,values,source,revision,updatedAt,canUndo:!!previous,metrics};
   }
   function owner(req,res,next){
     res.set("Cache-Control","no-store");
@@ -49,7 +65,10 @@ function registerSync(app,auth){
   }
   app.get("/api/v1/system/sync",owner,(req,res)=>res.json(output()));
   app.put("/api/v1/system/sync",owner,(req,res)=>{
-    const {action,revision,values}=req.body||{};
+    const {action,revision,values,idleMaxSeconds}=req.body||{};
+    if(action==="save"&&idleMaxSeconds!==undefined&&idleMaxSeconds!==0&&
+      (!Number.isInteger(idleMaxSeconds)||idleMaxSeconds<values?.minSeconds||idleMaxSeconds>3600))
+      return res.status(400).json({message:"空闲上限须为 0 或介于最短同步间隔和 3600 秒之间"});
     if(!["reset","undo","save"].includes(action)||(action==="save"&&!valid(values)))
       return res.status(400).json({success:false,message:"参数无效，重试上限不能小于最短同步间隔。"});
     auth.db.exec("BEGIN IMMEDIATE");
@@ -62,17 +81,20 @@ function registerSync(app,auth){
       const next=action==="undo"?before.previous:{values:action==="reset"?defaults:values,source:action==="reset"?"default":"owner"};
       const saved={...next,revision:revision+1,updatedAt:new Date().toISOString(),
         previous:action==="undo"?null:{values:before.values,source:before.source}};
+      const prior=idleFor(before.revision);
+      const nextIdle={revision:saved.revision,limit:action==="undo"?prior.previous:action==="reset"?0:(idleMaxSeconds??prior.limit),previous:action==="undo"?0:prior.limit};
+      auth.setSetting(idleKey,JSON.stringify(nextIdle));
       auth.setSetting(key,JSON.stringify(saved));
-      auth.audit(req.user,"sync.settings."+action,"instance",null,{revision:saved.revision,values:saved.values});
+      auth.audit(req.user,"sync.settings."+action,"instance",null,{revision:saved.revision,values:saved.values,idleMaxSeconds:nextIdle.limit});
       auth.db.exec("COMMIT");
-      current=saved;
+      current=saved;idle=nextIdle;
     }catch{
       auth.db.exec("ROLLBACK");
       return res.status(500).json({success:false,message:"保存失败，未更改同步设置。"});
     }
     res.json(output());
   });
-  return {settings:()=>current.values,metrics};
+  return {settings:()=>current.values,idleLimit:()=>idle.limit,metrics};
 }
 
 async function poll(control,{list,sync,notify,retry}){
@@ -103,4 +125,4 @@ async function poll(control,{list,sync,notify,retry}){
     metrics.running=false;
   }
 }
-module.exports={registerSync,delaySeconds,poll,defaults};
+module.exports={schedule,registerSync,delaySeconds,poll,defaults};
