@@ -142,6 +142,7 @@
     if(currentUser&&(event.key===null||event.key==="inboxharbor.active-user")&&event.newValue!==currentUser.id)lock(false);
   });
   function lock(broadcast=true) {
+    document.querySelectorAll(".ih-compose-dialog").forEach(node=>node.remove());
     const leaving=currentUser?.id;
     stopRefresh();mailLoading=0;
     try{if(currentUser)sessionStorage.removeItem(readingKey());}catch{}
@@ -949,7 +950,7 @@
       } catch (error) { alert(error.message); }
       finally { button.disabled = false; button.textContent = "刷新列表"; }
     };
-    s.querySelector("#ih-compose").onclick = openCompose;
+    s.querySelector("#ih-compose").onclick = ()=>openCompose();
     const scheduleFilter = () => { ++mailRequestSequence; mailState.selectedIds = []; renderBatchToolbar(mailState.mails); writePreferences(); clearTimeout(mailState.searchTimer); mailState.searchTimer = setTimeout(() => loadMailPage(1), 250); };
     s.querySelector("#ih-mail-search").oninput = (event) => { mailState.query = event.target.value.trim(); scheduleFilter(); };
     s.querySelector("#ih-mail-sender").oninput = ({ target }) => {
@@ -1244,6 +1245,14 @@
     pin.onclick = () => updateMailState(mail, { isPinned: !mail.isPinned });
     const remove = element("button", "ih-button ih-button-danger", "删除邮件");
     remove.onclick = () => deleteMail(mail);
+    if(featureOn("sending")){
+      const reply=element("button","ih-button ih-button-quiet","回复");
+      const forward=element("button","ih-button ih-button-quiet","转发");
+      reply.onclick=()=>openCompose(mail,"reply");
+      forward.onclick=()=>openCompose(mail,"forward");
+      actions.append(reply,forward);
+      actions.style.flexWrap="wrap";
+    }
     actions.append(category, star, pin, remove);
     readerTop.append(tag, actions);
     const meta = element("div", "ih-reader-meta");
@@ -1326,7 +1335,16 @@
     }
   }
 
-  function openCompose() {
+  function singleAddress(value){
+    if(typeof value!=="string"||/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(value))return "";
+    const raw=value.trim();
+    const match=/^[^<>,;@]*<([^<>]+)>$/.exec(raw);
+    const address=match?match[1]:raw;
+    return address.length<=254&&/^[a-z0-9.!#$%&'*+/=?^_{}|~-]+@[a-z0-9.-]+\.[a-z]{2,63}$/i.test(address)?address:"";
+  }
+  function openCompose(source=null,mode="new") {
+    if(!featureOn("sending"))return;
+
     const eligible = mailState.accounts.filter((account) => {
       if(account.provider === "imap")return account.sendEnabled === true && account.status === "active";
       const requiredScope =
@@ -1353,6 +1371,46 @@
     eligible.forEach((account) =>
       select.append(new Option(`${account.username} · ${account.provider}`, account.id)),
     );
+    const help=form.querySelector(".ih-dialog-help");
+    if(source){
+      const reply=mode==="reply";
+      const clean=value=>String(value||"").replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g," ").trim();
+      const account=eligible.find(a=>a.username.toLowerCase()===String(source.account).toLowerCase());
+      if(account)select.value=account.id;
+      const original=source.direction==="sent"?source.recipient:source.sender;
+      const usesReplyTo=source.direction!=="sent"&&Object.hasOwn(source,"replyTo");
+      const recipient=singleAddress(usesReplyTo?source.replyTo:original);
+      const title=clean(source.subject)||"无主题";
+      const prefix=reply?/^(re|回复)\s*[:：]/i:/^(fw|fwd|转发)\s*[:：]/i;
+      form.querySelector("h2").textContent=reply?"回复邮件":"转发邮件";
+      form.elements.subject.value=((prefix.test(title)?"":reply?"Re: ":"Fwd: ")+title).slice(0,200);
+      if(reply)form.elements.to.value=recipient;
+      const notes=[];
+      if(!eligible.length)notes.push(help.textContent);
+      else if(!account)notes.push("原账户不可发信，请手动选择发件账户。");
+      if(reply&&!recipient)notes.push("无法确认唯一回复地址，请手动填写收件人。");
+      if(reply&&usesReplyTo&&recipient&&recipient.toLowerCase()!==singleAddress(original).toLowerCase())
+        notes.push("回复地址与原发件人不同，请核对 "+recipient+"。");
+      if(source.hasAttachments)notes.push("原邮件附件不会随信发送。");
+      const sensitive=source.code&&source.code!=="未发现验证码"||source.category==="验证码";
+      if(sensitive)notes.push("原邮件可能含验证码，默认不附带原文。");
+      const quote=reply?
+        "\n\n"+clean(source.sender)+" 于 "+formatMailTime(source.receivedAt)+" 写道：\n> "+String(source.content||"").replace(/\r?\n/g,"\n> "):
+        "\n\n---------- 转发邮件 ----------\n发件人："+clean(source.sender)+"\n时间："+formatMailTime(source.receivedAt)+"\n主题："+title+"\n\n"+String(source.content||"");
+      const body=form.elements.body;
+      if(quote.length>body.maxLength)notes.push("引用内容超过长度限制，请自行摘录。");
+      else if(!sensitive)body.value=quote;
+      else{
+        const include=element("button","ih-button ih-button-quiet","附上含验证码的原文");
+        include.type="button";
+        include.onclick=()=>{
+          if(body.value.length+quote.length>body.maxLength){alert("正文过长，请自行摘录");return;}
+          body.value+=quote;include.remove();
+        };
+        help.before(include);
+      }
+      help.textContent=notes.join(" ")||"发送前请核对发件账户、收件人和引用内容。";
+    }
     dialog.append(form);
     document.body.append(dialog);
     const close = () => {
@@ -1364,6 +1422,12 @@
     form.onsubmit = async (event) => {
       event.preventDefault();
       const submit = form.querySelector('[type="submit"]');
+      if(submit.disabled||!dialog.isConnected)return;
+      if(source){
+        const sender=eligible.find(a=>a.id===select.value);
+        if(!sender||!singleAddress(form.elements.to.value)){help.textContent="请核对发件账户与唯一收件人";return;}
+        if(!confirm("确认从 "+sender.username+" 发往 "+form.elements.to.value+"？请检查正文中的敏感内容。"))return;
+      }
       submit.disabled = true;
       submit.textContent = "正在发送…";
       try {
@@ -1373,11 +1437,15 @@
           body: JSON.stringify(Object.fromEntries(values)),
         });
         if (result.mail) {
-          mailState.mails = [result.mail, ...mailState.mails];
+          ++mailRequestSequence;
+          mailState.revision=(mailState.revision||0)+1;
+          mailState.mails = [result.mail, ...mailState.mails.filter(item=>item.direction==="sent"&&item.id!==result.mail.id)];
+          mailState.selectedIds=[];
           mailState.facets["已发送"] = (mailState.facets["已发送"] || 0) + 1;
           mailState.category = "已发送";
           mailState.selectedId = result.mail.id;
           renderMailCenter();
+          writePreferences();
         }
         close();
         alert(result.message || "邮件已发送");
@@ -1392,6 +1460,11 @@
       close();
     });
     dialog.showModal();
+    if(source){
+      const focus=!select.value?select:!form.elements.to.value?form.elements.to:form.elements.body;
+      focus.focus();
+      if(focus===form.elements.body)focus.setSelectionRange(0,0);
+    }
   }
   function accounts() {
     const s = element("section", "ih-page");
