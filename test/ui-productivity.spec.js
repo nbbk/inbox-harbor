@@ -192,3 +192,34 @@ test('notification disclosure defaults to private and requires confirmation befo
   await expect.poll(()=>writes.length).toBe(1);
   expect(writes[0].channels[0]).toMatchObject({disclosure:'link',confirmDisclosure:true});
 });
+
+test('owner configures push services and sees both private channels',async({page})=>{
+  await unlock(page);
+  const state={revision:0,ntfy:{url:'',id:''},gotify:{url:'',id:''}};
+  await page.route('**/api/v1/system/push-services',route=>{
+    if(route.request().method()==='PUT'){
+      const input=route.request().postDataJSON();
+      state.revision++;
+      for(const type of ['ntfy','gotify'])state[type]={url:input[type],id:type+'-id'};
+    }
+    return route.fulfill({json:state});
+  });
+  await page.route('**/api/v1/notifications',async route=>{
+    const data=await (await route.fetch()).json();
+    return route.fulfill({json:{...data,pushServices:state}});
+  });
+  await page.reload();
+  await page.locator('[data-page=admin]').first().click();
+  const box=page.locator('#ih-push-services');
+  await box.getByLabel('ntfy 服务地址').fill('https://ntfy.example.org');
+  await box.getByLabel('Gotify 服务地址').fill('https://gotify.example.org');
+  page.once('dialog',d=>d.accept());
+  await box.getByText('保存推送服务').click();
+  await expect(box.getByRole('status')).toContainText('已保存');
+  await page.locator('[data-page=notifications]').first().click();
+  for(const type of ['ntfy','gotify']){
+    const card=page.locator('.ih-channel[data-type='+type+']');
+    await expect(card).toContainText('https://'+type+'.example.org');
+    await expect(card.locator('.ih-disclosure')).toHaveValue('private');
+  }
+});
