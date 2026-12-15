@@ -781,3 +781,25 @@ test('FTS filter fails open for unavailable builds, short terms, unindexed rows 
     assert.equal(cache.begin('a','xyz').miss(a),false);
   }finally{cache.close();}
 });
+
+test('tenant projections skip unrelated encrypted rows and retain request-local mail edits',()=>withHttp(async({base,__storage,__auth})=>{
+  user(__storage,'lazy');
+  const cookie=sessionCookie(__auth,'lazy'),repo=new UserRepository(__storage,'lazy');
+  const id=repo.insert('messages',{subject:'first'});
+  const ciphertext=__storage.db.prepare('SELECT payload FROM mail_messages WHERE id=?').get(id).payload;
+  const decrypt=__storage.decrypt.bind(__storage);
+  let hits=0;
+  __storage.decrypt=value=>{if(value===ciphertext)hits++;return decrypt(value);};
+  for(const url of ['/api/accounts','/api/v1/notifications','/api/v1/notification-rules']){
+    assert.equal((await api(base,cookie,url)).response.status,200);
+  }
+  assert.equal(hits,0);
+  const {loadTenantState}=require('../tenant-state');
+  const state=loadTenantState(__storage,'lazy');
+  assert.equal(hits,0);
+  state.mails.push({subject:'unsaved'});
+  assert.equal(state.mails.length,2);
+  assert.equal(hits,1);
+  assert.equal(loadTenantState(__storage,'lazy').mails.length,1);
+  assert.equal(hits,2);
+}));
