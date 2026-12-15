@@ -34,14 +34,19 @@ test('Owner sync settings enforce access, optimistic revision, reset and undo',a
     await call(mine,{...save,values:{...values,...invalid}},400);
   }
   assert.deepEqual(await call(mine),{values:defaults,revision:0,canUndo:false});
-  const saved=await call(mine,save);
+  for(const idleMaxSeconds of [-1,59,3601,"120",true])await call(mine,{...save,idleMaxSeconds},400);
+  const saved=await call(mine,{...save,idleMaxSeconds:300});
+  const idle=async()=> (await (await fetch(base+'/api/v1/system/sync',{headers:{cookie:mine}})).json()).idleMaxSeconds;
+  assert.equal(await idle(),300);
   assert.deepEqual(saved,{values,revision:1,canUndo:true});
   await call(mine,{...save,values:defaults},409);
   await call(mine,{action:'undo',revision:0},409);
   assert.deepEqual(await call(mine),saved);
   const reset=await call(mine,{action:'reset',revision:saved.revision});
+  assert.equal(await idle(),0);
   assert.deepEqual(reset,{values:defaults,revision:2,canUndo:true});
   const restored=await call(mine,{action:'undo',revision:reset.revision});
+  assert.equal(await idle(),300);
   assert.deepEqual(restored,{values,revision:3,canUndo:false});
   await call(mine,{action:'undo',revision:3},409);
   assert.deepEqual(await call(mine),restored);
@@ -99,4 +104,29 @@ test("bounded workers preserve successful events and isolate retry errors",async
   await poll(control,deps);
   assert.equal(scans,1);
   assert.equal(retries,2);
+});
+
+test('adaptive schedule uses only complete empty fetches and preserves retry and polling floors',t=>{
+  const {schedule}=require('../system-sync');
+  const now=1700000000000;
+  t.mock.method(Date,'now',()=>now);
+  const a={syncStatus:'idle',pollIntervalSeconds:60,syncFailures:0};
+  const tick=(result={mails:[]},limit=200)=>{
+    schedule(a,defaults,limit,result);
+    return (Date.parse(a.nextSyncAt)-now)/1000;
+  };
+  assert.deepEqual(Array.from({length:7},()=>tick()),[60,60,120,120,120,200,200]);
+  assert.equal(tick({mails:[{}]}),60);
+  for(const result of [{bootstrap:true,mails:[]},{complete:false,mails:[]}]){
+    a.emptyPolls=6;
+    assert.equal(tick(result),60);
+    assert.equal(a.emptyPolls,0);
+  }
+  a.emptyPolls=6;a.syncStatus='failed';a.syncFailures=3;
+  assert.equal(tick(),480);
+  assert.equal(a.idleDelaySeconds,0);
+  a.syncStatus='idle';a.syncFailures=0;a.emptyPolls=6;
+  assert.equal(tick({mails:[]},0),60);
+  a.pollIntervalSeconds=900;
+  assert.equal(tick(),900);
 });
