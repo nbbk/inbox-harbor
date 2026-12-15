@@ -1469,3 +1469,46 @@ test('background alerts require opt in and allow server-side cancellation',async
   await expect(panel.getByRole('status')).toContainText('已取消');
   expect(calls).toEqual(['GET','PUT','GET','DELETE']);
 });
+
+test('privacy screen covers the viewport, survives reload and preserves dialogs',async({page})=>{
+  await unlock(page);
+  await mockMailExperience(page);
+  const body=page.locator('#ih-mail-reader .ih-mail-body');
+  await expect(body).toContainText('123456');
+  const screen=page.locator('#ih-privacy-screen');
+  const restore=()=>screen.getByRole('button',{name:'恢复显示'}).click();
+  await page.locator('#ih-privacy-toggle').click();
+  await expect(screen).toBeVisible();
+  await expect(screen).not.toContainText(/123456|a@example|qa-owner/);
+  await page.keyboard.press('Escape');
+  await expect(screen).toBeVisible();
+  const covered=()=>screen.evaluate(el=>el.matches(':modal')&&[1,innerWidth-2].every(x=>[1,innerHeight-2].every(y=>el.contains(document.elementFromPoint(x,y)))));
+  expect(await covered()).toBe(true);
+  await page.evaluate(()=>{
+    const d=document.createElement('dialog');
+    d.id='late-dialog';
+    d.innerHTML='<textarea>unfinished</textarea>';
+    document.body.append(d);d.showModal();
+  });
+  await expect(page.locator('#late-dialog')).toBeHidden();
+  expect(await covered()).toBe(true);
+  await restore();
+  await expect(page.locator('#late-dialog textarea')).toHaveValue('unfinished');
+  await page.keyboard.press('Alt+Shift+h');
+  await expect(screen).toBeVisible();
+  await restore();
+  await page.keyboard.press('Escape');
+  await expect(body).toContainText('123456');
+  await page.locator('.ih-nav [data-page=profile]').click();
+  await page.getByLabel('切到后台自动遮挡').selectOption('on');
+  await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+  await expect(screen).toBeVisible();
+  await page.reload();
+  await expect(screen).toBeVisible();
+  await page.setViewportSize({width:360,height:740});
+  expect(await covered()).toBe(true);
+  await restore();
+  await expect(page.locator('#ih-privacy-toggle')).toBeVisible();
+  await expect(page.getByLabel('切到后台自动遮挡')).toHaveValue('on');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
