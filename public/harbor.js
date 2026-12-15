@@ -274,7 +274,15 @@
       status=box.querySelector("[role=status]"),list=box.querySelector("[data-list]");
     const report=element("section","ih-card");
     report.hidden=true;
+    const history=element("details","ih-backup-history");
+    history.hidden=true;
+    box.insertBefore(history,list);
     box.insertBefore(report,list);
+    function showFailures(rows=[]){
+      history.hidden=!rows.length;
+      history.replaceChildren(element("summary","","近期备份失败记录（"+rows.length+"）"));
+      for(const row of rows)history.append(element("p","ih-muted",new Date(row.at).toLocaleString()+" · "+row.kind+" · "+row.message));
+    }
     function showPreview(data){
       const {current,summary,restored}=data;
       report.replaceChildren(element("h3","","恢复预览 · "+new Date(Number(data.id.split("-")[1])).toLocaleString()),
@@ -323,6 +331,7 @@
           message=(id?"校验通过":"备份已生成并校验")+" · "+summary.users+" 位用户 · "+summary.accounts+" 个邮箱 · "+summary.messages+" 封邮件";
         }
         const data=await request(url);
+        showFailures(data.failures);
         interval.value=String(data.settings.intervalHours);
         keep.value=data.settings.keep;
         loaded=true;
@@ -338,7 +347,12 @@
           list.append(row);
         }
         status.textContent=message||(data.busy?"任务执行中，请稍后刷新":data.items.length?"共 "+data.items.length+" 份备份":"还没有备份");
-      }catch(error){status.textContent=error.message;}
+      }catch(error){
+        status.textContent=error.message;
+        if(["verify","preview","create","upload"].includes(action)){
+          try{showFailures((await request(url)).failures);}catch{}
+        }
+      }
       finally{box.querySelectorAll("button,input,select").forEach(x=>x.disabled=false);save.disabled=!loaded;}
     }
     create.onclick=()=>run("create");refresh.onclick=()=>run("read");save.onclick=()=>run("save");

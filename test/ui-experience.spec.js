@@ -894,3 +894,23 @@ test('opt-in reader keys follow selection and ignore editing and batch selection
   await page.keyboard.press('j');
   await expect(title).toHaveText('First');
 });
+
+test('Owner sees backup failure advice and refreshed history without a reload',async({page})=>{
+  await unlock(page);
+  let failed=false;
+  const message='解密与认证失败 [AUTH] 请核对另一份副本';
+  await page.route('**/api/v1/system/backups',route=>{
+    if(route.request().method()==='POST'){
+      failed=true;
+      return route.fulfill({status:500,json:{message}});
+    }
+    return route.fulfill({json:{items:[],settings:{intervalHours:0,keep:7},failures:failed?[{kind:'手动或升级前备份',at:'2026-10-20T12:00:00Z',message}]:[]}});
+  });
+  await page.reload();
+  await page.locator('[data-page="admin"]').first().click();
+  const box=page.locator('#ih-backups');
+  await box.getByText('立即备份',{exact:true}).click();
+  await expect(box.getByRole('status')).toContainText('[AUTH]');
+  await box.getByText('近期备份失败记录（1）').click();
+  await expect(box.locator('.ih-backup-history p')).toContainText(message);
+});
