@@ -29,7 +29,7 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 
 git pull --ff-only origin main
-docker compose up -d --build
+INBOXHARBOR_REVISION=$(git rev-parse HEAD) docker compose up -d --build
 docker compose ps
 
 printf '%s\n' 'InboxHarbor 更新完成。'
