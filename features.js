@@ -1,0 +1,59 @@
+"use strict";
+const defaults=Object.freeze({sending:true,sharing:true,notifications:true,invitations:true,selfDelete:true,csvImport:true,google:true,microsoft:true,imap:true});
+const valid=v=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===Object.keys(defaults).length&&Object.keys(defaults).every(k=>typeof v[k]==="boolean");
+function registerFeatures(app,auth){
+  const key="site_features_v1";
+  const read=()=>{
+    const raw=auth.setting(key);
+    if(!raw)return {revision:0,values:defaults};
+    const parsed=JSON.parse(raw);
+    if(!valid(parsed.values)||!Number.isSafeInteger(parsed.revision))throw Error("功能开关配置异常");
+    return parsed;
+  };
+  let current=read();
+  const enabled=name=>current.values[name]===true;
+  const guard=name=>(req,res,next)=>enabled(name)?next():res.status(403).json({success:false,message:"站点所有者已暂停此功能，请联系站点管理员。"});
+  const post=(route,name)=>app.post(route,guard(name));
+  post("/api/auth/invitations","invitations");
+  post("/api/auth/invitations/accept","invitations");
+  app.delete("/api/auth/me",guard("selfDelete"));
+  post("/api/mails/send","sending");
+  post("/api/accounts/send-test-mail","sending");
+  post("/api/mails/:id/share-links","sharing");
+  app.get("/shared/mail/:token",(req,res,next)=>enabled("sharing")?next():res.status(404).set("Cache-Control","no-store").send("Not found"));
+  post("/api/v1/notifications/:type/test","notifications");
+  post("/api/accounts/csv","csvImport");
+  post("/api/accounts/imap","imap");
+  function owner(req,res,next){
+    res.set("Cache-Control","no-store");
+    if(req.user?.role!=="owner")return res.status(403).json({success:false,message:"仅 Owner 可管理站点功能"});
+    next();
+  }
+  const output=()=>({success:true,values:current.values,defaults,revision:current.revision,canUndo:!!current.previous,updatedAt:current.updatedAt||null});
+  app.get("/api/v1/system/features",owner,(req,res)=>res.json(output()));
+  app.put("/api/v1/system/features",owner,(req,res)=>{
+    const {action="save",values,revision}=req.body||{};
+    if(!["save","reset","undo"].includes(action)||(action==="save"&&!valid(values)))
+      return res.status(400).json({success:false,message:"请提交完整且有效的开关设置。"});
+    auth.db.exec("BEGIN IMMEDIATE");
+    try{
+      const before=read();
+      if(before.revision!==revision||(action==="undo"&&!before.previous)){
+        auth.db.exec("ROLLBACK");
+        return res.status(409).json({success:false,message:"设置已更新，请重新读取。"});
+      }
+      const next=action==="undo"?before.previous:action==="reset"?defaults:values;
+      const record={values:next,revision:revision+1,updatedAt:new Date().toISOString(),previous:action==="undo"?null:before.values};
+      auth.setSetting(key,JSON.stringify(record));
+      auth.audit(req.user,"features."+action,"instance",null,{revision:record.revision,values:next});
+      auth.db.exec("COMMIT");
+      current=record;
+    }catch{
+      auth.db.exec("ROLLBACK");
+      return res.status(500).json({success:false,message:"保存未完成。"});
+    }
+    res.json(output());
+  });
+  return {enabled,values:()=>current.values};
+}
+module.exports={registerFeatures};
