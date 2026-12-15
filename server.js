@@ -360,6 +360,8 @@ async function pushTenantNotifications(events, deps = {}) {
       : tenant.channels.filter((channel) => matchedIds.has(channel.id));
     for (const channel of candidates) {
       if(!features.enabled("notifications"))return;
+      const user=storage.db.prepare('SELECT id,role FROM users WHERE id=? AND enabled=1').get(userId);
+      if(!user)break;
       if(!storage.db.prepare('SELECT 1 FROM mail_messages WHERE user_id=? AND id=?').get(userId,mail.id))break;
       const flightKey = `${userId}:${channel.id}:${mail.id}`;
       if (deliverySendFlights.has(flightKey)) continue;
