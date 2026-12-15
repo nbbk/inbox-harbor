@@ -185,3 +185,14 @@ body:has(dialog.ih-recovery-notice[open]) { overflow: hidden; }
 #ih-rules-save {flex-shrink:0;white-space:nowrap}
 .ih-quiet-hours > label:first-of-type {display:flex;align-items:center;gap:8px;align-self:center}
 @media(max-width:600px){.ih-quiet-hours > label:first-of-type{grid-column:1/-1}}
+
+#ih-accounts-list .ih-account-tools{display:flex;flex-wrap:wrap;gap:8px}
+#ih-accounts-list .ih-account-tools input{flex:1 1 220px;min-width:0}
+#ih-accounts-list .ih-account-tools select{max-width:100%;flex:0 1 auto}
+.ih-org-bar,.ih-org-details,.ih-org-bar label{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.ih-org-bar{padding:12px 0}
+.ih-org-details{margin-top:6px;font-size:12px;overflow-wrap:anywhere;white-space:normal}
+.ih-org-details .ih-button,.ih-org-bar .ih-button{min-height:30px;padding:5px 10px;font-size:12px}
+.ih-org-bar input[type=checkbox],.ih-org-details input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:#117b9c}
+.ih-org-chip{border-radius:5px;padding:3px 6px;color:hsl(var(--group-hue) 60% 25%);background:hsl(var(--group-hue) 60% 94%)}
+.ih-org-remark{flex-basis:100%;overflow-wrap:anywhere}

@@ -57,7 +57,7 @@
     mailState = { mails: [], accounts: [], category:"全部", account:"全部", query:"", sender:"", dateFrom:"", dateTo:"", unread:"", starred:"", selectedIds:[], selectedId:"", page:1, pageSize:50, pagination:{page:1,pageSize:50,total:0,totalPages:1}, facets:{} };
     ++activeLoadSequence; ++mailRequestSequence; ++historySequence; ++rulesSequence;
     rulesLoaded = false; batchBusy = false;
-    allAccounts = []; providerFilter = "all"; statusFilter = "all"; searchQuery = ""; accountPage = 1;
+    allAccounts = []; groupFilter=""; providerFilter = "all"; statusFilter = "all"; searchQuery = ""; accountPage = 1;
     catalog = {}; config = { includeFullBody:false, shareLinkDays:30, channels:[] };
   }
   const esc = (value) => String(value || "");
@@ -1634,6 +1634,102 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     });
     dialog.showModal();
   }
+  let groupFilter = "";
+  function groupHue(name){
+    return Array.from(name).reduce((v,c)=>(v*31+c.codePointAt(0))%360,0);
+  }
+  async function organize(ids,changes){
+    await request("/api/accounts/organize",{method:"PUT",body:JSON.stringify({ids,changes})});
+    groupFilter="";
+    await load();
+  }
+  function editAccounts(items){
+    const one=items.length===1?items[0]:null;
+    const dialog=element("dialog","ih-dialog"), form=element("form","ih-dialog-card");
+    form.innerHTML=`<div class="ih-dialog-head"><h2></h2></div>
+      <label class="ih-field-label">分组<input name="groupName" maxlength="40" list="ih-group-options" placeholder="留空移出分组"></label>
+      <datalist id="ih-group-options"></datalist>
+      ${one?'<label class="ih-field-label">备注<input name="remark" maxlength="120"></label><label class="ih-field-label">标签（用逗号分隔，最多 10 个）<input name="tags"></label><label class="ih-field-label">排序（0–9999，数字小的靠前）<input type="number" name="sortOrder" min="0" max="9999" required></label><label><input type="checkbox" name="pinned"> 置顶邮箱</label>':'<p>只修改分组，保留每个邮箱的备注和标签。</p>'}
+      <p role="status"></p><div class="ih-dialog-actions"><button type="button" class="ih-button ih-button-quiet">取消</button><button type="submit" class="ih-button">保存整理</button></div>`;
+    form.querySelector("h2").textContent=one?one.username:"调整 "+items.length+" 个邮箱的分组";
+    const fields=form.elements;
+    for(const name of new Set(allAccounts.map(a=>a.groupName).filter(Boolean))) form.querySelector("datalist").append(new Option(name,name));
+    fields.groupName.value=one?.groupName||"";
+    if(one){
+      fields.remark.value=one.remark||"";
+      fields.tags.value=(one.tags||[]).join("，");
+      fields.sortOrder.value=one.sortOrder??100;
+      fields.pinned.checked=!!one.pinned;
+    }
+    form.querySelector("button").onclick=()=>dialog.close();
+    dialog.onclose=()=>dialog.remove();
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      const changes={groupName:fields.groupName.value};
+      if(one) Object.assign(changes,{remark:fields.remark.value,tags:fields.tags.value.split(/[,，]/).map(v=>v.trim()).filter(Boolean),sortOrder:Number(fields.sortOrder.value),pinned:fields.pinned.checked});
+      const save=form.querySelector("[type=submit]");
+      save.disabled=true;
+      try{await organize(items.map(a=>a.id),changes);dialog.close();}
+      catch(error){form.querySelector("[role=status]").textContent=error.message;save.disabled=false;}
+    };
+    dialog.append(form);root.append(dialog);dialog.showModal();
+  }
+  function accountBatch(items,box){
+    const bar=element("div","ih-org-bar"),master=element("input"),label=element("label"),count=element("span","ih-muted");
+    master.type="checkbox";master.disabled=!items.length;
+    label.append(master," 选择本页");
+    const checks=new Map(),buttons=[];
+    const selected=()=>items.filter(a=>checks.get(a.id)?.checked);
+    const update=()=>{
+      const n=selected().length;
+      count.textContent="已选 "+n+" 个";
+      master.checked=n>0&&n===items.length;
+      master.indeterminate=n>0&&n<items.length;
+      buttons.forEach(b=>b.disabled=!n);
+    };
+    master.onchange=()=>{for(const c of checks.values())c.checked=master.checked;update();};
+    bar.append(label,count);
+    for(const [name,action] of [["调整分组","group"],["暂停同步","pause"],["恢复同步","resume"],["立即取件","fetch"],["检测连接","check"],["导出资料","export"]]){
+      const button=element("button","ih-button ih-button-quiet",name);
+      buttons.push(button);
+      button.type="button";
+      button.onclick=async()=>{
+        const rows=selected(), ids=rows.map(a=>a.id);
+        if(!ids.length)return;
+        if(action==="group")return editAccounts(rows);
+        if(action==="export"){
+          const data=rows.map(({username,provider,groupName,remark,tags,pinned,sortOrder})=>({username,provider,groupName,remark,tags,pinned,sortOrder}));
+          const link=element("a","");
+          link.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
+          link.download="mailbox-profiles.json";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);return;
+        }
+        buttons.forEach(b=>b.disabled=true);
+        master.disabled=true;checks.forEach(c=>c.disabled=true);
+        count.textContent="正在处理 "+ids.length+" 个邮箱…";
+        const status=document.getElementById("ih-fetch-summary");
+        try{
+          if(action==="pause"||action==="resume"){
+            await organize(ids,{syncEnabled:action==="resume"});
+            status.textContent=ids.length+" 个邮箱已"+name;
+          }else{
+            const fetchMail=action==="fetch";
+            const out=await request("/api/accounts/"+(fetchMail?"fetch-mail":"check-status"),{method:"POST",body:JSON.stringify({ids})});
+            await load();
+            status.textContent=fetchMail?"同步成功 "+out.succeededCount+" 个，失败 "+out.failedCount+" 个，跳过 "+out.skippedCount+" 个":"已检测 "+out.checkedCount+" 个邮箱，结果见账户状态。";
+          }
+        }catch(error){status.textContent=error.message;}
+        finally{master.disabled=false;checks.forEach(c=>c.disabled=false);update();}
+      };
+      bar.append(button);
+    }
+    update();box.append(bar);
+    return a=>{
+      const input=element("input","ih-org-check");
+      input.type="checkbox";input.setAttribute("aria-label","选择 "+a.username);
+      input.onchange=update;checks.set(a.id,input);
+      return input;
+    };
+  }
   function renderAccounts(accounts) {
     allAccounts = accounts;
     const box = document.getElementById("ih-accounts-list");
@@ -1665,7 +1761,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     const tools = element("div", "ih-account-tools");
     const search = document.createElement("input");
     search.type = "search";
-    search.placeholder = "搜索邮箱账户";
+    search.placeholder = "搜索邮箱、备注、分组或标签";
     search.value = searchQuery;
     search.setAttribute("aria-label", "搜索邮箱账户");
     const status = document.createElement("select");
@@ -1678,7 +1774,15 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       ["unsupported", "历史账户"],
     ].forEach(([value, label]) => status.add(new Option(label, value)));
     status.value = statusFilter;
-    tools.append(search, status);
+    const group=element("select","");
+    group.setAttribute("aria-label","邮箱分组");
+    group.add(new Option("全部分组",""));
+    group.add(new Option("未分组","-"));
+    for(const name of [...new Set(accounts.map(a=>a.groupName).filter(Boolean))].sort())group.add(new Option(name,"g:"+name));
+    if(!Array.from(group.options).some(o=>o.value===groupFilter))groupFilter="";
+    group.value=groupFilter;
+    group.onchange=()=>{groupFilter=group.value;accountPage=1;renderAccounts(allAccounts);};
+    tools.append(search, status, group);
     box.append(tabs, tools);
     const table = element("div", "ih-account-table");
     const header = element("div", "ih-account-row ih-account-row-head");
@@ -1690,8 +1794,9 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       (a) =>
         (providerFilter === "all" || a.provider === providerFilter) &&
         (statusFilter === "all" || a.status === statusFilter) &&
-        a.username.toLowerCase().includes(searchQuery.toLowerCase()),
-    );
+        (!groupFilter || (groupFilter==="-"?!a.groupName:groupFilter==="g:"+a.groupName)) &&
+        [a.username,a.remark,a.groupName,...(a.tags||[])].some(v=>v?.toLowerCase().includes(searchQuery.toLowerCase())),
+    ).sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||(a.sortOrder??100)-(b.sortOrder??100));
     const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
     accountPage = Math.max(1, Math.min(accountPage, pages));
     const pageItems = filtered.slice(
@@ -1701,6 +1806,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     if (!pageItems.length) {
       table.append(element("div", "ih-empty", "没有符合条件的邮箱账户"));
     }
+    const accountCheck=accountBatch(pageItems,box);
     pageItems.forEach((a) => {
       const row = element("div", "ih-account-row");
       const identity = element("div", "ih-account-identity");
@@ -1712,6 +1818,19 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
           `${providerNames[a.provider] || "历史账户"} · ${statusNames[a.status] || "待授权"}`,
         ),
       );
+      const details=element("div","ih-org-details");
+      const edit=element("button","ih-button ih-button-quiet","整理");
+      edit.type="button";edit.onclick=()=>editAccounts([a]);
+      details.append(accountCheck(a),edit);
+      if(a.pinned)details.append(element("span","ih-muted","已置顶"));
+      if(a.groupName){
+        const chip=element("span","ih-org-chip",a.groupName);
+        chip.style.setProperty("--group-hue",groupHue(a.groupName));
+        details.append(chip);
+      }
+      if(a.remark)details.append(element("span","ih-org-remark",a.remark));
+      for(const tag of a.tags||[])details.append(element("span","ih-muted","#"+tag));
+      identity.append(details);
       const provider = element(
         "div",
         `ih-provider ih-provider-${a.provider}`,
