@@ -2354,7 +2354,7 @@
     copy.onclick=()=>finishSave(true);
     if(!featureOn("sending"))form.querySelector('[type="submit"]').disabled=true;
     dialog.append(form);
-    root.append(dialog);
+    document.body.append(dialog);
     const close = () => {
       clearTimeout(timer);
       dialog.close();
@@ -3996,7 +3996,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     for(const opt of form.elements.provider.options)opt.disabled=!featureOn(opt.value);
     if(!featureOn("google"))form.elements.provider.value="microsoft";
     dialog.append(form);
-    document.body.append(dialog);
+    root.append(dialog);
     const close = () => {
       dialog.close();
       dialog.remove();
