@@ -1258,7 +1258,7 @@ test("audit filters and cursor paging remain independent of member management",a
   await expect(box.getByRole("status")).toContainText("已显示 2 条");
   await page.setViewportSize({width:390,height:844});
   await box.getByLabel("审计事件代码").fill("none");
-  await box.getByText("查询审计").click();
+  await box.getByRole("button",{name:"查询审计",exact:true}).click();
   await expect(box.getByRole("status")).toContainText("没有符合条件");
   await box.getByText("重置查询").click();
   await expect(box).toContainText("登录成功");
