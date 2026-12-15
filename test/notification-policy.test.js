@@ -723,6 +723,9 @@ test('local junk filters existing mail, suppresses retries and restores without 
   assert.equal((await get('/api/mails?direction=sent')).mails.length,1);
   const junk=await get('/api/mails?category='+encodeURIComponent('垃圾邮件'));
   assert.equal(junk.mails.length,3);
+  const preview=await api(base,cookie,'/api/v1/notification-rules/preview','POST',{policy:{rules:[]},mailId:mail.id});
+  assert.equal(preview.body.junkReason,'发件域名');
+  assert.equal(preview.body.outcomes[0].state,'local_junk');
   assert.equal(junk.mails.find(m=>m.id===mail.id).junkReason,'发件域名');
   assert.equal((await get('/api/v1/codes')).items.length,0);
   await retryTenantNotifications({now:retry,sendFn});
