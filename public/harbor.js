@@ -2201,7 +2201,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');danger.id='ih-delete-account';danger.type='button';s.append(danger);}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});alert('密码已更新，请重新登录');lock();}catch(error){alert(error.message);}};
     s.querySelector('#ih-logout-all').onclick=async()=>{await request('/api/auth/logout-all',{method:'POST'});lock();}; return s;
   }
-  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(featurePanel(),versionPanel(),diagnosticsPanel(),backupPanel(),davPanel(),syncPanel(),imapSettings(),brandingSettings(),legalSettings());return s;}
+  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(featurePanel(),versionPanel(),diagnosticsPanel(),backupPanel(),davPanel(),syncPanel(),pushSettings(),imapSettings(),brandingSettings(),legalSettings());return s;}
   function brandingSettings() {
     const section = element("section", "ih-card ih-branding-settings");
     section.append(element("h2", "", "站点品牌"), element("p", "ih-section-copy", "站点名称会显示在登录页、侧边栏和浏览器标题中。名称支持 1–60 个 Unicode 字符；留空恢复默认名称。"));
@@ -2542,7 +2542,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       if (loadSequence !== activeLoadSequence || epoch !== sessionEpoch || !currentUser) return;
       if (currentUser.role === "owner") loadConnectors().catch(() => {});
       else loadConnectorStatus();
-      if (notices) { catalog = notices.catalog; config = notices.configuration; renderChannels(); if (document.getElementById("ih-rules-list")) { if(rulesLoaded){const draft=captureNotificationRules();document.getElementById("ih-rules-list").replaceChildren();draft.forEach(addNotificationRule);}else loadNotificationRules().catch(()=>{}); } loadNotificationHistory().catch(()=>{}); }
+      if (notices) { catalog = notices.catalog; config = {...notices.configuration,services:notices.pushServices}; renderChannels(); if (document.getElementById("ih-rules-list")) { if(rulesLoaded){const draft=captureNotificationRules();document.getElementById("ih-rules-list").replaceChildren();draft.forEach(addNotificationRule);}else loadNotificationRules().catch(()=>{}); } loadNotificationHistory().catch(()=>{}); }
       loadUserAreas().catch(() => {});
       setTimeout(()=>{const recovery=document.getElementById('ih-recovery');if(recovery)recovery.onclick=async()=>{const currentPassword=prompt('输入当前密码以生成新恢复码');if(!currentPassword)return;try{const result=await request('/api/auth/recovery/regenerate',{method:'POST',body:JSON.stringify({currentPassword})});displayRecoveryCodes(result.recoveryCodes);renderRecoveryNotice();}catch(error){alert(error.message);}};const remove=document.getElementById('ih-delete-account');if(remove)remove.onclick=async()=>{const currentPassword=prompt('输入当前密码以永久删除 InboxHarbor 账户');if(!currentPassword)return;if(!confirm('你的 InboxHarbor 账户、本站邮件归档、通知和共享链接将被永久删除。Gmail / Microsoft 等原邮箱账户、邮件及标签不受影响。'))return;try{await request('/api/auth/me',{method:'DELETE',body:JSON.stringify({currentPassword})});lock();}catch(error){alert(error.message);}};},0);
     } catch (err) {
@@ -2622,7 +2622,11 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       // Members can use only provider-controlled endpoints.  The server
       // enforces the same rule; this is an intentionally clear UI affordance.
       if (currentUser?.role !== "owner" && ["email", "webhook"].includes(type)) return;
-      const saved = config.channels.find((c) => c.type === type);
+      const service=["ntfy","gotify"].includes(type)?config.services?.[type]:null;
+      if(["ntfy","gotify"].includes(type)&&!service?.url)return;
+      const existing=config.channels.find(c=>c.type===type);
+      const changed=service&&existing&&existing.serviceId!==service.id;
+      const saved=changed?null:existing;
       const card = element("div", "ih-channel");
       const top = element("div", "ih-channel-top");
       top.append(
@@ -2636,6 +2640,11 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       on.checked = !!saved?.enabled;
       actions.append(test, on);
       top.append(actions);
+      if(service){
+        card.dataset.serviceId=service.id;
+        const note=element("p","ih-muted",service.url+(changed?" · 服务已变更，请重新填写配置并启用。":"")+" · "+meta.guide);
+        note.style.overflowWrap="anywhere";card.append(note);
+      }
       const fields = element("div", "ih-fields");
       meta.fields.forEach((f) => {
         const wrap = element("div", "ih-field");
@@ -2659,7 +2668,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         const values = Object.fromEntries([...fields.querySelectorAll("input")].filter(input => input.value).map(input => [input.dataset.key, input.value]));
         const status = element("small","ih-inline-feedback"); status.setAttribute("role","status"); test.parentElement.querySelector(".ih-inline-feedback")?.remove(); test.parentElement.append(status);
         test.disabled=true; test.textContent="测试中…"; status.textContent="正在发送测试通知…";
-        try { const result=await request(`/api/v1/notifications/${type}/test`,{method:"POST",body:JSON.stringify({config:values})}); status.textContent=result.message||"测试请求已接受。"; status.className="ih-inline-feedback success"; }
+        try { const result=await request(`/api/v1/notifications/${type}/test`,{method:"POST",body:JSON.stringify({config:values,serviceId:card.dataset.serviceId})}); status.textContent=result.message||"测试请求已接受。"; status.className="ih-inline-feedback success"; }
         catch(error) { status.textContent=error.message; status.className="ih-inline-feedback error"; }
         finally { test.disabled=false; test.textContent="测试"; if(test.isConnected)loadNotificationHistory(1); }
       };
@@ -2701,7 +2710,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       list.append(card);
     });
     if (currentUser?.role !== "owner") {
-      const note = element("p", "ih-section-copy", "仅 Owner（宿主机运营者）可配置 SMTP、通用 Webhook 与自定义 Bark 服务地址；成员和管理员仅可使用官方推送服务。");
+      const note = element("p", "ih-section-copy", "仅 Owner（宿主机运营者）可配置 SMTP、通用 Webhook 与自定义 Bark 服务地址；成员和管理员可使用官方推送服务及站点已配置的 ntfy、Gotify。");
       list.prepend(note);
     }
     document.getElementById("ih-share-days").value = config.shareLinkDays || 30;
@@ -2713,6 +2722,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       type: card.dataset.type,
       enabled: card.querySelector(".ih-channel-top input").checked,
       disclosure:card.querySelector(".ih-disclosure").value||"private",
+      serviceId:card.dataset.serviceId,
       config: Object.fromEntries(
         [...card.querySelectorAll(".ih-field input")]
           .filter((x) => x.value)
@@ -2796,6 +2806,30 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       }
     };
     return wrap;
+  }
+  function pushSettings(){
+    const box=element("section","ih-card"),url="/api/v1/system/push-services";
+    box.id="ih-push-services";
+    box.innerHTML='<h2>ntfy 与 Gotify 推送服务</h2><p>仅填可信的公网 HTTPS 服务根地址，可带路径前缀。仅支持 443 端口和公网 IPv4。地址会展示给全站成员，请勿填写令牌。留空停用。</p><label class="ih-field-label">ntfy 服务地址<input type="url" name="ntfy" placeholder="https://ntfy.example.org" disabled></label><label class="ih-field-label">Gotify 服务地址<input type="url" name="gotify" placeholder="https://push.example.org" disabled></label><button class="ih-button" disabled>保存推送服务</button><p role="status"></p>';
+    const button=box.querySelector("button"),fields=Array.from(box.querySelectorAll("input")),status=box.querySelector("[role=status]");
+    let revision;
+    async function run(save){
+      if(save&&!confirm("变更地址会暂停对应渠道。所有用户需重新填写该渠道的配置并启用，确认继续？"))return;
+      button.disabled=true;fields.forEach(x=>x.disabled=true);
+      try{
+        const input=Object.fromEntries(fields.map(x=>[x.name,x.value.trim()]));
+        const data=await request(url,save?{method:"PUT",body:JSON.stringify({...input,revision})}:{});
+        if(!box.isConnected)return;
+        revision=data.revision;
+        fields.forEach(x=>x.value=data[x.name].url);
+        status.textContent=save?"已保存。请到通知渠道完成配置。":"";
+        if(save)load();
+      }catch(e){status.textContent=e.message;}
+      finally{button.disabled=revision===undefined;fields.forEach(x=>x.disabled=button.disabled);}
+    }
+    button.onclick=()=>run(true);
+    run(false);
+    return box;
   }
   function imapSettings(){
     const box=element("section","ih-card");
