@@ -26,6 +26,34 @@ function readSiteName(auth) {
   return auth.setting('branding_site_name', DEFAULT_SITE_NAME) || DEFAULT_SITE_NAME;
 }
 function registerBrandingRoutes(app, auth) {
+  const helpPath="/api/v1/site-help";
+  const readHelp=()=>JSON.parse(auth.setting("site_help_v1",'{"revision":0,"member":"","owner":""}'));
+  app.get(helpPath,(req,res)=>{
+    if(!req.user)return res.sendStatus(401);
+    const data=readHelp();
+    res.set("Cache-Control","private, no-store").json(req.user.role==="owner"?data:{member:data.member});
+  });
+  app.put(helpPath,(req,res)=>{
+    if(req.user?.role!=="owner")return res.status(403).json({message:"仅 Owner 可以修改帮助"});
+    const {revision,member,owner}=req.body||{};
+    if(!Number.isSafeInteger(revision)||[member,owner].some(text=>typeof text!=="string"||text.length>4000||/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(text)))
+      return res.status(400).json({message:"每份说明最多 4000 个字符，请移除控制字符"});
+    const next={revision:revision+1,member:member.trim(),owner:owner.trim()};
+    auth.db.exec("BEGIN IMMEDIATE");
+    try {
+      if(readHelp().revision!==revision){
+        auth.db.exec("ROLLBACK");
+        return res.status(409).json({message:"说明已更新，请先复制草稿，再重新加载核对"});
+      }
+      auth.setSetting("site_help_v1",JSON.stringify(next));
+      auth.audit(req.user,"instance.help.updated","instance",null,{revision:next.revision,hasMember:!!next.member,hasOwner:!!next.owner});
+      auth.db.exec("COMMIT");
+    } catch {
+      auth.db.exec("ROLLBACK");
+      return res.status(500).json({message:"帮助保存失败，请重新加载核对"});
+    }
+    res.set("Cache-Control","no-store").json(next);
+  });
   const readNotice = () => JSON.parse(auth.setting("site_notice",'{"revision":0,"text":""}'));
   app.get("/api/v1/notice",(req,res)=>{
     res.set("Cache-Control","no-store").json(readNotice());
