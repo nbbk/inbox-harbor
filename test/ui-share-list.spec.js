@@ -10,6 +10,8 @@ test('profile renders share subjects, dates, states and only active revoke actio
     { id: 'revoked', mailSubject: 'Revoked subject', expiresAt: future, revokedAt: revoked },
     { id: 'unknown', mailSubject: 'Unknown date', expiresAt: null, revokedAt: null },
   ];
+  links.push({id:'server-active',mailSubject:'Clock skew',expiresAt:'2020-01-01T00:00:00.000Z',revokedAt:null});
+  links.push({id:'used',mailSubject:'Used once',expiresAt:future,revokedAt:null,access_count:1,max_accesses:1});
   const mutations = [];
   await page.route('**/api/**', async route => {
     const request = route.request();
@@ -24,7 +26,7 @@ test('profile renders share subjects, dates, states and only active revoke actio
       '/api/auth/branding': { siteName: 'InboxHarbor', logoDataUrl: '' },
       '/api/accounts': { accounts: [] },
       '/api/mails': { mails: [], pagination: { page: 1, pageSize: 50, total: 0, totalPages: 0 }, facets: {} },
-      '/api/share-links': { links },
+      '/api/share-links': { links,serverTime:Date.parse('2019-01-01T00:00:00Z') },
       '/api/v1/notifications': { catalog: {}, configuration: { channels: [] } },
       '/api/v1/notifications/deliveries': { deliveries: [], total: 0 },
       '/api/v1/connectors/status': { connectors: {} },
@@ -34,7 +36,11 @@ test('profile renders share subjects, dates, states and only active revoke actio
   await page.goto('/');
   await page.locator('.ih-side [data-page=profile]').click();
   const shares = page.locator('#ih-shares');
-  await expect(shares.locator('.ih-simple-row')).toHaveCount(4);
+  await expect(shares.locator('.ih-simple-row')).toHaveCount(6);
+  await expect(shares.locator('.ih-simple-row').nth(4)).toContainText('有效');
+  await expect(shares.getByRole('button',{name:'撤销'}).nth(4)).toBeEnabled();
+  await expect(shares.locator('.ih-simple-row').nth(5)).toContainText('次数已用完');
+  await expect(shares.getByRole('button',{name:'撤销'}).nth(5)).toBeDisabled();
   await expect(shares.locator('.ih-simple-row').nth(0)).toContainText(`Active subject · ${new Date(future).toLocaleString('zh-CN')} · 有效`);
   await expect(shares.locator('.ih-simple-row').nth(1)).toContainText(`Expired subject · ${new Date(past).toLocaleString('zh-CN')} · 已过期`);
   await expect(shares.locator('.ih-simple-row').nth(2)).toContainText('Revoked subject');
