@@ -399,3 +399,60 @@ test('disabling a user during the first delivery prevents the next share and pus
   assert.deepEqual(sent,[first.id]);
   assert.equal(__storage.db.prepare('SELECT count(*) n FROM share_links').get().n,0);
 }));
+
+test('Owner controls push service destinations and rotation invalidates prior tokens',()=>withHttp(async({base,__storage,__auth})=>{
+  const path='/api/v1/notifications',url='/api/v1/system/push-services';
+  user(__storage,'root','owner');user(__storage,'alice');
+  const owner=sessionCookie(__auth,'root','owner'),member=sessionCookie(__auth,'alice');
+  const input={revision:0,ntfy:'https://ntfy.example.org',gotify:'https://push.example.org'};
+  assert.equal((await api(base,member,url,'PUT',input)).response.status,403);
+  const initial=await api(base,owner,url,'PUT',input);
+  assert.equal(initial.response.status,200);
+  const channels=['ntfy','gotify'].map(type=>({type,serviceId:initial.body[type].id,enabled:true,config:{token:'private-'+type,...(type==='ntfy'?{topic:'my-topic'}:{})}}));
+  const save=items=>api(base,member,path,'PUT',{channels:items});
+  const saved=await save(channels);
+  assert.equal(saved.response.status,200);
+  const info=(await api(base,member,path)).body;
+  for(const c of channels){
+    const row=info.configuration.channels.find(x=>x.type===c.type);
+    assert.equal(row.disclosure,'private');
+    assert.equal(row.configured.token,true);
+    assert.ok(!JSON.stringify([saved.body,info]).includes(c.config.token));
+  }
+  assert.equal((await save([{...channels[0],config:{serverUrl:'https://other.example.org'}}])).response.status,400);
+  const edited=await save(channels.map(c=>({...c,config:{}})));
+  assert.equal(edited.response.status,200);
+  const next=await api(base,owner,url,'PUT',{...input,revision:1,gotify:'https://different.example.org'});
+  assert.equal(next.response.status,200);
+  assert.equal(next.body.ntfy.id,initial.body.ntfy.id);
+  assert.notEqual(next.body.gotify.id,initial.body.gotify.id);
+  assert.equal((await save(channels)).response.status,400);
+  const old=new UserRepository(__storage,'alice').list('channels').find(c=>c.type==='gotify');
+  assert.throws(()=>require('../push-services').resolve(__auth,old.payload));
+  assert.equal((await save([{...channels[1],serviceId:next.body.gotify.id,config:{}}])).response.status,400);
+  assert.equal((await save([{...channels[1],serviceId:next.body.gotify.id,config:{token:'replacement'}}])).response.status,200);
+}));
+
+test('blank push cards do not block a full-quota user from disabling an existing channel',()=>withHttp(async({base,__storage,__auth})=>{
+  user(__storage,'alice');
+  const repo=new UserRepository(__storage,'alice');
+  const id=repo.insert('channels',{type:'telegram',enabled:true,disclosure:'summary',config:{token:'token',chatId:'1'}},{type:'telegram'});
+  __storage.db.prepare('INSERT INTO quotas(user_id,notification_limit) VALUES(?,?)').run('alice',1);
+  __auth.setSetting('push_services_v1',JSON.stringify({revision:1,ntfy:{id:'n',url:'https://push.example.org'},gotify:{id:'g',url:''}}));
+  const cookie=sessionCookie(__auth,'alice');
+  const save=channel=>api(base,cookie,'/api/v1/notifications','PUT',{channels:[{id,type:'telegram',enabled:false,disclosure:'private'},channel]});
+  const empty={type:'ntfy',enabled:false,serviceId:'n',config:{}};
+  assert.equal((await save(empty)).response.status,200);
+  assert.equal(repo.list('channels').length,1);
+  assert.equal(repo.get('channels',id).payload.enabled,false);
+  assert.equal(repo.get('channels',id).payload.disclosure,'private');
+  assert.equal((await save({...empty,enabled:true,config:{topic:'test'}})).response.status,400);
+  const push=require('../push-services');
+  const bound=push.resolve(__auth,{...empty,enabled:true,config:{topic:'test'}});
+  let connected=false;
+  await assert.rejects(push.publish(bound,{title:'test',content:'test'},async()=>{
+    __auth.setSetting('push_services_v1',JSON.stringify({ntfy:{id:'next',url:''}}));
+    return ['8.8.8.8'];
+  },()=>{connected=true;}),/服务已变更/);
+  assert.equal(connected,false);
+}));

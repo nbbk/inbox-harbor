@@ -116,6 +116,8 @@ app.use(express.static(path.join(__dirname, "public")));
 const DATA_FILE = path.join(DATA_DIR, "data.json");
 const storage = new Storage(DATA_DIR);
 authService = new AuthService(storage);
+const pushServices=require('./push-services');
+pushServices.register(app,authService);
 const features=require("./features").registerFeatures(app,authService);
 registerBrandingRoutes(app, authService);
 require("./version-check").registerVersion(app,storage);
@@ -219,6 +221,9 @@ let gData = {
 };
 
 function parseDeliveryStatus(value) { try { const parsed = JSON.parse(value || '{}'); return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}; } catch { return {}; } }
+function availablePushChannel(channel){
+  return !pushServices.supports(channel.type)||pushServices.read(authService)[channel.type].id===channel.serviceId;
+}
 function notificationPolicyKey(userId) { return `user:${userId}:notificationPolicy`; }
 function readTenantNotificationPolicy(userId, tenant) {
   const row = storage.db.prepare('SELECT value FROM instance_settings WHERE key=?').get(notificationPolicyKey(userId));
@@ -359,6 +364,7 @@ async function pushTenantNotifications(events, deps = {}) {
       ? tenant.channels.filter((channel) => channel.enabled && channel.id === directChannelId)
       : tenant.channels.filter((channel) => matchedIds.has(channel.id));
     for (const channel of candidates) {
+      if(!availablePushChannel(channel))continue;
       if(!features.enabled("notifications"))return;
       const user=storage.db.prepare('SELECT id,role FROM users WHERE id=? AND enabled=1').get(userId);
       if(!user)break;
@@ -390,7 +396,7 @@ async function pushTenantNotifications(events, deps = {}) {
           // Earlier channels may have awaited network I/O. Resolve consent again.
           const row=tenant.repo.get('channels',channel.id);
           if(!row?.payload?.enabled||row.type!==channel.type)throw Error('Channel unavailable');
-          const current={...row.payload,id:row.id,type:row.type};
+          const current=pushServices.resolve(authService,{...row.payload,id:row.id,type:row.type});
           const {disclosure,notificationInput}=require('./notifications');
           validateChannelPolicy(current,user.role);
           const share=disclosure(current)==='link'&&features.enabled("sharing")&&
@@ -1859,7 +1865,7 @@ app.post("/api/v1/notification-rules/preview",(req,res)=>{
   if(!req.user)return res.status(401).end();
   const repo=new UserRepository(storage,req.user.id);
   const accounts=new Set(repo.list("accounts").map(row=>row.id));
-  const channels=repo.list("channels").map(row=>({id:row.id,enabled:row.payload.enabled}));
+  const channels=repo.list("channels").map(row=>({id:row.id,enabled:row.payload.enabled&&availablePushChannel({...row.payload,type:row.type})}));
   const {policy:input,sample,mailId,at}=req.body||{};
   let policy;
   try{
@@ -1911,6 +1917,7 @@ app.get("/api/v1/notifications", (req, res) => {
   res.json({
     success: true,
     catalog: CHANNELS,
+    pushServices:pushServices.read(authService),
     configuration: publicConfig({ includeFullBody: true, shareLinkDays, channels: tenant.channels }),
   });
 });
@@ -2024,27 +2031,32 @@ app.put("/api/v1/notifications", (req, res) => {
     const tenant = loadTenantState(storage, req.user.id);
     const incoming = Array.isArray(req.body.channels) ? req.body.channels : [];
     const previous = tenant.channels;
-    const channels = incoming.map((channel, index) => {
+    const channels = incoming.filter(c=>c.id||c.enabled||Object.keys(c.config||{}).length).map((channel, index) => {
       if (!Object.hasOwn(CHANNELS, channel.type))
         throw new Error(`未知通知渠道: ${channel.type}`);
       const old = previous.find(
         (item) => item.id === channel.id || item.type === channel.type,
       );
+      if(old&&old.type!==channel.type)throw Error('渠道类型已变更');
       const disclosure=channel.disclosure??'private';
       if(!['private','summary','link'].includes(disclosure))throw Error('通知内容选项无效');
       if(disclosure!=='private'&&channel.confirmDisclosure!==true)throw Error('请确认向该渠道公开邮件信息');
+      const bound=pushServices.supports(channel.type)?pushServices.bind(authService,channel,old):null;
       return validateChannelPolicy({
+        ...(bound?{serviceId:bound.serviceId}:{}),
         disclosure,
         id: old?.id || channel.id || `${channel.type}_${Date.now()}_${index}`,
         type: channel.type,
         enabled: channel.enabled === true,
-        config: { ...(old?.config || {}), ...(channel.config || {}) },
+        config: bound?bound.config:{ ...(old?.config || {}), ...(channel.config || {}) },
       }, req.user.role);
     });
     const shareLinkDays = Math.min(365, Math.max(1, Number(req.body.shareLinkDays) || 30));
+    // Keep service-bound rows when an older client or disabled service hides the card.
+    for(const old of previous)if(pushServices.supports(old.type)&&!channels.some(c=>c.type===old.type))channels.push(old);
     const quota = storage.db.prepare('SELECT notification_limit FROM quotas WHERE user_id=?').get(req.user.id)?.notification_limit;
-    const additions = channels.filter((channel) => !previous.some((old) => old.id === channel.id)).length;
-    if (Number.isInteger(quota) && quota >= 0 && previous.length + additions > quota) throw new Error('已达到当前账户配额');
+    const used=rows=>rows.filter(c=>!pushServices.supports(c.type)||availablePushChannel(c)&&(c.enabled||Object.keys(c.config||{}).length)).length;
+    if (Number.isInteger(quota) && quota >= 0 && used(channels)>Math.max(quota,used(previous))) throw new Error('已达到当前账户配额');
     storage.db.exec('BEGIN IMMEDIATE');
     try{
     for (const channel of channels) { const old = previous.find((item) => item.id === channel.id); if (old) tenant.repo.update('channels', old.id, channel, { type: channel.type }); else channel.id = tenant.repo.insert('channels', channel, { type: channel.type }); }
@@ -2074,7 +2086,10 @@ app.post("/api/v1/notifications/:type/test", async (req, res) => {
     config: { ...(saved?.config || {}), ...(req.body.config || {}) },
   };
   try {
-    const validatedChannel = validateChannelPolicy(channel, req.user.role);
+    const candidate=pushServices.supports(type)?pushServices.resolve(authService,pushServices.bind(authService,{
+      type,enabled:true,serviceId:req.body.serviceId,config:req.body.config
+    },saved)):channel;
+    const validatedChannel = validateChannelPolicy(candidate, req.user.role);
     await send(
       validatedChannel,
       messageFor({
