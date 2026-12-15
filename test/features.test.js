@@ -15,6 +15,13 @@ test('Owner features protect direct requests, notifications and existing share U
     assert.equal(res.status,status,method+' '+route);
     if(status===200)return res.json();
   }
+  const upgrade='/api/v1/system/upgrade';
+  await call('','GET',upgrade,undefined,401);
+  await call('','POST',upgrade,{},401);
+  assert.equal((await call(mine,'GET',upgrade)).phase,'disabled');
+  await call(mine,'POST',upgrade,{},409);
+  const cross=await fetch(base+upgrade,{method:'POST',headers:{cookie:mine,origin:'https://other.example.org',connection:'close','content-type':'application/json'},body:'{}'});
+  assert.equal(cross.status,403);
   const {values,revision}=await call(mine);
   const off=Object.fromEntries(Object.keys(values).map(k=>[k,false]));
   const body={values:off,revision};let member;
@@ -22,6 +29,8 @@ test('Owner features protect direct requests, notifications and existing share U
     const email=role+'@example.com';
     await __auth.acceptInvitation(__auth.createInvitation(owner,email,role),email,pass);
     const cookie=session(__auth.db.prepare('SELECT * FROM users WHERE email=?').get(email));
+    await call(cookie,'GET',upgrade,undefined,403);
+    await call(cookie,'POST',upgrade,{},403);
     if(role==='user')member=cookie;
     await call(cookie,'GET',url,undefined,403);
     await call(cookie,'PUT',url,body,403);
