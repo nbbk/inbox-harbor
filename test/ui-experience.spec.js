@@ -773,3 +773,30 @@ test('trash supports undo and explicit restore without provider writes',async({p
   await expect(page.locator('#ih-mail-reader h2')).toHaveText(mail.subject);
   expect(calls).toEqual(['move','restore','move','restore']);
 });
+
+test('schedule explicitly instead of sending immediately',async({page})=>{
+  await unlock(page);
+  await mockMailExperience(page);
+  const accounts=[{id:'account-a',username:'a@example.com',provider:'imap',status:'active',readEnabled:true,sendEnabled:true}];
+  await page.route('**/api/accounts',r=>r.fulfill({json:{accounts}}));
+  const scheduled=[],sent=[];
+  await page.route('**/api/mails/send',r=>{sent.push(1);return r.fulfill({json:{}});});
+  await page.route('**/api/v1/outbox',r=>{
+    scheduled.push(r.request().postDataJSON());
+    return r.fulfill({json:{id:'queued',message:'已预约'}});
+  });
+  await page.reload();
+  await page.locator('#ih-compose').click();
+  const dialog=page.locator('.ih-compose-dialog[open]');
+  await dialog.locator('select[name=accountId]').selectOption('account-a');
+  for(const [key,value] of Object.entries({to:'demo@example.org',subject:'Hello',body:'Test'}))
+    await dialog.locator('[name='+key+']').fill(value);
+  const date=await page.evaluate(()=>{const d=new Date(Date.now()+3600000);return new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,16);});
+  await dialog.locator('[type=datetime-local]').fill(date);
+  page.on('dialog',d=>d.accept());
+  await dialog.getByRole('button',{name:'预约发送'}).click();
+  await expect(dialog).toHaveCount(0);
+  expect(scheduled).toHaveLength(1);
+  expect(scheduled[0]).toMatchObject({confirm:true,to:'demo@example.org',due:expect.any(Number)});
+  expect(sent).toHaveLength(0);
+});
