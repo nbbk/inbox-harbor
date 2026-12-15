@@ -983,6 +983,7 @@
     if (!currentUser) return;
     const allowed = new Set([...root.querySelectorAll("[data-page]")].map(button => button.dataset.page));
     if (!allowed.has(page)) page = "overview";
+    if(page==="profile")root.querySelector("#ih-session-devices").dispatchEvent(new Event("refresh-devices"));
     if(page==="guide")refreshGuide();
     if(page==="workbench")root.querySelector("#ih-workbench").dispatchEvent(new Event("open-board"));
     if(page!=="overview")rememberReading();
@@ -2460,12 +2461,68 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     } catch(error) { if(sequence===historySequence&&epoch===sessionEpoch)box.textContent="通知历史暂时不可用："+error.message; }
     finally { if(sequence===historySequence&&refresh?.isConnected)refresh.disabled=false; }
   }
+  function devicePanel(){
+    const panel=element("section","ih-card");
+    panel.id="ih-session-devices";
+    const status=element("p","ih-muted");
+    status.setAttribute("role","status");
+    const refresh=element("button","ih-button ih-button-quiet","刷新登录记录");
+    const others=element("button","ih-button ih-button-quiet","退出其他设备");
+    const controls=element("div","ih-board-row");
+    const list=element("div","ih-simple-list");
+    controls.append(refresh,others);
+    panel.append(element("h2","","登录设备"),element("p","ih-section-copy","每行代表一次有效登录。设备名称由浏览器报告，仅供参考。最近访问包含后台刷新。退出本站不会取消邮箱授权。"),controls,status,list);
+    const path="/api/auth/sessions";
+    function renderSessions(rows){
+      list.replaceChildren();
+      for(const row of rows){
+        const item=element("div","ih-simple-row");
+        const info=element("div");
+        info.style.cssText="min-width:0;overflow-wrap:anywhere";
+        const time=value=>new Date(value).toLocaleString();
+        info.append(element("strong","",row.device+(row.current?" · 当前登录":"")),
+          element("p","ih-muted","登录于 "+time(row.createdAt)+" · 最近访问 "+time(row.lastSeenAt)+" · 到期 "+time(row.expiresAt)));
+        item.append(info);
+        if(!row.current){
+          const revoke=element("button","ih-button ih-button-quiet","退出此登录");
+          revoke.onclick=()=>update(row.id,"确定退出 "+row.device+" 于 "+time(row.createdAt)+" 建立的登录？");
+          item.append(revoke);
+        }
+        list.append(item);
+      }
+      others.disabled=!rows.some(row=>!row.current);
+    }
+    async function update(id,message){
+      if(refresh.disabled||!panel.isConnected||id&&!confirm(message))return;
+      refresh.disabled=others.disabled=true;
+      list.replaceChildren();
+      status.textContent=id?"正在撤销…":"正在读取登录记录…";
+      let result="";
+      try{
+        if(id){
+          const data=await request(path+"/"+encodeURIComponent(id),{method:"DELETE"});
+          result="已退出 "+data.count+" 个登录。";
+        }
+        const data=await request(path,{cache:"no-store"});
+        if(!panel.isConnected)return;
+        if(!Array.isArray(data.sessions))throw Error("登录记录暂不可用");
+        renderSessions(data.sessions);
+        status.textContent=result+"当前有效登录 "+data.sessions.length+" 个";
+      }catch(error){status.textContent=result+(error.message||"请刷新登录记录重试");}
+      finally{refresh.disabled=false;}
+    }
+    refresh.onclick=()=>update();
+    others.onclick=()=>update("others","确定退出本站其他所有登录？将保留当前登录。");
+    panel.addEventListener("refresh-devices",()=>update());
+    return panel;
+  }
   function profile() {
     const s = element("section", "ih-page"); s.id="ih-profile";
     s.innerHTML='<div class="ih-section-head"><div><h1>个人中心</h1><p class="ih-section-copy">管理你的登录安全、用量和邮件共享链接。</p></div></div><div class="ih-profile-grid"><section class="ih-card"><h2>账户信息</h2><p id="ih-profile-identity">正在读取…</p><div id="ih-profile-quota" class="ih-quota"></div><button id="ih-recovery" class="ih-button ih-button-quiet" type="button">重新生成恢复码</button></section><form id="ih-password-form" class="ih-card"><h2>修改密码</h2><label class="ih-field-label">当前密码<input name="currentPassword" type="password" required></label><label class="ih-field-label">新密码<input name="newPassword" type="password" minlength="12" required></label><div class="ih-section-actions"><button class="ih-button" type="submit">更新密码</button><button class="ih-button ih-button-quiet" type="button" id="ih-logout-all">退出全部设备</button></div></form></div><section class="ih-card"><div class="ih-section-head"><div><h2>我的共享链接</h2><p class="ih-section-copy">已撤销或过期链接不会再公开邮件内容。</p></div></div><div id="ih-shares" class="ih-simple-list"></div></section>';
     const manage=element("button","ih-button ih-button-quiet","管理签名与模板");
     manage.type="button";manage.onclick=()=>manageTemplates();
     s.querySelector("#ih-recovery").after(manage);
+    s.querySelector(".ih-profile-grid").after(devicePanel());
     if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');danger.id='ih-delete-account';danger.type='button';s.append(danger);}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});alert('密码已更新，请重新登录');lock();}catch(error){alert(error.message);}};
     s.querySelector('#ih-logout-all').onclick=async()=>{await request('/api/auth/logout-all',{method:'POST'});lock();}; return s;
   }
