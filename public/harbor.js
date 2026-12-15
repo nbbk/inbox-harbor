@@ -646,13 +646,20 @@
     input.autocomplete = "current-password"; input.setAttribute("aria-label", "密码");
     const button = element("button", "ih-button ih-auth-primary", "登录");
     button.type = "submit";
+    const otp=element("input");
+    otp.placeholder="验证器 6 位动态码";otp.inputMode="numeric";otp.autocomplete="one-time-code";otp.maxLength=6;
+    otp.setAttribute("aria-label","登录动态码");
+    email.oninput=input.oninput=()=>{otp.remove();otp.value="";otp.required=false;};
     form.append(email, input, button);
     form.onsubmit = async (e) => {
       e.preventDefault(); button.disabled = true;
       try {
-        const result = await request("/api/auth/login", {method:"POST",body:JSON.stringify({email:email.value,password:input.value})});
+        const result = await request("/api/auth/login", {method:"POST",body:JSON.stringify({email:email.value,password:input.value,...(otp.isConnected?{otp:otp.value}:{})})});
+        if(result.requiresTotp){
+          input.after(otp);otp.required=true;otp.focus();button.disabled=false;return;
+        }
         currentUser = result.user; try { localStorage.setItem("inboxharbor.active-user", currentUser.id); } catch {} restorePreferences(); render();
-      } catch (error) { alert(error.message); button.disabled = false; }
+      } catch (error) { alert(error.message); if(otp.isConnected){otp.value="";otp.focus();} button.disabled = false; }
     };
     const actions = element("div", "ih-auth-actions");
     const action = (label, handler) => {
@@ -736,7 +743,7 @@
     root.append(box); box.showModal(); copy.focus();
   }
   function renderBootstrap(){renderAuthForm("初始化收件港","用启动终端显示的本机管理口令，创建唯一 Owner。",async values=>{const created=await request("/api/auth/bootstrap",{method:"POST",headers:{Authorization:`Bearer ${values.recovery}`},body:JSON.stringify({email:values.email,password:values.password})});displayRecoveryCodes(created.user.recoveryCodes);const result=await request("/api/auth/login",{method:"POST",body:JSON.stringify({email:values.email,password:values.password})});currentUser=result.user; try { localStorage.setItem("inboxharbor.active-user", currentUser.id); } catch {} authConfig.ownerInitialized=true; restorePreferences(); render();},true);}
-  function renderRecoveryReset(){renderAuthForm("恢复访问","输入邮箱、一次性恢复码和新密码。使用后会退出所有设备。",async values=>{await request('/api/auth/recovery/reset',{method:'POST',body:JSON.stringify({email:values.email,code:values.recovery,newPassword:values.password})});alert('密码已重置，请登录');renderLock();},true);}
+  function renderRecoveryReset(){renderAuthForm("恢复访问","输入邮箱、一次性恢复码和新密码。使用后会退出所有设备并解除双重验证，请登录后重新绑定。",async values=>{await request('/api/auth/recovery/reset',{method:'POST',body:JSON.stringify({email:values.email,code:values.recovery,newPassword:values.password})});alert('密码已重置，请登录');renderLock();},true);}
   function renderRegistration(inviteToken=""){renderAuthForm(inviteToken?"接受邀请":"创建账号",inviteToken?"设置你的登录邮箱和密码。":"公开注册已由管理员开启。",async values=>{const endpoint=inviteToken?"/api/auth/invitations/accept":"/api/auth/register";const created=await request(endpoint,{method:"POST",body:JSON.stringify(inviteToken?{token:inviteToken,email:values.email,password:values.password}:{email:values.email,password:values.password})});displayRecoveryCodes(created.user.recoveryCodes);const result=await request("/api/auth/login",{method:"POST",body:JSON.stringify({email:values.email,password:values.password})});currentUser=result.user; try { localStorage.setItem("inboxharbor.active-user", currentUser.id); } catch {} restorePreferences(); render();});}
   function renderAuthForm(title,description,submit,needsRecovery=false){root.innerHTML="";const box=element("div","ih-lock"),card=element("div");card.append(brandMark(),element("h1","",title),element("p","",description));const form=element("form","ih-auth-form");const email=document.createElement("input");email.type="email";email.placeholder="邮箱地址";email.required=true;const password=document.createElement("input");password.type="password";password.placeholder="至少 12 位密码";password.minLength=12;password.required=true;form.append(email,password);let recovery;if(needsRecovery){recovery=document.createElement("input");recovery.type="password";recovery.placeholder=title==="恢复访问"?"一次性恢复码":"本机管理口令（仅首次使用）";recovery.required=true;form.append(recovery);}const button=element("button","ih-button ih-auth-primary","继续");form.append(button);form.onsubmit=async e=>{e.preventDefault();button.disabled=true;try{await submit({email:email.value,password:password.value,recovery:recovery?.value});}catch(error){alert(error.message);button.disabled=false;}};const back=element("button","ih-button ih-button-quiet","返回登录");back.type="button";back.onclick=renderLock;form.append(back);card.append(form);box.append(card);root.append(box);}
   function element(tag, cls, text) {
@@ -1011,6 +1018,7 @@
     const allowed = new Set([...root.querySelectorAll("[data-page]")].map(button => button.dataset.page));
     if (!allowed.has(page)) page = "overview";
     if(page==="profile")root.querySelector("#ih-session-devices").dispatchEvent(new Event("refresh-devices"));
+    if(page!=="profile")root.querySelector("#ih-totp")?.dispatchEvent(new Event("clear-setup"));
     if(page==="guide")refreshGuide();
     if(page==="workbench")root.querySelector("#ih-workbench").dispatchEvent(new Event("open-board"));
     if(page!=="overview")rememberReading();
@@ -2488,6 +2496,78 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     } catch(error) { if(sequence===historySequence&&epoch===sessionEpoch)box.textContent="通知历史暂时不可用："+error.message; }
     finally { if(sequence===historySequence&&refresh?.isConnected)refresh.disabled=false; }
   }
+  function totpPanel(){
+    const panel=element("section","ih-card");
+    panel.id="ih-totp";
+    const status=element("p","ih-muted");
+    status.setAttribute("role","status");
+    const manage=element("button","ih-button ih-button-quiet","查看双重验证状态");
+    const form=element("form");
+    const secret=element("p");
+    secret.style.overflowWrap="anywhere";
+    const pass=element("input");
+    pass.type="password";pass.autocomplete="current-password";pass.required=true;
+    pass.setAttribute("aria-label","双重验证当前密码");
+    pass.placeholder="本站当前密码";
+    const otp=element("input");
+    otp.inputMode="numeric";otp.autocomplete="one-time-code";otp.maxLength=6;
+    otp.placeholder="6 位动态码";otp.setAttribute("aria-label","验证器动态码");
+    const submit=element("button","ih-button");
+    submit.type="submit";
+    const cancel=element("button","ih-button ih-button-quiet","取消设置");
+    cancel.type="button";
+    const row=element("div","ih-board-row");
+    row.append(pass,otp,submit,cancel);form.append(secret,row);form.hidden=true;
+    panel.append(element("h2","","双重验证"),element("p","ih-section-copy","使用验证器应用生成登录动态码。启用会换发恢复码，启用或关闭都会退出其他设备。丢失验证器可用恢复码重置密码并解除绑定。"),manage,status,form);
+    let action,timer,sequence=0;
+    function reset(){
+      sequence++;clearTimeout(timer);secret.textContent="";form.reset();form.hidden=true;
+      manage.disabled=false;manage.hidden=false;submit.disabled=false;status.textContent="";
+    }
+    panel.addEventListener("clear-setup",reset);
+    cancel.onclick=reset;
+    manage.onclick=async()=>{
+      reset();manage.disabled=true;
+      const seq=sequence;
+      try{
+        const data=await request("/api/auth/totp",{cache:"no-store"});
+        if(seq!==sequence||!panel.isConnected)return;
+        if(typeof data.enabled!=="boolean")throw Error("无法读取状态");
+        action=data.enabled?"disable":"start";
+        otp.hidden=!data.enabled;otp.required=data.enabled;
+        submit.textContent=data.enabled?"确认关闭双重验证":"获取绑定密钥";
+        status.textContent=data.enabled?"已启用。关闭需要当前密码和一组未使用的动态码。":"未启用。请准备好验证器应用。";
+        manage.hidden=true;form.hidden=false;pass.focus();
+      }catch(error){manage.disabled=false;status.textContent=error.message;}
+    };
+    form.onsubmit=async e=>{
+      e.preventDefault();if(submit.disabled)return;
+      const seq=sequence;
+      submit.disabled=true;cancel.disabled=true;
+      const body=JSON.stringify({action,currentPassword:pass.value,otp:otp.value});
+      pass.value="";otp.value="";
+      try{
+        const data=await request("/api/auth/totp",{method:"POST",body});
+        if(!panel.isConnected)return;
+        if(seq!==sequence){if(data.enabled&&data.recoveryCodes){displayRecoveryCodes(data.recoveryCodes);renderRecoveryNotice();}return;}
+        if(action==="start"){
+          action="enable";otp.hidden=false;otp.required=true;
+          secret.textContent="手动添加密钥（请勿分享）："+data.secret;
+          status.textContent="5 分钟内在验证器中选择基于时间、SHA-1、6 位、30 秒。再次输入本站密码和动态码。";
+          submit.textContent="确认启用双重验证";
+          timer=setTimeout(()=>{if(seq===sequence&&!submit.disabled){reset();status.textContent="绑定已过期，请重新开始";}},300000);
+          pass.focus();
+        }else{
+          reset();
+          status.textContent=data.enabled?"已启用。下次登录请使用下一组动态码。":"双重验证已关闭";
+          if(data.enabled){displayRecoveryCodes(data.recoveryCodes);renderRecoveryNotice();}
+          root.querySelector("#ih-session-devices")?.dispatchEvent(new Event("refresh-devices"));
+        }
+      }catch(error){if(seq===sequence)status.textContent=error.message;}
+      finally{submit.disabled=false;cancel.disabled=false;}
+    };
+    return panel;
+  }
   function devicePanel(){
     const panel=element("section","ih-card");
     panel.id="ih-session-devices";
@@ -2562,7 +2642,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       }catch(error){if(recovery.isConnected)alert(error.message);}
       finally{recovery.disabled=false;}
     };
-    s.querySelector(".ih-profile-grid").after(devicePanel());
+    s.querySelector(".ih-profile-grid").after(totpPanel(),devicePanel());
     if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');danger.id='ih-delete-account';danger.type='button';s.append(danger);danger.onclick=async()=>{const currentPassword=await confirmPassword("注销账户","将永久删除 InboxHarbor 账户及本站数据。","继续注销");if(!currentPassword)return;if(!confirm('你的 InboxHarbor 账户、本站邮件归档、通知和共享链接将被永久删除。Gmail / Microsoft 等原邮箱账户、邮件及标签不受影响。'))return;try{await request('/api/auth/me',{method:'DELETE',body:JSON.stringify({currentPassword})});lock();}catch(error){alert(error.message);}};}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});alert('密码已更新，请重新登录');lock();}catch(error){alert(error.message);}};
     s.querySelector('#ih-logout-all').onclick=async()=>{await request('/api/auth/logout-all',{method:'POST'});lock();}; return s;
   }
