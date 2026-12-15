@@ -14,6 +14,8 @@ test("mixed codes, explicit expiry, sender boundaries and non-code exclusions",(
   assert.equal(item("OTP 543210").expiresAt,null);
   assert.equal(item("OTP 543210 valid for 10 minutes. Expires in 5 minutes").expiresAt,null);
   assert.equal(item("invoice 123456"),null);
+  assert.equal(item("Security code reminder. Password: 123456"),null);
+  assert.equal(item("Your one-time password is 042357").code,"042357");
   assert.equal(describe({receivedAt,content:"OTP 123456",sender:"notify@github.com <person@example.org>"}).platform,"example.org");
   assert.equal(describe({receivedAt,direction:"sent",content:"OTP 123456"}),null);
   assert.equal(describe({receivedAt,content:"OTP 123456",sender:"a@notgithub.com"}).platform,"notgithub.com");
