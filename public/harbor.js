@@ -1778,12 +1778,12 @@
       box.replaceChildren();
       for(const link of data.links||[]){
         const row=element("div","ih-simple-row"),expiry=Date.parse(link.expiresAt);
-        const status=link.revokedAt?"已撤销":!Number.isFinite(expiry)?"状态未知":expiry<=Date.now()?"已过期":link.max_accesses&&link.access_count>=link.max_accesses?"次数已用完":"有效";
+        const status=link.revokedAt?"已撤销":!Number.isFinite(expiry)?"状态未知":expiry<=(Number.isFinite(data.serverTime)?data.serverTime:Date.now())?"已过期":link.max_accesses&&link.access_count>=link.max_accesses?"次数已用完":"有效";
         const date=Number.isFinite(expiry)?new Date(expiry).toLocaleString("zh-CN"):"有效期未知";
         const label=element("span","",(link.mailSubject||"邮件")+" · "+date+" · "+status+" · 已访问 "+(link.access_count||0)+" / "+(link.max_accesses||"不限"));
         label.style.overflowWrap="anywhere";
         const revoke=element("button","ih-button ih-button-quiet","撤销");
-        revoke.disabled=!!link.revokedAt;
+        revoke.disabled=status!=="有效";
         revoke.onclick=async()=>{
           revoke.disabled=true;
           try{await request("/api/share-links/"+encodeURIComponent(link.id)+"/revoke",{method:"POST"});refreshShares();}
