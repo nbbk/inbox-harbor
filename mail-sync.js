@@ -1,6 +1,6 @@
 const GMAIL_API_BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
 const GRAPH_MESSAGES_SELECT =
-  "id,subject,body,bodyPreview,from,replyTo,toRecipients,ccRecipients,receivedDateTime,hasAttachments,isRead,importance";
+  "id,conversationId,subject,body,bodyPreview,from,replyTo,toRecipients,ccRecipients,receivedDateTime,hasAttachments,isRead,importance";
 
 async function readJson(response, serviceName) {
   if (!response || !response.ok) {
