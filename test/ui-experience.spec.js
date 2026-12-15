@@ -126,6 +126,8 @@ test.describe("mail experience", () => {
     await page.evaluate(() => localStorage.setItem("inboxharbor.mail-preferences.other-user", JSON.stringify({ sender: "other@example.com" })));
     await page.reload();
     await expect(page.locator("#ih-mail-sender")).toHaveValue("alerts@example.com");
+    // The synthetic user has no matching real session cookie. Stub its signed-in notice, too.
+    await page.route("**/api/v1/notice",route=>route.fulfill({json:{text:"",revision:0}}));
     await page.route("**/api/auth/config",route=>route.fulfill({json:{ownerInitialized:true,allowPublicRegistration:false,user:{id:"other-user",email:"other@example.com",role:"user"}}}));
     await page.reload();
     await expect(page.locator("#ih-mail-sender")).toHaveValue("other@example.com");
