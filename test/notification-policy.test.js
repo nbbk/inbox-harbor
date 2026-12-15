@@ -432,3 +432,27 @@ test('Owner controls push service destinations and rotation invalidates prior to
   assert.equal((await save([{...channels[1],serviceId:next.body.gotify.id,config:{}}])).response.status,400);
   assert.equal((await save([{...channels[1],serviceId:next.body.gotify.id,config:{token:'replacement'}}])).response.status,200);
 }));
+
+test('blank push cards do not block a full-quota user from disabling an existing channel',()=>withHttp(async({base,__storage,__auth})=>{
+  user(__storage,'alice');
+  const repo=new UserRepository(__storage,'alice');
+  const id=repo.insert('channels',{type:'telegram',enabled:true,disclosure:'summary',config:{token:'token',chatId:'1'}},{type:'telegram'});
+  __storage.db.prepare('INSERT INTO quotas(user_id,notification_limit) VALUES(?,?)').run('alice',1);
+  __auth.setSetting('push_services_v1',JSON.stringify({revision:1,ntfy:{id:'n',url:'https://push.example.org'},gotify:{id:'g',url:''}}));
+  const cookie=sessionCookie(__auth,'alice');
+  const save=channel=>api(base,cookie,'/api/v1/notifications','PUT',{channels:[{id,type:'telegram',enabled:false,disclosure:'private'},channel]});
+  const empty={type:'ntfy',enabled:false,serviceId:'n',config:{}};
+  assert.equal((await save(empty)).response.status,200);
+  assert.equal(repo.list('channels').length,1);
+  assert.equal(repo.get('channels',id).payload.enabled,false);
+  assert.equal(repo.get('channels',id).payload.disclosure,'private');
+  assert.equal((await save({...empty,enabled:true,config:{topic:'test'}})).response.status,400);
+  const push=require('../push-services');
+  const bound=push.resolve(__auth,{...empty,enabled:true,config:{topic:'test'}});
+  let connected=false;
+  await assert.rejects(push.publish(bound,{title:'test',content:'test'},async()=>{
+    __auth.setSetting('push_services_v1',JSON.stringify({ntfy:{id:'next',url:''}}));
+    return ['8.8.8.8'];
+  },()=>{connected=true;}),/服务已变更/);
+  assert.equal(connected,false);
+}));
