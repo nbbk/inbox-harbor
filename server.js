@@ -1068,6 +1068,7 @@ async function fetchMicrosoftMails(acc, accessToken) {
         account: acc.username,
         provider: "microsoft",
         sender: cleanSender,
+        ...(item.replyTo?.length?{replyTo:item.replyTo.length===1?item.replyTo[0]?.emailAddress?.address||"":""}:{}),
         recipient: (item.toRecipients || []).map((entry) => entry.emailAddress?.address).filter(Boolean).join(", "),
         cc: (item.ccRecipients || []).map((entry) => entry.emailAddress?.address).filter(Boolean),
         subject: cleanSubject,
@@ -1168,6 +1169,7 @@ async function fetchGoogleMails(acc, accessToken, persistBootstrap) {
             const cleanBody = cleanMailText(fullPayloadBody || snippet);
 
             const cleanSubject = decodeMimeHeader(rawSubject) || "无主题";
+            const replies=headers.filter(h=>h.name.toLowerCase()==="reply-to");
             const cleanSender = decodeMimeHeader(rawFrom) || "Google System";
 
             const isSpam = labelIds.includes("SPAM");
@@ -1191,6 +1193,7 @@ async function fetchGoogleMails(acc, accessToken, persistBootstrap) {
               account: acc.username,
               provider: "google",
               sender: cleanSender,
+              ...(replies.length?{replyTo:replies.length===1?replies[0].value||"":""}:{}),
               recipient: decodeMimeHeader(rawTo),
               cc: decodeMimeHeader(rawCc).split(",").map((value) => value.trim()).filter(Boolean),
               subject: prefix + cleanSubject,
@@ -2709,6 +2712,7 @@ app.post("/api/mails/send", async (req, res) => {
       .status(403)
       .json({ success: false, message: "请先开启发信权限并重新授权该账户" });
   if (
+    typeof to!=="string"||/[\x00-\x20\x7f,;<>:"()\\]/.test(recipient)||recipient.length>254||
     !/^[^@\s\r\n]+@[^@\s\r\n]+\.[^@\s\r\n]+$/.test(recipient) ||
     !mailSubject ||
     mailSubject.length > 200 ||
