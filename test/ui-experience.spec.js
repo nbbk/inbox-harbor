@@ -1127,3 +1127,36 @@ test("Owner previews, publishes and withdraws role-specific site help",async({pa
   await expect(display).toBeEmpty();
   await expect(page.locator("#ih-guide")).toContainText("首次 Docker 手动启动");
 });
+
+test("login devices keeps the current session and confirms remote logout",async({page})=>{
+  const now=new Date().toISOString();
+  let sessions=["current","phone","second"].map(id=>({id,current:id==="current",device:id==="phone"?"Safari · iOS":"Chrome · Windows",createdAt:now,lastSeenAt:now,expiresAt:now}));
+  await page.route("**/api/auth/sessions**",route=>{
+    if(route.request().method()==="DELETE"){
+      const id=route.request().url().split("/").pop();
+      const total=sessions.length;
+      sessions=sessions.filter(s=>s.current||(id!=="others"&&id!==s.id));
+      return route.fulfill({json:{count:total-sessions.length}});
+    }
+    return route.fulfill({json:{sessions}});
+  });
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="profile"]').click();
+  const box=page.locator("#ih-session-devices");
+  const phone=box.locator(".ih-simple-row").filter({hasText:"Safari"});
+  await expect(phone).toBeVisible();
+  page.once("dialog",d=>d.dismiss());
+  await phone.getByRole("button").click();
+  await expect(phone).toBeVisible();
+  page.once("dialog",d=>d.accept());
+  await phone.getByRole("button").click();
+  await expect(box.getByRole("status")).toContainText("当前有效登录 2 个");
+  await expect(phone).toHaveCount(0);
+  await page.setViewportSize({width:390,height:844});
+  page.once("dialog",d=>d.accept());
+  await box.getByText("退出其他设备").click();
+  await expect(box.getByRole("status")).toContainText("当前有效登录 1 个");
+  await expect(box.getByText("退出其他设备")).toBeDisabled();
+  await expect(box.getByText("退出此登录")).toHaveCount(0);
+  await expect(box.getByText(/当前登录/)).toBeVisible();
+});
