@@ -1,0 +1,46 @@
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+const {diskInfo}=require("../diagnostics");
+test("Owner diagnostics enforce access and export only aggregates",async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"ih-diag-"));
+  process.env.DATA_DIR=dir;
+  process.env.INBOXHARBOR_ADMIN_TOKEN="diagnostic-test-token";
+  const {app,__auth,__storage,closeStorage}=require("../server");
+  const server=app.listen(0,"127.0.0.1");
+  await new Promise(r=>server.once("listening",r));
+  t.after(async()=>{await new Promise(r=>server.close(r));closeStorage();fs.rmSync(dir,{recursive:true,force:true});});
+  const owner=await __auth.bootstrapOwner("owner@example.org","strong test password");
+  const url="http://127.0.0.1:"+server.address().port+"/api/v1/system/diagnostics";
+  const call=user=>fetch(url,{headers:{cookie:user?"inboxharbor_session="+__auth.createSession(user):"",connection:"close"}});
+  assert.equal((await call()).status,401);
+  for(const role of ["user","admin"]){
+    const email=role+"@example.org";
+    await __auth.acceptInvitation(__auth.createInvitation(owner,email,role),email,"strong test password");
+    const user=__auth.db.prepare("SELECT * FROM users WHERE email=?").get(email);
+    assert.equal((await call(user)).status,403);
+  }
+  const now=new Date().toISOString();
+  const insert=__storage.db.prepare("INSERT INTO notification_deliveries VALUES (?,?,NULL,NULL,?,?)");
+  for(const [i,status] of ["sent","legacy-secret",JSON.stringify({state:"failed",hint:"hidden-address"}),JSON.stringify({kind:"test",state:"failed"})].entries())insert.run("d"+i,owner.id,status,now);
+  fs.mkdirSync(path.join(dir,"migration-backup-2026-private"));
+  const [res,other]=await Promise.all([call(owner),call(owner)]);
+  assert.equal(res.status,200);
+  assert.match(res.headers.get("cache-control"),/no-store/);
+  const {report}=await res.json();
+  assert.deepEqual((await other.json()).report,report);
+  assert.equal(report.data.users,3);
+  assert.equal(report.data.activeUsers,3);
+  assert.equal(report.data.deliveries.failed,1);
+  assert.equal(report.data.deliveries.tests,1);
+  assert.equal(report.data.deliveries.delivered,1);
+  assert.equal(report.data.deliveries.unknown,1);
+  assert.ok(report.warnings.includes("delivery"));
+  assert.ok(report.disk.database>0);
+  assert.ok(report.disk.snapshots>=1);
+  assert.ok(report.runtime.rss>0);
+  assert.doesNotMatch(JSON.stringify(report),/example.org|hidden-address|legacy-secret|ih-diag-|diagnostic-test-token|2026-private/);
+  const absent=await diskInfo({dbPath:path.join(dir,"absent","missing.db")});
+  assert.equal(absent.free,null);
+  assert.equal(absent.database,null);
+});
