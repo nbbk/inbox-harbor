@@ -19,7 +19,8 @@ function compareVersions(a,b){
   if(!x||!y)return null;
   return Math.sign((x[1]-y[1])||(x[2]-y[2])||(x[3]-y[3]));
 }
-async function checkRelease({version,revision,fetchImpl=fetch}){
+const trust=require("./release-manifest");
+async function checkRelease({version,revision,fetchImpl=fetch,publicKey,schema}){
   const signal=AbortSignal.timeout(8500);
   async function read(path){
     const response=await fetchImpl("https://api.github.com/repos/nbbk/inbox-harbor/"+path,{
@@ -37,14 +38,15 @@ async function checkRelease({version,revision,fetchImpl=fetch}){
       .sort((a,b)=>compareVersions(b.tag_name,a.tag_name))[0];
     if(!release)return {state:"unknown"};
     const tag=release.tag_name;
-    const info={tag,notes:typeof release.body==="string"?release.body.slice(0,4000):"",
+    const info={tag,notes:typeof release.body==="string"?release.body.split(/\r?\n/).filter(line=>!line.startsWith(trust.prefix)).join("\n").trim().slice(0,4000):"",
       publishedAt:typeof release.published_at==="string"&&Number.isFinite(Date.parse(release.published_at))?Date.parse(release.published_at):null};
     try{
       const {sha}=await read("commits/refs%2Ftags%2F"+tag);
       if(!valid(sha))throw Error();
       const diff=compareVersions(tag,version);
       const state=revision===sha?"current":diff===1?"newer":diff===-1?"older":"different";
-      return {...info,state,sha};
+      const signature=trust.assess(trust.verify({body:release.body,tag,revision:sha,publicKey}),{schema,version});
+      return {...info,state,sha,signature};
     }catch{return {...info,state:"unresolved"};}
   }catch{return {state:"unavailable"};}
 }
@@ -76,7 +78,7 @@ function registerVersion(app,storage) {
     }
     if(req.query.check==="release"){
       if(!releaseCache||Date.now()-releaseCache.checkedAt>=60000){
-        releasePending??=checkRelease(info).then(result=>{
+        releasePending??=checkRelease({...info,publicKey:process.env.INBOXHARBOR_RELEASE_PUBLIC_KEY,schema:storage?.db.prepare("SELECT max(version) AS version FROM schema_migrations").get().version}).then(result=>{
           releaseCache={...result,checkedAt:Date.now()};releasePending=null;
         });
         await releasePending;
