@@ -193,3 +193,54 @@ test("Owner version card checks only on demand and handles offline upstream", as
   await expect(panel).toContainText("无法获取版本");
   expect(checks).toBe(1);
 });
+
+for (const mode of ["success","failed","wrong-user","expired","paused","search"]) {
+  test("first sync after authorization: " + mode, async ({page}) => {
+    await unlock(page);
+    await mockMailExperience(page);
+    await expect(page.locator(".ih-mail-row").first()).toBeVisible();
+    const calls = [];
+    if(mode==="paused") await page.route("**/api/accounts", route=>route.fulfill({json:{accounts:[{
+      id:"account-a",provider:"google",username:"a@example.com",status:"active",readEnabled:true,syncEnabled:false
+    }]}}));
+    let release;
+    const wait = new Promise(resolve=>{release=resolve;});
+    await page.route("**/api/accounts/fetch-mail",async route=>{
+      if(mode==="search") await wait;
+      calls.push([route.request().method(),route.request().postDataJSON()]);
+      return route.fulfill({json:{success:true,results:[{accountId:"account-a",ok:["success","search"].includes(mode),newMailCount:0,archivedCount:1,health:{hint:"请重新授权"}}]}});
+    });
+    await page.evaluate(async mode=>{
+      const {user}=await fetch("/api/auth/config").then(r=>r.json());
+      localStorage.setItem("inboxharbor.mail-preferences."+user.id,JSON.stringify({sender:"old@example.com",query:"old",category:"已发送",unread:"true"}));
+      sessionStorage.setItem("inboxharbor.active-page."+user.id,"accounts");
+      sessionStorage.setItem("ih-authorized",JSON.stringify({userId:mode==="wrong-user"?"wrong":user.id,accountId:"account-a",at:Date.now()-(mode==="expired"?180000:0)}));
+    },mode);
+    await page.reload();
+    const panel=page.locator("#ih-first-sync");
+    if(mode==="wrong-user"||mode==="expired"){
+      await expect(page.locator("#ih-mail-sender")).toHaveValue("old@example.com");
+      await expect(panel).toHaveCount(0);
+      expect(calls).toHaveLength(0);
+      return;
+    }
+    await expect(panel).toBeVisible();
+    if(mode==="search") {
+      const query = r => new URL(r.url()).searchParams.get("q")==="invoice";
+      const initial=page.waitForResponse(query);
+      await page.locator("#ih-mail-search").fill("invoice");
+      await initial;
+      const refreshed=page.waitForRequest(query);
+      release();
+      await refreshed;
+    }
+    await expect(panel).toContainText(["success","search"].includes(mode)?"新增 1 封":mode==="paused"?"同步已关闭":"请重新授权");
+    await expect(page.locator("#ih-mail-account")).toHaveValue("a@example.com");
+    await expect(page.locator("#ih-mail-sender")).toHaveValue("");
+    expect(await page.evaluate(()=>sessionStorage.getItem("ih-authorized"))).toBeNull();
+    await page.reload();
+    await expect(page.locator(".ih-mail-row").first()).toBeVisible();
+    await expect(panel).toHaveCount(0);
+    expect(calls).toEqual(mode==="paused"?[]:[["POST",{ids:["account-a"]}]]);
+  });
+}
