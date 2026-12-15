@@ -96,6 +96,10 @@ app.use("/api", (req, res, next) => {
   // The emergency token is deliberately not a normal-business credential.
   if(req.path.startsWith('/v1/recovery/')&&supplied&&left.length===right.length&&crypto.timingSafeEqual(left,right))return next();
   const session=authService?.session(readSessionToken(req));
+  // This optional assertion can only narrow access. Authentication always uses the cookie.
+  const expected=req.get('X-InboxHarbor-User');
+  if(session&&expected!==undefined&&expected!==session.id)
+    return res.status(401).json({success:false,sessionChanged:true,message:'登录账号已切换，请重新登录'});
   if(session){req.user=session;return next();}
   res.status(401).json({ success: false, message: "请输入本机访问口令" });
 });
