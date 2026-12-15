@@ -200,7 +200,7 @@
     panel.id="ih-features";
     const options=[
       ["google","新增 Google OAuth 邮箱"],["microsoft","新增 Microsoft OAuth 邮箱"],["imap","新增及完成 IMAP 连接"],
-      ["csvImport","CSV 导入"],["sending","邮箱发信及测试发送"],["notifications","通知推送、测试和重试"],
+      ["downloads","附件下载"],["csvImport","CSV 导入"],["sending","邮箱发信及测试发送"],["notifications","通知推送、测试和重试"],
       ["sharing","公开邮件分享"],["invitations","创建及接受邀请"],["selfDelete","普通用户自助注销"]
     ];
     panel.innerHTML=`<h2>全站功能开关</h2><p class="ih-muted">默认全部开启。保存后服务端立即执行，其他已打开的页面刷新后更新入口。已开始的请求可能继续完成。公开注册在上方单独管理。</p>
@@ -1344,8 +1344,48 @@
       attachments.append(element("b", "", "附件"));
       for (const item of mail.attachments || [])
         attachments.append(element("span", "", `${item.name} · ${Math.ceil((item.size || 0) / 1024)} KB`));
-      if (!(mail.attachments || []).length)
-        attachments.append(element("span", "", "此邮件包含附件，当前版本仅展示附件信息。"));
+      const info=element("span","ih-muted",featureOn("downloads")?"按需从原邮箱读取，单个文件最多 8 MiB。请确认来源后再打开。":"站点已暂停附件下载");
+      attachments.append(info);
+      if(featureOn("downloads")){
+        const url="/api/mails/"+encodeURIComponent(mail.id)+"/attachments";
+        const list=element("div"),load=element("button","ih-button ih-button-quiet","读取附件");
+        attachments.append(load,list);
+        load.onclick=async()=>{
+          load.disabled=true;
+          list.replaceChildren();
+          info.textContent="正在读取原邮箱…";
+          try{
+            const {items}=await request(url);
+            info.textContent=items.length?"请确认来源后再打开。超出 8 MiB 请在原邮箱下载。":"暂无可下载的文件，请在原邮箱查看。";
+            items.forEach((file,index)=>{
+              const button=element("button","ih-button ih-button-quiet",(file.available?"下载 ":"超出限制 ")+file.name+" · "+Math.ceil(file.size/1024)+" KB");
+              button.style.cssText="max-width:100%;white-space:normal;overflow-wrap:anywhere;height:auto";
+              button.disabled=!file.available;
+              button.onclick=async()=>{
+                if(!confirm("确认下载 "+file.name+"？请勿打开来源不明的文件。"))return;
+                const epoch=sessionEpoch;
+                load.disabled=button.disabled=true;
+                info.textContent="正在下载…";
+                try{
+                  const response=await fetch(url+"/"+index+"?key="+encodeURIComponent(file.key),{
+                    headers:{"X-InboxHarbor-User":currentUser.id},credentials:"same-origin",redirect:"error"
+                  });
+                  if(!response.ok||!response.headers.get("content-type")?.startsWith("application/octet-stream"))throw Error();
+                  const blob=await response.blob();
+                  if(epoch!==sessionEpoch||!button.isConnected)return;
+                  const link=element("a");
+                  link.href=URL.createObjectURL(blob);link.download=file.name;
+                  link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+                  info.textContent="已交给浏览器下载";
+                }catch{info.textContent="下载失败，请重新读取附件或到原邮箱查看。";}
+                finally{load.disabled=button.disabled=false;}
+              };
+              list.append(button);
+            });
+          }catch(e){info.textContent=e.message;}
+          finally{load.disabled=false;load.textContent="重新读取附件";}
+        };
+      }
       reader.append(attachments);
     }
 

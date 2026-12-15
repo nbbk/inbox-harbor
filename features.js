@@ -1,5 +1,5 @@
 "use strict";
-const defaults=Object.freeze({sending:true,sharing:true,notifications:true,invitations:true,selfDelete:true,csvImport:true,google:true,microsoft:true,imap:true});
+const defaults=Object.freeze({downloads:true,sending:true,sharing:true,notifications:true,invitations:true,selfDelete:true,csvImport:true,google:true,microsoft:true,imap:true});
 const valid=v=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===Object.keys(defaults).length&&Object.keys(defaults).every(k=>typeof v[k]==="boolean");
 function registerFeatures(app,auth){
   const key="site_features_v1";
@@ -7,6 +7,9 @@ function registerFeatures(app,auth){
     const raw=auth.setting(key);
     if(!raw)return {revision:0,values:defaults};
     const parsed=JSON.parse(raw);
+    // Keep the original v1 values shape on disk so earlier releases can boot.
+    parsed.values={downloads:parsed.downloads??true,...parsed.values};
+    if(parsed.previous)parsed.previous={downloads:parsed.previousDownloads??true,...parsed.previous};
     if(!valid(parsed.values)||!Number.isSafeInteger(parsed.revision))throw Error("功能开关配置异常");
     return parsed;
   };
@@ -44,7 +47,9 @@ function registerFeatures(app,auth){
       }
       const next=action==="undo"?before.previous:action==="reset"?defaults:values;
       const record={values:next,revision:revision+1,updatedAt:new Date().toISOString(),previous:action==="undo"?null:before.values};
-      auth.setSetting(key,JSON.stringify(record));
+      const {downloads,...valuesV1}=next;
+      const {downloads:previousDownloads,...previousV1}=before.values;
+      auth.setSetting(key,JSON.stringify({...record,downloads,previousDownloads,values:valuesV1,previous:record.previous?previousV1:null}));
       auth.audit(req.user,"features."+action,"instance",null,{revision:record.revision,values:next});
       auth.db.exec("COMMIT");
       current=record;

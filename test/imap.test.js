@@ -60,6 +60,46 @@ test("verify does not persist; credentials stay private and SMTP honors permissi
     assert.equal(list.accounts[0].provider,"imap");
     assert.ok(!JSON.stringify(list).includes(example.password));
     const repo=new (require('../repository').UserRepository)(require('../server').__storage,owner.id);
+    const data=Buffer.from('fixture-only-attachment');
+    const mid=repo.insert('messages',{account:example.username,provider:'imap',providerMessageId:'imap_9_23',hasAttachments:true,subject:'Invoice',content:'Attachment'},{account_id:saved.accountId});
+    const files='/api/mails/'+mid+'/attachments';
+    let revoke=false,expired;
+    const features='/api/v1/system/features';
+    const toggle=async enabled=>{
+      const {values,revision}=await (await call(features)).json();
+      assert.equal((await call(features,{values:{...values,downloads:enabled},revision},'PUT')).status,200);
+    };
+    const remote=t.mock.method(imap,'attachments',async()=>[{name:'invoice.txt',size:data.length,load:async()=>{
+      if(revoke)await toggle(false);
+      if(expired)__auth.logout(expired);
+      return data;
+    }}]);
+    const metadata=await call(files);
+    assert.equal(metadata.status,200);
+    const {items}=await metadata.json();
+    assert.equal(items[0].name,'invoice.txt');
+    assert.equal(items[0].size,data.length);
+    assert.ok(!Object.hasOwn(items[0],'content'));
+    const filePath=files+'/0?key='+items[0].key;
+    const download=await call(filePath);
+    assert.equal(download.status,200);
+    assert.match(download.headers.get('content-disposition'),/^attachment/i);
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()),data);
+    const email='viewer@example.org';
+    await __auth.acceptInvitation(__auth.createInvitation(owner,email,'user'),email,'strong test password');
+    const viewer=__auth.db.prepare('SELECT * FROM users WHERE email=?').get(email);
+    const foreign='inboxharbor_session='+__auth.createSession(viewer);
+    for(const endpoint of [files,filePath])assert.equal((await fetch(base+endpoint,{headers:{cookie:foreign,connection:'close'}})).status,404);
+    assert.equal(remote.mock.calls.length,2);
+    revoke=true;
+    assert.equal((await call(filePath)).status,403);
+    assert.equal((await call(files)).status,403);
+    await toggle(true);
+    revoke=false;
+    expired=__auth.createSession(owner);
+    const revoked=await fetch(base+filePath,{headers:{cookie:'inboxharbor_session='+expired,connection:'close'}});
+    assert.equal(revoked.status,403);
+    assert.equal((await revoked.arrayBuffer()).byteLength,0);
     const parentMailId=repo.insert('messages',{account:example.username,provider:'imap',sender:'recipient@example.org',subject:'Original',content:'Original',receivedAt:new Date().toISOString()},{account_id:saved.accountId});
     const msg={parentMailId,accountId:saved.accountId,to:"recipient@example.org",subject:"test",body:"body"};
     for(const to of ["a@example.org,b@example.org","a@example.org;hidden",["a@example.org"],"a@example.org\r\nBcc:x@example.org"])

@@ -819,3 +819,24 @@ test('reader loads selected conversation on demand as plain text',async({page})=
   for(const value of [item.subject,item.sender,item.content])await expect(reader).toContainText(value);
   expect(calls).toEqual(['/api/mails/mail-a/thread']);
 });
+
+test('attachments download only after a user request and confirmation',async({page})=>{
+  await unlock(page);
+  await mockMailExperience(page);
+  await page.route('**/api/mails?*',r=>r.fulfill({json:{mails:[{id:'files',sender:'from@example.org',subject:'Invoice',account:'a@example.com',hasAttachments:true,content:'test'}],pagination:{page:1,total:1,totalPages:1}}}));
+  let reads=0;
+  await page.route('**/api/mails/files/attachments',r=>{
+    reads++;
+    return r.fulfill({json:{items:[{name:'demo.txt',key:'k',size:4,available:true}]}});
+  });
+  await page.route('**/api/mails/files/attachments/0?key=k',r=>r.fulfill({contentType:'application/octet-stream',body:'test'}));
+  await page.reload();
+  const button=page.getByRole('button',{name:'读取附件',exact:true});
+  await expect(button).toBeVisible();
+  expect(reads).toBe(0);
+  await button.click();
+  page.once('dialog',d=>d.accept());
+  const [file]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:/下载 demo/}).click()]);
+  expect(file.suggestedFilename()).toBe('demo.txt');
+  expect(reads).toBe(1);
+});
