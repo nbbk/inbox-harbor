@@ -149,3 +149,31 @@ test.describe("mail experience", () => {
     await expect(page.locator(".ih-mail-row").first()).toContainText("new@example.com");
   });
 });
+
+test("ignore background sender autofill and recover an empty filtered list", async ({ page }) => {
+  await unlock(page);
+  await mockMailExperience(page);
+  const row = page.locator(".ih-mail-row").first();
+  await expect(row).toBeVisible();
+  const sender = page.locator("#ih-mail-sender");
+  await expect(sender).toHaveAttribute("autocomplete", "off");
+  await page.locator("#ih-mail-search").focus();
+  await sender.evaluate(input => {
+    input.value = "qa-owner@example.com";
+    input.dispatchEvent(new Event("input", { bubbles:true }));
+  });
+  await expect(sender).toHaveValue("");
+  await page.route("**/api/mails?*", route => {
+    if (!new URL(route.request().url()).searchParams.get("sender")) return route.fallback();
+    return route.fulfill({ json: { mails: [], pagination: { page:1, pageSize:50, total:0, totalPages:1 }, facets: { 全部:1 } } });
+  });
+  await sender.fill("qa-owner@example.com");
+  const list = page.locator("#ih-mail-list");
+  await expect(list).toContainText("正在按发件人筛选");
+  await list.getByRole("button", { name:"清除筛选并查看全部邮件" }).click();
+  await expect(sender).toHaveValue("");
+  await expect(row).toBeVisible();
+  await page.reload();
+  await expect(row).toBeVisible();
+  await expect(sender).toHaveValue("");
+});
