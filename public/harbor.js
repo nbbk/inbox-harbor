@@ -451,6 +451,13 @@
         const labels={empty:"暂无正式发布",unknown:"无法确定正式版本，请查看发布列表",current:"运行提交与发布标签一致",newer:"发现更高版本号，请核对提交和兼容性",older:"发布版本号低于当前版本",different:"版本号相同或无法比较，尚未确认运行提交一致",unresolved:"发布标签对应的提交尚未确认",unavailable:"正式版本查询失败，稍后可重试"};
         release.replaceChildren(element("h3","","正式版 "+(data.tag||"")),element("p","",labels[data.state]||"未知"));
         if(data.tag){
+          const proof=data.signature;
+          const hints={unsigned:"缺少签名清单",untrusted:"实例未配置发布公钥",invalid:"签名无效或清单与标签不符"};
+          const message=proof?.status==="verified"
+            ?"发布签名有效 · "+(proof.compatible?"同库版本和平台匹配，仍需部署检查":"不满足新版、平台或数据库版本条件")
+            :(hints[proof?.status]||"无法核实发布身份")+"，不可自动安装";
+          release.append(element("p","",message));
+          if(proof?.status==="verified")release.append(element("p","ih-muted","目标库版本 "+proof.targetSchema+" · 镜像 "+proof.digest));
           const link=element("a","","查看发布详情 ↗");
           link.href=releases.href+"/tag/"+encodeURIComponent(data.tag);
           link.target="_blank";link.rel="noopener noreferrer";
