@@ -74,11 +74,13 @@ async function readBatch(a,client,box,extract){
   out.cursor.uid=rows.length>15?rows[14].uid:end;
   for(const row of rows.slice(0,15)){
     let replies=row.envelope?.replyTo;
+    let threadRefs=require('./mail-threads').imapLinks(row.envelope||{});
     let body="",subject=row.envelope?.subject||"",sender=row.envelope?.from?.[0]?.address||"",attachments=[];
     if(row.size<=3*1024*1024){
       const item=await client.fetchOne(String(row.uid),{source:true},{uid:true});
       if(!Buffer.isBuffer(item?.source) || item.source.length < row.size) throw Error("邮件内容未完整返回");
       const parsed=await simpleParser(item.source,{skipTextToHtml:true,skipImageLinks:true});
+      threadRefs=require('./mail-threads').imapLinks(parsed);
       body=(parsed.text||"").slice(0,120000);
       subject=parsed.subject||subject;
       sender=parsed.from?.text||sender;
@@ -87,7 +89,7 @@ async function readBatch(a,client,box,extract){
     } else body="邮件超过 3 MiB，请在原邮箱查看正文及附件。";
     const id="imap_"+validity+"_"+row.uid;
     const {code,codeType,links}=extract(subject,body,body);
-    out.mails.push({id,providerMessageId:id,account:a.username,provider:"imap",sender,...(replies?{replyTo:replies.length===1?replies[0]?.address||"":""}:{}),recipient:a.username,subject,content:body,
+    out.mails.push({id,threadRefs,providerMessageId:id,account:a.username,provider:"imap",sender,...(replies?{replyTo:replies.length===1?replies[0]?.address||"":""}:{}),recipient:a.username,subject,content:body,
       preview:body.slice(0,150),receivedAt:new Date(row.internalDate||Date.now()).toISOString(),code,codeType,links,attachments,hasAttachments:attachments.length>0});
   }
   return out;
