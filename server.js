@@ -2950,16 +2950,20 @@ app.post('/api/mails/:id/share-links',(req,res)=>{
     return res.status(404).json({success:false,message:'邮件不存在或已移除'});
   const timed=Object.hasOwn(body,'minutes')||Object.hasOwn(body,'maxAccesses');
   const minutes=timed?body.minutes:Number(body.days??30)*1440;
-  const limit=body.maxAccesses??null;
+  const limit=timed?(Object.hasOwn(body,'maxAccesses')?body.maxAccesses:1):null;
   if(timed?(body.confirmed!==true||Object.hasOwn(body,'days')||![15,60,1440,10080].includes(minutes)||![null,1,5,10].includes(limit)):
     (!Number.isInteger(minutes/1440)||minutes<1440||minutes>365*1440))
     return res.status(400).json({success:false,message:'请确认公开范围并选择有效期限与访问次数'});
   const now=Date.now(),created=new Date(now).toISOString(),expiresAt=new Date(now+minutes*60000).toISOString();
   const token=crypto.randomBytes(32).toString('base64url'),id=crypto.randomUUID();
+  storage.db.exec("BEGIN IMMEDIATE");
+  try{
   // Manual links are returned once. NULL ciphertext keeps them outside notification reuse.
   storage.db.prepare('INSERT INTO share_links (id,user_id,mail_id,token_hash,payload,expires_at,max_accesses,created_at) VALUES (?,?,?,?,?,?,?,?)')
     .run(id,user,mailId,crypto.createHash('sha256').update(token).digest('hex'),storage.encrypt({}),expiresAt,limit,created);
   authService.audit(req.user,'share.created','mail',mailId,{minutes,maxAccesses:limit});
+  storage.db.exec("COMMIT");
+  }catch(error){storage.db.exec("ROLLBACK");throw error;}
   res.status(201).json({success:true,id,url:PUBLIC_BASE_URL+'/shared/mail/'+token,expiresAt,maxAccesses:limit});
 });
 app.get('/api/share-links',(req,res)=>{const links=storage.db.prepare('SELECT s.id,s.mail_id,s.expires_at,s.revoked_at,s.last_accessed_at,s.access_count,s.max_accesses,s.created_at,m.payload AS mail_payload FROM share_links s JOIN mail_messages m ON m.id=s.mail_id AND m.user_id=s.user_id WHERE s.user_id=? ORDER BY s.created_at DESC').all(req.user.id).map(({mail_payload,...link})=>({...link,mailSubject:storage.decrypt(mail_payload).subject||'',expiresAt:link.expires_at,revokedAt:link.revoked_at}));res.json({success:true,links});});
