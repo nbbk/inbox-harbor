@@ -518,7 +518,7 @@ test("mail center filters, reads verification codes, and sends composed mail", a
   await page.getByRole("button", { name: "写邮件" }).click();
   await page.getByLabel("发件账户").selectOption("sender-google");
   await page.getByLabel("收件人").fill("blocked@example.com");
-  await page.getByLabel("主题").fill("测试主题");
+  await page.locator(".ih-compose-dialog[open]").getByLabel("主题",{exact:true}).fill("测试主题");
   await page.getByRole("textbox", { name: "正文", exact: true }).fill("这是一封测试邮件。");
   await page.getByRole("button", { name: "发送邮件" }).click();
   await expect(page.locator(".ih-dialog-help")).toContainText("发信授权无效");
