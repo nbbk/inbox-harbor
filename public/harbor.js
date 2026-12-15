@@ -740,6 +740,7 @@
     const nav = element("nav", "ih-nav");
     [
       "概览|overview",
+      "工作台|workbench",
       "验证码中心|codes",
       "邮箱账户|accounts",
       ...(currentUser?.role === "owner" ? ["连接器设置|connectors"] : []),
@@ -762,6 +763,7 @@
     main.append(
       head,
       overview(),
+      workbench(),
       codeCenter(),
       accounts(),
       ...(currentUser?.role === "owner" ? [connectors()] : []),
@@ -774,6 +776,7 @@
     const mobile = element("nav", "ih-mobile");
     [
       "概览|overview",
+      "工作台|workbench",
       "验证码中心|codes",
       "账户|accounts",
       ...(currentUser?.role === "owner" ? ["设置|connectors"] : []),
@@ -921,6 +924,7 @@
     if (!currentUser) return;
     const allowed = new Set([...root.querySelectorAll("[data-page]")].map(button => button.dataset.page));
     if (!allowed.has(page)) page = "overview";
+    if(page==="workbench")root.querySelector("#ih-workbench").dispatchEvent(new Event("open-board"));
     if(page!=="overview")rememberReading();
     document.getElementById("ih-rule-preview")?.dispatchEvent(new Event("reset-preview"));
     if(page==="codes")codesController?.start();else codesController?.stop();
@@ -939,6 +943,78 @@
       show(currentUser?.role === "owner" ? "connectors" : "accounts");
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
+  }
+  function workbench() {
+    const panel = element("section","ih-page");
+    panel.id = "ih-workbench";
+    const key = "inboxharbor.workbench." + currentUser.id;
+    let prefs = {};
+    try {
+      const stored = JSON.parse(localStorage.getItem(key));
+      if (stored && typeof stored === "object" && !Array.isArray(stored)) prefs = stored;
+    } catch {}
+    const controls = element("div","ih-board-row");
+    const actions = element("div","ih-board-row");
+    const cards = element("div","ih-board-grid");
+    const status = element("p","ih-muted");
+    status.setAttribute("role","status");
+    const warning = element("small","ih-muted");
+    const refresh = element("button","ih-button ih-button-quiet","刷新统计");
+    controls.append(refresh,element("span","ih-muted","显示模块"));
+    panel.append(element("h1","","我的工作台"),element("p","ih-muted","仅统计当前用户在本站保存的数据，不受邮件中心筛选影响。"),controls,warning,status,cards,actions);
+    const modules = {};
+    for (const [id,title] of [["mail","邮件统计"],["health","账户与同步"],["actions","快捷操作"]]) {
+      const box = id === "actions" ? actions : element("article","ih-board-card");
+      if (box !== actions) cards.append(box);
+      modules[id] = box;
+      const label = element("label");
+      const toggle = element("input");
+      toggle.type = "checkbox";
+      toggle.checked = prefs[id] !== false;
+      box.hidden = !toggle.checked;
+      toggle.onchange = () => {
+        box.hidden = !toggle.checked;
+        prefs[id] = toggle.checked;
+        try { localStorage.setItem(key,JSON.stringify(prefs)); warning.textContent = ""; }
+        catch { warning.textContent = "浏览器无法保存偏好，本次切换仅在当前页面有效。"; }
+      };
+      label.append(toggle,title);
+      controls.append(label);
+    }
+    for (const [target,title] of [["overview","返回邮件中心"],["codes","查看验证码"],["accounts","管理邮箱"],["notifications","检查通知"]]) {
+      const button = element("button",target === "overview" ? "ih-button" : "ih-button ih-button-quiet",title);
+      button.onclick = () => show(target);
+      actions.append(button);
+    }
+    function fill(box,title,rows) {
+      box.replaceChildren(element("h2","",title));
+      for (const [name,value] of rows) {
+        const line = element("div","ih-board-stat");
+        line.append(element("span","ih-muted",name),element("strong","",String(value)));
+        box.append(line);
+      }
+    }
+    async function update() {
+      if (refresh.disabled) return;
+      refresh.disabled = true;
+      status.textContent = "正在读取统计…";
+      try {
+        const d = await request("/api/stats",{cache:"no-store"});
+        if (!panel.isConnected) return;
+        if (![d.totalMails,d.totalCodes,d.totalAccounts,d.activeAccounts,d.invalidAccounts,d.syncFailures,d.notificationFailures].every(x=>Number.isSafeInteger(x)&&x>=0)) throw Error();
+        fill(modules.mail,"邮件统计",[["本地邮件",d.totalMails],["含验证码的邮件（含历史）",d.totalCodes],["失败的通知记录",d.notificationFailures]]);
+        const time = Date.parse(d.lastSuccessfulSyncAt);
+        fill(modules.health,"账户与同步",[["活跃账户 / 全部",d.activeAccounts+" / "+d.totalAccounts],["失效账户",d.invalidAccounts],["同步失败账户",d.syncFailures],["最近成功同步",Number.isFinite(time)?new Date(time).toLocaleString():"暂无记录"]]);
+        status.textContent = "更新于 "+new Date().toLocaleTimeString()+(d.syncFailures||d.invalidAccounts?" · 请到邮箱账户检查连接。":"");
+      } catch {
+        modules.mail.replaceChildren();
+        modules.health.replaceChildren();
+        status.textContent = "统计暂不可用，请点击刷新统计重试。";
+      } finally { refresh.disabled = false; }
+    }
+    refresh.onclick = update;
+    panel.addEventListener("open-board",update);
+    return panel;
   }
   function overview() {
     const s = element("section", "ih-page active");

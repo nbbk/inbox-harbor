@@ -225,3 +225,13 @@ dialog.ih-reading-dialog{background:white;color:#15334c;padding:0;border:0;borde
 .ih-reading-dialog h2{line-height:1.35;margin-top:0}
 .ih-reading-dialog article .ih-mail-body{margin-top:24px;max-height:none;overflow:visible}
 @media(max-width:600px){dialog.ih-reading-dialog{width:100vw;height:100dvh;margin:0;border-radius:0}.ih-reading-dialog .ih-reading-controls{padding:8px;gap:4px}}
+
+#ih-workbench [hidden]{display:none!important}
+.ih-board-row,.ih-board-row label,.ih-board-stat{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.ih-board-row{margin:18px 0;gap:16px}
+.ih-board-row label{cursor:pointer;font-size:14px}
+#ih-workbench input[type=checkbox]{width:16px;height:16px;margin:0}
+.ih-board-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px}
+.ih-board-card{padding:20px;border:1px solid #dbe5ee;border-radius:14px}
+.ih-board-card h2{margin:0 0 12px;font-size:18px}
+.ih-board-stat{justify-content:space-between;padding:12px 0;border-top:1px solid #e2eaf1;font-variant-numeric:tabular-nums}
