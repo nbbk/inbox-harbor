@@ -2709,6 +2709,9 @@ function validMail(recipient,mailSubject,mailBody){
     mailBody.length > 100000
   );
 }
+async function sendOnce(url,options){
+  return fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(30000)});
+}
 async function deliverMail(req,res,clearDraft){
   const tenant = loadTenantState(storage, req.user.id);
   const { accountId, to, subject, body } = req.body || {};
@@ -2759,7 +2762,7 @@ async function deliverMail(req,res,clearDraft){
     const raw = Buffer.from(
       `To: ${recipient}\r\nSubject: =?UTF-8?B?${encodedSubject}?=\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n${mailBody}`,
     ).toString("base64url");
-    response = await smartProxyFetch(
+    response = await sendOnce(
       "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
       {
         method: "POST",
@@ -2771,7 +2774,7 @@ async function deliverMail(req,res,clearDraft){
       },
     );
   } else {
-    response = await fetch("https://graph.microsoft.com/v1.0/me/sendMail", {
+    response = await sendOnce("https://graph.microsoft.com/v1.0/me/sendMail", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${verified.accessToken}`,
@@ -2890,4 +2893,4 @@ function shutdown(server, done = () => {}) {
   server.close(() => { clearTimeout(timer); finish(); });
 }
 if(require.main===module)startServer();
-module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,__outbox:outbox,__backups:backupControl,closeStorage:()=>{backupControl.stop();clearInterval(backgroundPollTimer);storage.close();instanceLock?.release();}};
+module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,__sendOnce:sendOnce,__outbox:outbox,__backups:backupControl,closeStorage:()=>{backupControl.stop();clearInterval(backgroundPollTimer);storage.close();instanceLock?.release();}};
