@@ -177,3 +177,19 @@ test("ignore background sender autofill and recover an empty filtered list", asy
   await expect(row).toBeVisible();
   await expect(sender).toHaveValue("");
 });
+
+test("Owner version card checks only on demand and handles offline upstream", async ({page}) => {
+  let checks = 0;
+  await page.route("**/api/v1/system/version?check=1", route => {
+    checks++;
+    return route.fulfill({json:{success:true,version:"1.0.0",revision:null,status:"unavailable",checkedAt:Date.now()}});
+  });
+  await unlock(page);
+  await page.locator('[data-page="admin"]').first().click();
+  const panel = page.locator("#ih-version");
+  await expect(panel).toContainText("运行版本 v");
+  expect(checks).toBe(0);
+  await panel.getByRole("button",{name:"检查更新"}).click();
+  await expect(panel).toContainText("无法获取版本");
+  expect(checks).toBe(1);
+});
