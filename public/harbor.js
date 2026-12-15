@@ -1,6 +1,66 @@
 (() => {
   const root = document.getElementById("harbor-ui");
   let currentUser = null;
+  let installEvent=null;
+  const standalone=matchMedia("(display-mode: standalone)");
+  function updateInstall(){
+    const panel=document.getElementById("ih-install");
+    if(!panel)return;
+    const installed=standalone.matches||navigator.standalone===true;
+    const button=panel.querySelector("button");
+    button.hidden=installed||!installEvent;
+    panel.querySelector("[role=status]").textContent=installed?"当前已在独立窗口中运行。":
+      !window.isSecureContext?"请通过 HTTPS 打开站点。":
+      installEvent?"浏览器已提供安装选项。":"如果没有安装按钮，请使用浏览器菜单中的安装或添加到主屏幕。";
+  }
+  window.addEventListener("beforeinstallprompt",e=>{
+    e.preventDefault();installEvent=e;updateInstall();
+  });
+  window.addEventListener("appinstalled",()=>{installEvent=null;updateInstall();});
+  standalone.addEventListener("change",updateInstall);
+  function installPanel(){
+    const panel=element("section","ih-card");
+    panel.id="ih-install";
+    const status=element("p","ih-muted");
+    status.setAttribute("role","status");
+    const install=element("button","ih-button","安装到此设备");
+    install.hidden=true;
+    install.onclick=async()=>{
+      const prompt=installEvent;
+      if(!prompt)return;
+      installEvent=null;install.hidden=true;
+      try{
+        await prompt.prompt();
+        const {outcome}=await prompt.userChoice;
+        status.textContent=outcome==="accepted"?"已接受安装，请查看设备应用列表。":"已取消，可通过浏览器菜单安装。";
+      }catch{status.textContent="请通过浏览器菜单尝试安装。";}
+    };
+    panel.append(element("h2","","安装应用"),status,install,
+      element("p","ih-muted","iPhone 或 iPad 可用 Safari 的分享菜单添加到主屏幕。安装后仍需联网使用邮箱。请勿在公共设备保留登录。"));
+    return panel;
+  }
+  function connectionBanner(shell){
+    const banner=element("p","ih-card");
+    banner.setAttribute("role","status");
+    banner.id="ih-network";
+    banner.hidden=navigator.onLine!==false;
+    banner.textContent="网络已断开，当前内容可能过时。请保留本页，联网后核对草稿和已发送记录。";
+    shell.querySelector(".ih-head").after(banner);
+  }
+  window.addEventListener("offline",()=>{
+    stopRefresh();
+    const banner=document.getElementById("ih-network");
+    if(banner)banner.hidden=false;
+  });
+  window.addEventListener("online",()=>{
+    const banner=document.getElementById("ih-network");
+    if(banner)banner.hidden=true;
+    scheduleRefresh(1000);
+  });
+  if(window.isSecureContext&&"serviceWorker" in navigator){
+    navigator.serviceWorker.register("/sw.js",{updateViaCache:"none"}).catch(()=>{});
+  }
+
   let pendingRecoveryCodes = null;
   let branding = { siteName: "InboxHarbor", logoDataUrl: "" };
   let authConfig = { ownerInitialized: true, allowPublicRegistration: false };
@@ -66,7 +126,7 @@
   }
   function scheduleRefresh(delay){
     stopRefresh();
-    if(!currentUser||!mailState.interval||document.hidden||!document.querySelector("#ih-overview.active"))return;
+    if(navigator.onLine===false||!currentUser||!mailState.interval||document.hidden||!document.querySelector("#ih-overview.active"))return;
     const generation=refreshGeneration;
     mailTimer=setTimeout(async()=>{
       try{
@@ -965,6 +1025,8 @@
     navigationControls(shell,side,nav,mobile);
     root.append(shell);
     mountNotice();
+    connectionBanner(shell);
+    updateInstall();
     root
       .querySelectorAll("[data-page]")
       .forEach((b) => (b.onclick = () => show(b.dataset.page)));
@@ -2858,7 +2920,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       }catch(error){if(recovery.isConnected)alert(error.message);}
       finally{recovery.disabled=false;}
     };
-    s.querySelector(".ih-profile-grid").after(appearancePanel(),totpPanel(),devicePanel());
+    s.querySelector(".ih-profile-grid").after(appearancePanel(),installPanel(),totpPanel(),devicePanel());
     if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');danger.id='ih-delete-account';danger.type='button';s.append(danger);danger.onclick=async()=>{const currentPassword=await confirmPassword("注销账户","将永久删除 InboxHarbor 账户及本站数据。","继续注销");if(!currentPassword)return;if(!confirm('你的 InboxHarbor 账户、本站邮件归档、通知和共享链接将被永久删除。Gmail / Microsoft 等原邮箱账户、邮件及标签不受影响。'))return;try{await request('/api/auth/me',{method:'DELETE',body:JSON.stringify({currentPassword})});lock();}catch(error){alert(error.message);}};}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});alert('密码已更新，请重新登录');lock();}catch(error){alert(error.message);}};
     s.querySelector('#ih-logout-all').onclick=async()=>{await request('/api/auth/logout-all',{method:'POST'});lock();}; return s;
   }

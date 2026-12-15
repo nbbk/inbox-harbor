@@ -26,6 +26,7 @@ function readSiteName(auth) {
   return auth.setting('branding_site_name', DEFAULT_SITE_NAME) || DEFAULT_SITE_NAME;
 }
 function registerBrandingRoutes(app, auth) {
+  require('./pwa').register(app,auth,readSiteName);
   const helpPath="/api/v1/site-help";
   const readHelp=()=>JSON.parse(auth.setting("site_help_v1",'{"revision":0,"member":"","owner":""}'));
   app.get(helpPath,(req,res)=>{
