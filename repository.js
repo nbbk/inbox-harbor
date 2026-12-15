@@ -59,7 +59,7 @@ class UserRepository {
   }
   delete(kind, id) {
     const { table } = this.schema(kind);
-    this.db.exec('BEGIN IMMEDIATE');
+    this.db.exec('SAVEPOINT repository_delete');
     try {
       // Composite FKs intentionally RESTRICT cross-tenant deletes. Clear only the
       // current user's nullable child links in this same transaction first.
@@ -67,8 +67,8 @@ class UserRepository {
       if (kind === 'channels') this.db.prepare('UPDATE notification_deliveries SET channel_id=NULL WHERE user_id=? AND channel_id=?').run(this.userId, id);
       if (kind === 'messages') this.db.prepare('UPDATE notification_deliveries SET message_id=NULL WHERE user_id=? AND message_id=?').run(this.userId, id);
       const deleted = this.db.prepare(`DELETE FROM ${table} WHERE id=? AND user_id=?`).run(id, this.userId).changes === 1;
-      this.db.exec('COMMIT'); return deleted;
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+      this.db.exec('RELEASE repository_delete'); return deleted;
+    } catch (error) { this.db.exec('ROLLBACK TO repository_delete; RELEASE repository_delete'); throw error; }
   }
   decode(kind, row) { if (!row) return null; return ('payload' in row) ? { ...row, payload: this.storage.decrypt(row.payload) } : row; }
 }
