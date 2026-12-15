@@ -770,6 +770,69 @@
     if (text !== undefined) n.textContent = text;
     return n;
   }
+  function navigationControls(shell,side,nav,mobile){
+    const key="inboxharbor.sidebar."+currentUser.id;
+    const compact={overview:"概览",workbench:"工作台",codes:"验码",accounts:"账户",connectors:"设置",notifications:"通知",profile:"我的",admin:"管理",guide:"帮助"};
+    const toggle=element("button","ih-side-toggle");
+    nav.id="ih-desktop-nav";
+    nav.setAttribute("aria-label","主导航");
+    toggle.setAttribute("aria-controls",nav.id);
+    for(const button of nav.children){
+      button.title=button.textContent;
+      button.setAttribute("aria-label",button.title);
+    }
+    function apply(small){
+      shell.classList.toggle("ih-compact",small);
+      toggle.setAttribute("aria-expanded",String(!small));
+      toggle.setAttribute("aria-label",small?"展开侧栏":"收起侧栏");
+      toggle.title=toggle.getAttribute("aria-label");
+      toggle.textContent=small?"展开":"‹  收起侧栏";
+      for(const button of nav.children)button.textContent=small?compact[button.dataset.page]:button.title;
+    }
+    let small=false;
+    try{small=localStorage.getItem(key)==="compact";}catch{}
+    apply(small);
+    toggle.onclick=()=>{
+      small=!small;apply(small);
+      try{localStorage.setItem(key,small?"compact":"full");}catch{}
+    };
+    side.insertBefore(toggle,nav);
+    mobile.setAttribute("aria-label","手机导航");
+    const all=element("button","ih-open-pages","全部");
+    all.setAttribute("aria-label","全部页面");
+    all.setAttribute("aria-haspopup","dialog");
+    const bar=element("div","ih-mobile-bar");
+    bar.append(mobile,all);
+    shell.append(bar);
+    all.onclick=()=>{
+      const dialog=element("dialog","ih-all-pages");
+      dialog.setAttribute("aria-label","全部页面");
+      const grid=element("div","ih-page-grid");
+      for(const item of nav.children){
+        const choice=element("button","ih-button ih-button-quiet",item.title);
+        if(item.classList.contains("active"))choice.setAttribute("aria-current","page");
+        choice.onclick=()=>{
+          dialog.close();dialog.remove();show(item.dataset.page);
+          window.scrollTo({top:0,behavior:"instant"});
+        };
+        grid.append(choice);
+      }
+      const close=element("button","ih-button ih-button-quiet","关闭导航");
+      close.onclick=()=>dialog.close();
+      dialog.onclose=()=>dialog.remove();
+      dialog.append(element("h2","","全部页面"),grid,close);
+      shell.append(dialog);dialog.showModal();
+      grid.querySelector('[aria-current="page"]')?.focus();
+    };
+  }
+  function revealNavigation(){
+    const mobile=root.querySelector(".ih-mobile");
+    const selected=mobile?.querySelector(".active");
+    if(!selected||!mobile.clientWidth)return;
+    mobile.scrollLeft+=selected.getBoundingClientRect().left-mobile.getBoundingClientRect().left+
+      (selected.offsetWidth-mobile.clientWidth)/2;
+  }
+  window.addEventListener("resize",revealNavigation);
   function navButton(label, page) {
     const b = element("button", page === "overview" ? "active" : "", label);
     b.dataset.page = page;
@@ -898,7 +961,7 @@
       const [a, b] = x.split("|");
       mobile.append(navButton(a, b));
     });
-    shell.append(mobile);
+    navigationControls(shell,side,nav,mobile);
     root.append(shell);
     mountNotice();
     root
@@ -1049,7 +1112,12 @@
       .forEach((n) => n.classList.toggle("active", n.id === "ih-" + page));
     root
       .querySelectorAll("[data-page]")
-      .forEach((n) => n.classList.toggle("active", n.dataset.page === page));
+      .forEach(n=>{
+        const active=n.dataset.page===page;
+        n.classList.toggle("active",active);
+        if(active)n.setAttribute("aria-current","page");else n.removeAttribute("aria-current");
+      });
+    revealNavigation();
     scheduleRefresh();
   }
   function handleAuthorizationError(error) {
@@ -1341,7 +1409,7 @@
         if (wasUnread) { mail.isRead = true; updateMailState(mail, {isRead:true}, false); }
         mailState.selectedId = mail.id;
         renderMailCenter();
-        if (matchMedia("(max-width: 760px)").matches)
+        if (matchMedia("(max-width: 768px)").matches)
           document.getElementById("ih-mail-reader").scrollIntoView({ behavior: "smooth" });
       };
       button.onkeydown=event=>{if(event.target===button && ["Enter"," "].includes(event.key)){event.preventDefault();button.click();}};
@@ -1461,7 +1529,7 @@
     rows[index+step].click();
     const selected=document.querySelector("#ih-mail-list .ih-mail-row.active");
     selected?.focus({preventScroll:true});
-    if(!matchMedia("(max-width: 760px)").matches)selected?.scrollIntoView({block:"nearest"});
+    if(!matchMedia("(max-width: 768px)").matches)selected?.scrollIntoView({block:"nearest"});
     const reader=document.getElementById("ih-mail-reader");
     if(reader)reader.scrollTop=0;
   }
