@@ -537,6 +537,44 @@
     };
     return box;
   }
+  function retentionPanel(){
+    const panel=element("section","ih-card"),url="/api/v1/system/retention";
+    panel.id="ih-retention";
+    panel.innerHTML='<h2>回收站保留策略</h2><p class="ih-muted">默认无限期保留。自动清理影响所有用户，仅永久清除已进入本站回收站且达到期限的邮件，不能撤回。原邮箱、正常归档和已有备份不受影响。请先核实备份并通知成员。</p><fieldset disabled style="border:0;padding:0;min-width:0"><label><input name="enabled" type="checkbox" style="width:auto"> 开启回收站自动清理</label><label class="ih-field-label">从移入回收站起保留天数（30–3650）<input name="days" type="number" required min="30" max="3650"></label><div class="ih-org-bar"><button data-task="preview" class="ih-button ih-button-quiet">预览影响</button><button data-task="save" class="ih-button">保存保留策略</button><button data-task="reset" class="ih-button ih-button-quiet">恢复默认</button><button data-task="undo" class="ih-button ih-button-quiet">撤销上次修改</button></div></fieldset><p data-current class="ih-muted"></p><p role="status"></p><button data-task="read" class="ih-button ih-button-quiet">重新读取策略</button>';
+    const q=s=>panel.querySelector(s),enabled=q('[name=enabled]'),days=q('[name=days]'),status=q('[role=status]');
+    let state,busy=false;
+    function paint(data){
+      state=data;enabled.checked=data.enabled;days.value=data.days;
+      q('[data-task=undo]').disabled=!data.previous;
+      const last=data.last?" · 最近记录 "+new Date(data.last.at).toLocaleString()+"，该批清除 "+data.last.removed+" 封":"";
+      q('[data-current]').textContent=(data.enabled?"当前保留 "+data.days+" 天，最早开始时间 "+new Date(data.startAt).toLocaleString():"当前无限期保留")+last;
+    }
+    async function run(task){
+      if(busy)return;
+      if((task==="preview"||task==="save")&&!days.reportValidity())return;
+      busy=true;q("fieldset").disabled=true;
+      const epoch=sessionEpoch;
+      try{
+        if(task==="read"){paint(await request(url));status.textContent="";return;}
+        const input={action:task==="preview"?"save":task,revision:state.revision,days:days.valueAsNumber,enabled:enabled.checked};
+        const sample=await request(url+"/preview",{method:"POST",body:JSON.stringify(input)});
+        const impact="全站回收站目前满 "+sample.days+" 天的邮件共 "+sample.eligible+" 封。";
+        status.textContent=impact+(sample.enabled?"启用后最早 24 小时开始，届时按实际到期数量执行。":"当前选择不自动清理。");
+        if(task==="preview")return;
+        if(sample.enabled){
+          const password=await confirmPassword("确认自动清理回收站",impact+"启用 24 小时后，所有用户满 "+sample.days+" 天的回收站邮件将分批永久清除，之后新到期的邮件也将清除。无法撤回。","确认启用");
+          if(!password||epoch!==sessionEpoch||!panel.isConnected)return;
+          Object.assign(input,{currentPassword:password,confirm:true,ticket:sample.ticket});
+        }else if(task!=="save"&&!confirm("确认恢复为不自动清理？已清除的邮件无法撤回。"))return;
+        paint(await request(url,{method:"PUT",body:JSON.stringify(input)}));
+        status.textContent="已保存。撤销仅恢复设置，无法找回已清除的数据。";
+      }catch(e){status.textContent=e.message;}
+      finally{busy=false;q("fieldset").disabled=!state;}
+    }
+    for(const button of panel.querySelectorAll("[data-task]"))button.onclick=()=>run(button.dataset.task);
+    enabled.onchange=days.oninput=()=>status.textContent="";
+    run("read");return panel;
+  }
   function syncPanel(){
     const box=element("section","ih-card");
     box.id="ih-sync-settings";
@@ -2305,7 +2343,11 @@
     const all=element("input","");all.type="checkbox";all.setAttribute("aria-label","选择本页回收站邮件");
     const restore=element("button","ih-button","恢复所选"),purge=element("button","ih-button ih-button-danger","永久删除所选");
     bar.append(all,element("span","","本页"),restore,purge,prev,next);
-    box.append(head,element("p","ih-muted","仅限本站归档，不自动清空。恢复不会重新开启旧分享或补发通知。"),status,bar,list);
+    const policy=element("p","ih-muted","正在读取回收站保留期限…");
+    box.append(head,policy,element("p","ih-muted","恢复不会重新开启旧分享或补发通知。"),status,bar,list);
+    request("/api/v1/trash-retention").then(data=>{
+      policy.textContent=data.enabled?"移入本站回收站满 "+data.days+" 天后将永久清除。请及时恢复需要保留的邮件。":"本站回收站不自动清空。";
+    }).catch(()=>policy.textContent="保留期限读取失败，请联系站点管理员。");
     dialog.append(box);document.body.append(dialog);
     dialog.onclose=()=>dialog.remove();
     dialog.showModal();
@@ -3554,7 +3596,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     });
     box.addEventListener("audit-open",()=>fetchPage());
   }
-  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';auditPanel(s.querySelector("#ih-audit"));if(currentUser?.role==='owner')s.append(featurePanel(),quotaGroups(),versionPanel(),diagnosticsPanel(),backupPanel(),davPanel(),syncPanel(),pushSettings(),imapSettings(),brandingSettings(),legalSettings(),helpSettings(),Object.assign(element("section","ih-card"),{id:"ih-notice-editor"}));return s;}
+  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';auditPanel(s.querySelector("#ih-audit"));if(currentUser?.role==='owner')s.append(featurePanel(),quotaGroups(),versionPanel(),diagnosticsPanel(),backupPanel(),davPanel(),syncPanel(),retentionPanel(),pushSettings(),imapSettings(),brandingSettings(),legalSettings(),helpSettings(),Object.assign(element("section","ih-card"),{id:"ih-notice-editor"}));return s;}
   function brandingSettings() {
     const section = element("section", "ih-card ih-branding-settings");
     section.append(element("h2", "", "站点品牌"), element("p", "ih-section-copy", "站点名称会显示在登录页、侧边栏和浏览器标题中。名称支持 1–60 个 Unicode 字符；留空恢复默认名称。"));
