@@ -568,6 +568,7 @@ test('manual timed links are independent, capped, private to manage and expire',
   for(const invalid of [{confirmed:false},{minutes:0},{minutes:9999999},{maxAccesses:-1},{days:1}]){
     assert.equal((await post({...body,...invalid})).response.status,400);
   }
+  assert.equal((await post({minutes:15,confirmed:true})).body.maxAccesses,1);
   const previous=getOrCreateShare('alpha',id,30);
   const start=Date.now(),first=await post(body);
   assert.equal(first.response.status,201);
