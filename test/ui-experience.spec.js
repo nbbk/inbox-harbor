@@ -380,12 +380,16 @@ test("Owner updates sync settings, refreshes metrics without losing edits and un
   const panel=page.locator("#ih-sync-settings");
   const concurrency=panel.locator('[name=concurrency]');
   await expect(concurrency).toBeEnabled();
+  const idle=panel.locator('[name=idleMaxSeconds]');
+  const previousIdle=await idle.inputValue();
+  await idle.fill('1800');
   const previous=await concurrency.inputValue();
   const next=previous==="2"?"3":"2";
   await concurrency.fill(next);
   await panel.getByText("保存同步设置").click();
   await expect(panel.getByRole("status")).toContainText("已保存");
   await page.reload();
+  await expect(idle).toHaveValue("1800");
   await expect(concurrency).toHaveValue(next);
   await concurrency.fill("7");
   const refresh=page.waitForResponse(r=>r.url().endsWith("/api/v1/system/sync"));
@@ -396,6 +400,7 @@ test("Owner updates sync settings, refreshes metrics without losing edits and un
   page.once("dialog",d=>d.accept());
   await panel.getByText("撤销上次修改").click();
   await expect(concurrency).toHaveValue(previous);
+  await expect(idle).toHaveValue(previousIdle);
 });
 
 test('Owner loads diagnostics on demand and exports a JSON report in memory',async({page})=>{
