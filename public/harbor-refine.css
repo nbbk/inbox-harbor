@@ -235,3 +235,29 @@ dialog.ih-reading-dialog{background:white;color:#15334c;padding:0;border:0;borde
 .ih-board-card{padding:20px;border:1px solid #dbe5ee;border-radius:14px}
 .ih-board-card h2{margin:0 0 12px;font-size:18px}
 .ih-board-stat{justify-content:space-between;padding:12px 0;border-top:1px solid #e2eaf1;font-variant-numeric:tabular-nums}
+
+.ih-mobile-bar{display:none}
+.ih-side-toggle{border:1px solid #36536a;background:transparent;color:#cee2ef;cursor:pointer;border-radius:8px;padding:9px;margin-bottom:12px;flex-shrink:0}
+.ih-side-toggle:hover,.ih-nav button:hover{background:#20435c;color:white}
+.ih-side button:focus-visible{outline:2px solid #8ee0ff;outline-offset:2px}
+@media(min-width:769px){
+  .ih-compact .ih-side{width:84px;padding:24px 8px}
+  .ih-compact .ih-brand{justify-content:center;padding:0 0 18px}
+  .ih-compact .ih-brand>div:last-child,.ih-compact .ih-local{display:none}
+  .ih-compact .ih-nav button{text-align:center;padding:12px 2px;font-size:14px}
+  .ih-compact .ih-main{margin-left:84px;width:calc(100% - 84px)}
+}
+@media(max-width:768px){
+  .ih-mobile-bar{display:flex;position:fixed;bottom:0;left:0;right:0;z-index:3;align-items:center;background:#fff;border-top:1px solid #d9e5ed;padding:6px max(6px,env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left))}
+  .ih-mobile-bar nav.ih-mobile{position:static;min-width:0;flex:1;padding:0;border:0;scrollbar-width:none;overscroll-behavior-x:contain}
+  .ih-mobile-bar nav.ih-mobile::-webkit-scrollbar{display:none}
+  .ih-mobile-bar nav.ih-mobile button{min-height:44px;padding:10px 12px}
+  .ih-open-pages{min-height:44px;flex:none;border:0;border-left:1px solid #d7e5ee;background:#fff;color:#125f81;font-weight:650;padding:0 12px}
+  .ih-main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+}
+dialog.ih-all-pages{width:min(92vw,430px);max-height:85dvh;overflow:auto;border:none;border-radius:18px;padding:20px;color:#123249}
+.ih-all-pages::backdrop{background:rgba(10,26,44,.48)}
+.ih-all-pages h2{font-size:19px;margin:0 0 16px}
+.ih-page-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-bottom:18px}
+.ih-page-grid button{min-height:46px}
+.ih-page-grid button[aria-current=page]{background:#146b8e;color:#fff}
