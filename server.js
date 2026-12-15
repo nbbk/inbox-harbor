@@ -113,6 +113,7 @@ const DATA_FILE = path.join(DATA_DIR, "data.json");
 const storage = new Storage(DATA_DIR);
 authService = new AuthService(storage);
 registerBrandingRoutes(app, authService);
+require("./version-check").registerVersion(app);
 app.get('/api/auth/config',(req,res)=>res.json({success:true,ownerInitialized:authService.setting('owner_initialized','0')==='1',allowPublicRegistration:authService.setting('allow_public_registration','false')==='true',user:authService.session(readSessionToken(req))}));
 app.get('/api/auth/me',(req,res)=>{if(!req.user)return res.status(401).json({success:false,message:'未登录'});res.json({success:true,user:req.user});});
 app.post('/api/auth/change-password',async(req,res)=>{if(!req.user)return res.status(401).json({success:false});try{await authService.changePassword(req.user.id,req.body.currentPassword,req.body.newPassword);res.clearCookie('inboxharbor_session',{path:'/'});res.json({success:true,message:'密码已更新，请重新登录'});}catch(e){res.status(400).json({success:false,message:e.message});}});
