@@ -182,11 +182,44 @@
       '<p class="ih-muted">开启后每分钟检查一次，到期执行。新自动备份校验成功后删除超出份数的旧自动备份。</p><p role="status"></p><div data-list></div>';
     const [create,refresh,save]=box.querySelectorAll("button"),interval=box.querySelector("select"),keep=box.querySelector("input"),
       status=box.querySelector("[role=status]"),list=box.querySelector("[data-list]");
+    const report=element("section","ih-card");
+    report.hidden=true;
+    box.insertBefore(report,list);
+    function showPreview(data){
+      const {current,summary,restored}=data;
+      report.replaceChildren(element("h3","","恢复预览 · "+new Date(Number(data.id.split("-")[1])).toLocaleString()),
+        element("p","","已在临时副本演练，当前实例未切换。以下为记录数量，相同数量也可能包含不同数据。"));
+      if(!restored.owners||current.schemaVersion!==summary.schemaVersion)
+        report.append(element("strong","","请勿直接切换：快照缺少启用的 Owner 或数据库版本不一致。"));
+      const table=element("table","");
+      table.style.width="100%";
+      const head=table.createTHead().insertRow();
+      for(const label of ["项目","当前","快照","恢复后"])head.append(element("th","",label));
+      const body=table.createTBody();
+      for(const [key,label] of Object.entries({schemaVersion:"库版本",users:"用户",owners:"启用的 Owner",accounts:"邮箱",messages:"邮件",channels:"通知渠道",sessions:"会话",invitations:"邀请",shares:"分享",codes:"恢复码",schedules:"备份计划配置"})){
+        const row=body.insertRow();
+        row.append(element("th","",label));
+        for(const source of [current,summary,restored]){
+          const cell=row.insertCell();cell.textContent=String(source[key]);cell.style.textAlign="center";
+          if(source===restored&&current[key]!==source[key])cell.style.fontWeight="bold";
+        }
+      }
+      const wrap=element("div","");wrap.style.overflowX="auto";wrap.append(table);
+      const close=element("button","ih-button ih-button-quiet","关闭预览");
+      close.type="button";close.onclick=()=>{report.hidden=true;};
+      report.append(wrap,element("p","ih-muted","恢复会回退密码、权限、邮件及站点设置，清空全部会话、邀请、分享、恢复码和备份计划。请先另存当前备份，保管原主密钥，在隔离环境确认 Owner 可登录。"),close);
+      report.hidden=false;report.scrollIntoView({block:"nearest"});
+    }
     let loaded=false;
     async function run(action,id){
       box.querySelectorAll("button,input,select").forEach(x=>x.disabled=true);
+      report.hidden=true;
       status.textContent="正在处理…";
       try{
+        if(action==="preview"){
+          const result=await request(url+"/"+encodeURIComponent(id)+"/preview",{method:"POST",body:"{}"});
+          showPreview(result);status.textContent="恢复演练完成";return;
+        }
         let message="";
         if(action==="save"){
           await request(url,{method:"PUT",body:JSON.stringify({intervalHours:Number(interval.value),keep:Number(keep.value)})});
@@ -204,7 +237,8 @@
           const row=element("div","ih-org-bar"),check=element("button","ih-button ih-button-quiet","校验"),link=element("a","ih-button ih-button-quiet","下载加密包");
           check.type="button";check.onclick=()=>run("verify",item.id);
           link.href=url+"/"+encodeURIComponent(item.id)+"/download";
-          row.append(element("span","",(item.id.startsWith("auto-")?"自动":"手动")+" · "+new Date(item.created).toLocaleString()+" · "+Math.ceil(item.bytes/1024)+" KiB"),check,link);
+          const preview=element("button","ih-button ih-button-quiet","恢复预览");preview.type="button";preview.onclick=()=>run("preview",item.id);
+          row.append(element("span","",(item.id.startsWith("auto-")?"自动":"手动")+" · "+new Date(item.created).toLocaleString()+" · "+Math.ceil(item.bytes/1024)+" KiB"),check,preview,link);
           list.append(row);
         }
         status.textContent=message||(data.busy?"任务执行中，请稍后刷新":data.items.length?"共 "+data.items.length+" 份备份":"还没有备份");
