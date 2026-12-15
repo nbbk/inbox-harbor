@@ -15,7 +15,7 @@ const CHANNELS = {
 function publicConfig(config = {}) {
   const channels = Array.isArray(config.channels) ? config.channels : [];
   return { includeFullBody: false, shareLinkDays: Math.min(365, Math.max(1, Number(config.shareLinkDays) || 30)), channels: channels.map(channel => ({
-    id: channel.id, type: channel.type, enabled: channel.enabled,
+    id: channel.id, type: channel.type, enabled: channel.enabled, disclosure: disclosure(channel),
     // Credentials are write-only: the browser only learns that a value is present.
     configured: Object.fromEntries(Object.entries(channel.config || {}).map(([key, value]) => [key, Boolean(value)]))
   })) };
@@ -23,8 +23,21 @@ function publicConfig(config = {}) {
 function escapeHtml(value) {
   return String(value || '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 }
+function disclosure(channel){
+  return ['summary','link'].includes(channel?.disclosure)?channel.disclosure:'private';
+}
+function notificationInput(channel,mail,siteName,appUrl){
+  if(disclosure(channel)==='private')return {id:mail.id,privateNotice:true,siteName,appUrl};
+  return {id:mail.id,subject:mail.subject,sender:mail.sender,account:mail.account,receivedAt:mail.receivedAt,preview:mail.preview||mail.content,siteName,appUrl};
+}
 function messageFor(mail = {}) {
   const siteName = typeof mail.siteName === 'string' && mail.siteName.trim() ? mail.siteName.trim() : 'InboxHarbor';
+  if(mail.privateNotice){
+    const title=siteName+' · 收到新邮件';
+    const url=mail.appUrl||'';
+    const text='请登录邮件中心查看。';
+    return {title,content:text+'\n'+url,html:'<p>'+escapeHtml(title)+'</p><p>'+text+'</p><p>'+escapeHtml(url)+'</p>'};
+  }
   const title = mail.subject || `${siteName} 测试通知`;
   const account = mail.account || 'demo@inboxharbor.local';
   const sender = mail.sender || siteName;
@@ -152,7 +165,7 @@ async function send(channel, message, role) {
   }
 }
 async function sendAll(config, mail, role) {
-  const message = messageFor(mail);
-  return Promise.allSettled((config.channels || []).filter(c => c.enabled).map(c => send(c, message, role)));
+  return Promise.allSettled((config.channels||[]).filter(c=>c.enabled).map(c=>
+    send(c,messageFor(notificationInput(c,mail,mail.siteName,process.env.PUBLIC_BASE_URL||'')),role)));
 }
-module.exports = { CHANNELS, publicConfig, send, sendAll, messageFor, postJson, dingtalkSignedUrl, validateEmailConfig, validateChannelPolicy, validateExternalUrl, isPrivateOrLocalHost, createShareToken, verifyShareToken, notificationDeliveryKey, clearOAuthSecrets };
+module.exports = { disclosure, notificationInput, CHANNELS, publicConfig, send, sendAll, messageFor, postJson, dingtalkSignedUrl, validateEmailConfig, validateChannelPolicy, validateExternalUrl, isPrivateOrLocalHost, createShareToken, verifyShareToken, notificationDeliveryKey, clearOAuthSecrets };
