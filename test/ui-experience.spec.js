@@ -1348,3 +1348,46 @@ test("appearance follows the system, preserves manual settings and resets on log
   await expect(page.getByPlaceholder("邮箱地址")).toBeVisible();
   await expect(root).toHaveCSS("color-scheme","light");
 });
+
+test("phone swipes respect gesture boundaries, batch mode and independent reading",async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await unlock(page);await mockMailExperience(page);
+  const mails=["First","Next"].map(subject=>({id:subject,subject,content:subject,account:"a@example.com",isRead:true,sender:"demo@example.org"}));
+  await page.route("**/api/mails?*",r=>r.fulfill({json:{mails,pagination:{page:1,total:2,totalPages:1},facets:{全部:2}}}));
+  await page.reload();
+  const reader=page.locator("#ih-mail-reader"),title=reader.locator("h2");
+  const swipe=(x,y=0,host=reader,origin=190)=>host.locator(".ih-mail-body").evaluate((el,[x,y,origin])=>{
+    for(const type of ["touchstart","touchmove","touchend"]){
+      const end=type!=="touchstart";
+      const touch=new Touch({identifier:1,target:el,clientX:origin+(end?x:0),clientY:350+(end?y:0)});
+      el.dispatchEvent(new TouchEvent(type,{bubbles:true,cancelable:true,touches:type==="touchend"?[]:[touch],changedTouches:[touch]}));
+    }
+  },[x,y,origin]);
+  await expect(title).toHaveText("First");
+  await swipe(-120);
+  await expect(title).toHaveText("First");
+  await page.locator('.ih-mobile [data-page="profile"]').click();
+  await page.getByLabel("手机正文滑动").selectOption("on");
+  await page.locator('.ih-mobile [data-page="overview"]').click();
+  await page.reload();
+  await expect(title).toHaveText("First");
+  await swipe(-22);await swipe(-95,135);await swipe(-120,0,reader,380);
+  await expect(title).toHaveText("First");
+  await page.locator("#ih-mail-select-page").check();
+  await swipe(-120);
+  await expect(title).toHaveText("First");
+  await page.locator("#ih-mail-select-page").uncheck();
+  await swipe(-120,4);
+  await expect(title).toHaveText("Next");
+  await swipe(-120);
+  await expect(reader).toContainText("本页最后一封");
+  await reader.getByRole("button",{name:"独立阅读"}).click();
+  const dialog=page.locator(".ih-reading-dialog");
+  await swipe(110,0,dialog);
+  await expect(dialog.locator("h2")).toHaveText("First");
+  await expect(dialog.locator(".ih-mail-body")).toHaveText("First");
+  await page.keyboard.press("Escape");
+  await expect(title).toHaveText("First");
+  await reader.getByRole("button",{name:"下一封",exact:true}).click();
+  await expect(title).toHaveText("Next");
+});
