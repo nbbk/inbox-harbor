@@ -187,3 +187,16 @@ test('backup errors allowlist only stage and safe reason',()=>{
   }
   assert.deepEqual(describe('private-path','private-key'),describe('worker','UNKNOWN'));
 });
+
+test('snapshot progress stops repeated or regressing copies but lets advancing jobs continue',()=>{
+  let now=0;
+  const progress=require('../snapshot').progressGuard(()=>now);
+  for(const remainingPages of [1000,900,800,700]){
+    now+=9000;
+    progress({remainingPages});
+  }
+  now+=9999;
+  progress({remainingPages:1000});
+  now++;
+  assert.throws(()=>progress({remainingPages:700}),{code:'SQLITE_BUSY'});
+});
