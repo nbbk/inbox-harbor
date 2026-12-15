@@ -51,5 +51,9 @@ async function drill(){
   await operations.verifyBackup(restored,backup);
   assert.ok(fs.existsSync('compose.active.yaml'));
   console.log('Docker switch, rollback and encrypted snapshot recheck passed');
+  // Reuse the exact image built from the checked-out revision, never its data volume.
+  console.log(docker('run','--rm','--network=none','--read-only','--no-healthcheck',
+    '--tmpfs','/tmp:rw,nosuid,nodev,size=128m,mode=1777','--cpus=1','--memory=512m','--memory-swap=512m',
+    '-e','IH_RESOURCE_DRILL=isolated',old.id,'node','scripts/resource-drill.js'));
 }
 drill().catch(error=>{console.error(error.message);process.exitCode=1;});
