@@ -1583,3 +1583,37 @@ test('mail alias suggestion requires explicit confirmation and supports editing 
   await expect(dialog).toContainText('暂无记录');
   expect(revision).toBe(3);
 });
+
+test('reminder shortcut, due banner, original mail, snooze and completion',async({page})=>{
+  await unlock(page);await mockMailExperience(page);
+  let items=[],version=0;
+  await page.route('**/api/v1/reminders**',route=>{
+    const req=route.request();
+    const now=Date.now();
+    if(req.url().endsWith('/mail'))return route.fulfill({json:{id:'mail-a',subject:'提醒原文',content:'仍可查看正文'}});
+    if(req.method()==='PUT'){
+      const data=req.postDataJSON();
+      expect(data.revision).toBe(version);
+      expect(data.dueAt).toBeGreaterThan(now);
+      items=[{mailId:'mail-a',subject:'提醒原文',revision:++version,dueAt:version===1?now-100:data.dueAt}];
+    }
+    if(req.method()==='DELETE'){expect(req.postDataJSON().revision).toBe(version);items=[];}
+    return route.fulfill({json:{items,serverTime:now,due:items.filter(i=>i.dueAt<=now).length,total:items.length,next:items.find(i=>i.dueAt>now)?.dueAt}});
+  });
+  const dialog=page.locator('#ih-reminders'),banner=page.locator('#ih-reminder-banner');
+  await page.getByRole('button',{name:'稍后提醒',exact:true}).click();
+  await dialog.getByText('15 分钟后').click();
+  await expect(banner).toBeVisible();
+  await banner.click();
+  await dialog.getByText('查看邮件').click();
+  await expect(page.locator('.ih-reading-dialog')).toContainText('仍可查看正文');
+  await page.keyboard.press('Escape');
+  await page.locator('.ih-nav [data-page=workbench]').click();
+  await page.locator('#ih-workbench .ih-reminder-open').click();
+  await dialog.getByText('稍后再提醒').click();
+  await dialog.getByText('1 小时后',{exact:true}).click();
+  await expect(dialog).toContainText('待提醒');
+  await expect(banner).toBeHidden();
+  await dialog.getByText('完成',{exact:true}).click();
+  await expect(dialog).toContainText('暂无提醒');
+});
