@@ -1268,3 +1268,38 @@ test("audit filters and cursor paging remain independent of member management",a
   await expect(box).toContainText("登录成功");
   expect(await box.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
 });
+
+test("sidebar memory and mobile navigation keep the active page in view",async({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  await unlock(page);
+  const toggle=page.locator(".ih-side-toggle");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded","false");
+  await expect(page.locator(".ih-main")).toHaveCSS("margin-left","84px");
+  await page.locator(".ih-nav [data-page=guide]").click();
+  await page.reload();
+  await expect(toggle).toHaveAttribute("aria-expanded","false");
+  await expect(page.locator("#ih-guide")).toBeVisible();
+  await page.setViewportSize({width:390,height:844});
+  const active=page.locator('.ih-mobile [aria-current="page"]');
+  const visible=()=>active.evaluate(b=>{
+    const outer=b.parentElement.getBoundingClientRect(),rect=b.getBoundingClientRect();
+    return rect.left>=outer.left-1&&rect.right<=outer.right+1;
+  });
+  await expect.poll(visible).toBe(true);
+  await page.reload();
+  await expect(active).toHaveAttribute("data-page","guide");
+  await expect.poll(visible).toBe(true);
+  await page.getByRole("button",{name:"全部页面"}).click();
+  const dialog=page.getByRole("dialog",{name:"全部页面"});
+  await dialog.getByRole("button",{name:"工作台"}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(active).toHaveAttribute("data-page","workbench");
+  await expect.poll(visible).toBe(true);
+  await page.setViewportSize({width:768,height:900});
+  await expect(toggle).toBeHidden();
+  await page.setViewportSize({width:769,height:900});
+  await expect(toggle).toHaveAttribute("aria-expanded","false");
+  await toggle.click();
+  await expect(page.locator(".ih-main")).toHaveCSS("margin-left","240px");
+});
