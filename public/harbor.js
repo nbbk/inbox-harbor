@@ -87,6 +87,7 @@
     });
   }
   function lock() {
+    codesController?.stop();codesController=null;
     ++sessionEpoch;
     currentUser = null;
     pendingRecoveryCodes = null;
@@ -266,6 +267,7 @@
     return b;
   }
   function render() {
+    codesController?.stop();
     ++sessionEpoch;
     restorePreferences();
     root.innerHTML = "";
@@ -279,6 +281,7 @@
     const nav = element("nav", "ih-nav");
     [
       "概览|overview",
+      "验证码中心|codes",
       "邮箱账户|accounts",
       ...(currentUser?.role === "owner" ? ["连接器设置|connectors"] : []),
       "通知渠道|notifications",
@@ -300,6 +303,7 @@
     main.append(
       head,
       overview(),
+      codeCenter(),
       accounts(),
       ...(currentUser?.role === "owner" ? [connectors()] : []),
       notifications(),
@@ -311,6 +315,7 @@
     const mobile = element("nav", "ih-mobile");
     [
       "概览|overview",
+      "验证码中心|codes",
       "账户|accounts",
       ...(currentUser?.role === "owner" ? ["设置|connectors"] : []),
       "通知|notifications",
@@ -340,10 +345,122 @@
     load(authorizedId);
     renderRecoveryNotice();
   }
+  let codesController;
+  function codeCenter(){
+    const page=element("section","ih-page");
+    page.id="ih-codes";
+    page.innerHTML=`<div class="ih-section-head"><div><h1>验证码中心</h1><p class="ih-section-copy">从最近归档的 500 封邮件中显示最多 100 条。来源按发件域名推断，请核对原文。</p></div>
+      <button class="ih-button">刷新记录</button></div>
+      <div class="ih-code-tools"><select aria-label="按邮箱筛选验证码"><option value="">全部邮箱</option></select>
+      <input type="search" placeholder="搜索平台或邮箱" aria-label="搜索平台或邮箱" autocomplete="off">
+      <label><input type="checkbox"> 包含已过期</label></div>
+      <p role="status" class="ih-muted"></p><div id="ih-code-list"></div>`;
+    const list=page.querySelector("#ih-code-list"),status=page.querySelector("[role=status]"),select=page.querySelector("select");
+    const search=page.querySelector("[type=search]"),expired=page.querySelector("[type=checkbox]"),refresh=page.querySelector("button");
+    let items=[],generation=0,timer,tick,source,loaded="",visible=false,loading=false;
+    const dead=item=>!!item.expiresAt&&Date.parse(item.expiresAt)<=Date.now();
+    const copied=new Set();
+    function stop(){
+      visible=false;generation++;items=[];loading=false;
+      clearInterval(timer);clearInterval(tick);
+      source?.remove();source=null;list.replaceChildren();status.textContent="";
+    }
+    async function original(item){
+      const dialog=element("dialog","ih-dialog");
+      source=dialog;
+      const box=element("section","ih-dialog-card"),close=element("button","ih-button ih-button-quiet","关闭原文");
+      close.onclick=()=>dialog.close();
+      dialog.onclose=()=>{dialog.remove();if(source===dialog)source=null;};
+      const body=element("div","ih-code-body","正在读取原文…");
+      box.append(close,body);dialog.append(box);page.append(dialog);dialog.showModal();
+      try{
+        const data=await request("/api/v1/codes/"+encodeURIComponent(item.id)+"/source");
+        if(!dialog.isConnected)return;
+        body.replaceChildren(element("h2","",data.subject||"无主题"),element("p","",data.sender||""));
+        for(const raw of data.links||[]){
+          const url=new URL(raw);
+          if(url.protocol!=="https:"||url.username||url.password)continue;
+          const link=element("a","","打开验证链接 · "+url.host+" ↗");
+          link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";
+          link.onclick=e=>{if(!confirm("将离开本站并访问 "+url.origin+"。仅在你刚刚发起操作并确认域名时继续。"))e.preventDefault();};
+          body.append(link,element("br",""));
+        }
+        body.append(element("p","",data.content||"无正文"));
+      }catch{body.textContent="原文不可用，邮件可能已移除。";}
+    }
+    function draw(){
+      const q=search.value.trim().toLowerCase();
+      const rows=items.filter(item=>(expired.checked||!dead(item))&&[item.account,item.platform].some(v=>String(v).toLowerCase().includes(q)));
+      list.replaceChildren();
+      status.textContent=rows.length+" 条 · "+loaded+" 更新 · 每 30 秒刷新归档";
+      if(!rows.length)list.append(element("p","ih-card","暂无符合条件的验证码或验证链接。可切换邮箱或查看过期记录。"));
+      for(const item of rows){
+        const card=element("article","ih-card ih-code-card");
+        const head=element("div","ih-code-line");
+        head.append(element("strong","",item.platform),element("time","ih-muted",new Date(item.receivedAt).toLocaleString()));
+        card.append(head,element("div","ih-muted",item.account));
+        if(item.code){
+          const row=element("div","ih-code-line"),value=element("strong","ih-code-number","••••••");
+          const reveal=element("button","ih-button ih-button-quiet","显示"),copy=element("button","ih-button",copied.has(item.id)?"再次复制":"复制");
+          let shown=false;
+          reveal.onclick=()=>{shown=!shown;value.textContent=shown?item.code:"••••••";reveal.textContent=shown?"隐藏":"显示";};
+          copy.disabled=dead(item);
+          copy.onclick=async()=>{
+            if(dead(item))return draw();
+            if(await copyText(item.code,copy))copied.add(item.id);
+          };
+          row.append(value,reveal,copy);card.append(row);
+          const note=element("div","ih-muted",dead(item)?"预计已过期":item.expiresAt?"预计到期 "+new Date(item.expiresAt).toLocaleString():"邮件未明确有效时长");
+          if(item.expiresAt&&!dead(item))note.dataset.until=item.expiresAt;
+          card.append(note);
+        }
+        if(item.domains?.length)card.append(element("div","ih-muted","链接域名 · "+item.domains.join("、")));
+        const open=element("button","ih-button ih-button-quiet","查看原文");
+        open.onclick=()=>original(item);card.append(open);list.append(card);
+      }
+    }
+    async function fetchCodes(){
+      const seq=++generation;
+      loading=true;refresh.disabled=true;
+      try{
+        const result=await request("/api/v1/codes"+(select.value?"?accountId="+encodeURIComponent(select.value):""));
+        if(!visible||seq!==generation)return;
+        const chosen=select.value;
+        select.replaceChildren(new Option("全部邮箱",""));
+        for(const a of result.accounts)select.add(new Option(a.address,a.id));
+        select.value=chosen;
+        items=result.items;loaded=new Date().toLocaleTimeString();draw();
+      }catch{
+        if(seq!==generation)return;
+        items=[];list.replaceChildren();status.textContent="读取失败，请切换邮箱或重试。";
+      }finally{if(seq===generation){loading=false;refresh.disabled=false;}}
+    }
+    function start(){
+      stop();
+      if(document.hidden)return;
+      visible=true;status.textContent="正在读取验证码…";fetchCodes();
+      timer=setInterval(()=>{if(!source&&!loading)fetchCodes();},30000);
+      tick=setInterval(()=>{
+        for(const n of list.querySelectorAll("[data-until]")){
+          const left=Math.ceil((Date.parse(n.dataset.until)-Date.now())/1000);
+          if(left<=0){draw();break;}
+          n.textContent="预计剩余 "+Math.floor(left/60)+" 分 "+left%60+" 秒";
+        }
+      },1000);
+    }
+    select.onchange=start;refresh.onclick=start;search.oninput=expired.onchange=()=>{if(visible)draw();};
+    codesController={start,stop};
+    return page;
+  }
+  document.addEventListener("visibilitychange",()=>{
+    if(document.hidden)codesController?.stop();
+    else if(currentUser&&document.querySelector("#ih-codes.active"))codesController?.start();
+  });
   function show(page) {
     if (!currentUser) return;
     const allowed = new Set([...root.querySelectorAll("[data-page]")].map(button => button.dataset.page));
     if (!allowed.has(page)) page = "overview";
+    if(page==="codes")codesController?.start();else codesController?.stop();
     try { sessionStorage.setItem(`inboxharbor.active-page.${currentUser.id}`, page); } catch {}
     root
       .querySelectorAll(".ih-page")
