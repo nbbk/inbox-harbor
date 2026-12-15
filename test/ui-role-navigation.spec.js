@@ -27,6 +27,7 @@ for(const role of ["user","admin"])for(const width of [1440,390]){
   const config=await(await page.request.get("/api/auth/config")).json();
   await page.evaluate(id=>sessionStorage.setItem("inboxharbor.active-page."+id,"connectors"),config.user.id);
   await page.route("**/api/auth/config",route=>route.fulfill({json:{...config,user:{...config.user,role}}}));
+  await page.route("**/api/v1/site-help",route=>route.fulfill({json:{member:"本地支持说明",owner:"运维专属内容"}}));
   let settingsRequests=0;
   page.on("request",request=>{if(/\/api\/v1\/connectors(?:\/check)?$/.test(new URL(request.url()).pathname))settingsRequests++;});
   await page.route("**/api/v1/connectors/status",route=>route.fulfill({json:{success:true,providers:{google:{configured:true},microsoft:{configured:false}}}}));
@@ -47,6 +48,9 @@ for(const role of ["user","admin"])for(const width of [1440,390]){
   await expect(page.locator("#ih-guide")).not.toContainText("git pull");
   await expect(page.locator("#ih-guide")).not.toContainText("/www/wwwroot");
   await expect(page.locator("#ih-guide")).toContainText("添加与授权邮箱");
+  await expect(page.locator("#ih-site-help")).toContainText("本地支持说明");
+  await expect(page.locator("#ih-guide")).not.toContainText("运维专属内容");
+  await expect(page.locator("#ih-help-editor")).toHaveCount(0);
   expect(settingsRequests).toBe(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
   if(role==="user")await page.screenshot({path:"test-results/member-help-"+width+".png",fullPage:true});

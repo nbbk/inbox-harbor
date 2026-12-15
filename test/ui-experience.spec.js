@@ -1090,3 +1090,40 @@ test("Owner assigns per-member limits and reopens quota groups",async({page})=>{
   await expect(box.getByRole("combobox")).toHaveValue("0");
   await expect(box.getByLabel("每人邮箱上限")).toHaveValue("0");
 });
+
+test("Owner previews, publishes and withdraws role-specific site help",async({page})=>{
+  let data={revision:0,member:"",owner:""};
+  await page.route("**/api/v1/site-help",route=>{
+    if(route.request().method()==="PUT"){
+      const body=route.request().postDataJSON();
+      if(body.revision!==data.revision)return route.fulfill({status:409,json:{message:"版本冲突"}});
+      data={...body,revision:data.revision+1};
+    }
+    return route.fulfill({json:data});
+  });
+  await unlock(page);
+  const go=pageName=>page.locator('.ih-nav [data-page="'+pageName+'"]').click();
+  await go("admin");
+  const box=page.locator("#ih-help-editor");
+  await box.getByText("加载帮助设置").click();
+  const member=box.getByLabel("所有登录用户可见");
+  const owner=box.getByLabel("仅 Owner 可见");
+  await member.fill("<b>普通帮助</b>");
+  await owner.fill("运维提示");
+  await expect(box.locator("section p")).toHaveText(["<b>普通帮助</b>","运维提示"]);
+  await expect(box.locator("b")).toHaveCount(0);
+  await box.getByText("发布帮助",{exact:true}).click();
+  await expect(box.getByRole("status")).toContainText("帮助已发布");
+  await go("guide");
+  const display=page.locator("#ih-site-help");
+  await expect(display).toContainText("运维提示");
+  await expect(display.locator("b")).toHaveCount(0);
+  await go("admin");
+  await member.fill("");await owner.fill("");
+  await box.getByText("发布帮助",{exact:true}).click();
+  await expect(box.getByRole("status")).toContainText("帮助已发布");
+  const loaded=page.waitForResponse(r=>r.url().endsWith("/api/v1/site-help"));
+  await go("guide");await loaded;
+  await expect(display).toBeEmpty();
+  await expect(page.locator("#ih-guide")).toContainText("首次 Docker 手动启动");
+});

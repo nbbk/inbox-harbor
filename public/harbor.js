@@ -983,6 +983,7 @@
     if (!currentUser) return;
     const allowed = new Set([...root.querySelectorAll("[data-page]")].map(button => button.dataset.page));
     if (!allowed.has(page)) page = "overview";
+    if(page==="guide")refreshGuide();
     if(page==="workbench")root.querySelector("#ih-workbench").dispatchEvent(new Event("open-board"));
     if(page!=="overview")rememberReading();
     document.getElementById("ih-rule-preview")?.dispatchEvent(new Event("reset-preview"));
@@ -2552,7 +2553,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     reload.onclick=()=>sync(false);
     return section;
   }
-  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(featurePanel(),quotaGroups(),versionPanel(),diagnosticsPanel(),backupPanel(),davPanel(),syncPanel(),pushSettings(),imapSettings(),brandingSettings(),legalSettings(),Object.assign(element("section","ih-card"),{id:"ih-notice-editor"}));return s;}
+  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(featurePanel(),quotaGroups(),versionPanel(),diagnosticsPanel(),backupPanel(),davPanel(),syncPanel(),pushSettings(),imapSettings(),brandingSettings(),legalSettings(),helpSettings(),Object.assign(element("section","ih-card"),{id:"ih-notice-editor"}));return s;}
   function brandingSettings() {
     const section = element("section", "ih-card ih-branding-settings");
     section.append(element("h2", "", "站点品牌"), element("p", "ih-section-copy", "站点名称会显示在登录页、侧边栏和浏览器标题中。名称支持 1–60 个 Unicode 字符；留空恢复默认名称。"));
@@ -2822,6 +2823,78 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         button.textContent = "保存并检测配置";
       }
     };
+  }
+  function helpContent(box,data){
+    box.replaceChildren();
+    for(const [key,title] of [["member","本站使用提示"],["owner","Owner 运维备注"]]){
+      if(key==="owner"&&currentUser?.role!=="owner")continue;
+      if(typeof data[key]!=="string"||!data[key].trim())continue;
+      const card=element("section","ih-card");
+      const copy=element("p","",data[key].trim());
+      copy.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere";
+      card.append(element("h2","",title),copy);
+      box.append(card);
+    }
+  }
+  function helpSettings(){
+    const panel=element("section","ih-card");
+    panel.id="ih-help-editor";
+    const details=element("div"), preview=element("div");
+    const status=element("p","ih-muted");
+    status.setAttribute("role","status");
+    const reload=element("button","ih-button ih-button-quiet","加载帮助设置");
+    panel.append(element("h2","","帮助管理"),element("p","ih-section-copy","说明显示在内置帮助之前，每栏最多 4000 字，支持换行。仅显示纯文本，请勿填写凭据或个人隐私。清空对应栏后发布即可撤下。"),reload,status,details);
+    const fields={};
+    let revision;
+    const values=()=>({member:fields.member.value,owner:fields.owner.value});
+    for(const [key,title] of [["member","所有登录用户可见"],["owner","仅 Owner 可见"]]){
+      const label=element("label","ih-field-label",title);
+      const input=element("textarea");
+      input.rows=6;input.maxLength=4000;input.style.width="100%";
+      input.oninput=()=>{
+        status.textContent="修改尚未发布";
+        helpContent(preview,values());
+      };
+      fields[key]=input;
+      label.append(input);details.append(label);
+    }
+    const save=element("button","ih-button","发布帮助");
+    details.append(element("h3","","预览"),preview,save);
+    details.hidden=true;
+    async function sync(write){
+      reload.disabled=true;details.inert=true;
+      status.textContent=write?"发布中…":"加载中…";
+      try{
+        const data=await request("/api/v1/site-help",write?{method:"PUT",body:JSON.stringify({revision,...values()})}:{cache:"no-store"});
+        if(!panel.isConnected)return;
+        if(!Number.isSafeInteger(data.revision)||typeof data.member!=="string"||typeof data.owner!=="string")throw Error("加载失败，请重新登录后再试");
+        revision=data.revision;
+        fields.member.value=data.member;fields.owner.value=data.owner;
+        helpContent(preview,data);details.hidden=false;
+        reload.textContent="重新加载并放弃未发布修改";
+        status.textContent=write?"帮助已发布，重新进入使用说明即可查看":"已加载当前版本";
+        if(write&&root.querySelector("#ih-guide.active"))refreshGuide();
+      }catch(error){status.textContent=error.message;}
+      finally{reload.disabled=false;details.inert=false;}
+    }
+    reload.onclick=()=>sync(false);
+    save.onclick=()=>sync(true);
+    return panel;
+  }
+  let helpSequence=0;
+  async function refreshGuide(){
+    const guide=root.querySelector("#ih-guide");
+    const seq=++helpSequence;
+    guide.querySelector("#ih-site-help")?.remove();
+    const box=element("div");
+    box.id="ih-site-help";
+    guide.querySelector(".ih-section-head").after(box);
+    try{
+      const data=await request("/api/v1/site-help",{cache:"no-store"});
+      if(box.isConnected&&seq===helpSequence)helpContent(box,data);
+    }catch{
+      if(box.isConnected&&seq===helpSequence)box.textContent="站点补充说明暂不可用，可重新进入本页重试。";
+    }
   }
   function guide() {
     const s = element("section", "ih-page");
