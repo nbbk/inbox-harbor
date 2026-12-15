@@ -14,7 +14,7 @@ function createIndex({Database=DatabaseSync,maxPages=2048,maxRows=4000,idleMs=30
   }
   function start(user){
     const db=new Database(':memory:');
-    cache={db,user,known:new Map(),serial:0,full:false};
+    cache={db,user,created:Date.now(),known:new Map(),serial:0,full:false};
     db.exec("PRAGMA temp_store=MEMORY; PRAGMA page_size=4096; PRAGMA max_page_count="+maxPages+
       "; CREATE VIRTUAL TABLE grams USING fts5(body,content='',tokenize='trigram case_sensitive 1')");
     cache.insert=db.prepare('INSERT INTO grams(rowid,body) VALUES(?,?)');
@@ -24,7 +24,7 @@ function createIndex({Database=DatabaseSync,maxPages=2048,maxRows=4000,idleMs=30
     if(disabled||term.includes('\0')||!term.isWellFormed()||Array.from(term).length<3)return null;
     let c,hits,limit;
     try{
-      if(cache?.user!==user){close();start(user);}
+      if(cache?.user!==user||Date.now()-cache.created>=1800000){close();start(user);}
       clearTimeout(timer);timer=setTimeout(close,idleMs).unref();
       c=cache;limit=c.serial;
       hits=new Set(c.find.all('"'+term.replaceAll('"','""')+'"').map(r=>r.rowid));
