@@ -1235,3 +1235,32 @@ test("optional authenticator setup, recovery notice, login challenge and disable
   await panel.getByText("确认关闭双重验证").click();
   await expect(panel).toContainText("双重验证已关闭");
 });
+
+test("audit filters and cursor paging remain independent of member management",async({page})=>{
+  await unlock(page);
+  let calls=0;
+  await page.route("**/api/auth/audit**",route=>{
+    const params=new URL(route.request().url()).searchParams;
+    if(++calls===1)return route.fulfill({status:500,json:{message:"fixture"}});
+    const older=params.has("before");
+    const event={created_at:"2025-01-01T00:00:00.000Z",actor_email:"monitor@example.com",action:older?"session.revoked":"login.success"};
+    return route.fulfill({json:{events:params.has("action")?[]:[event],next:older?null:"2025-01-01T00:00:00.000Z|test"}});
+  });
+  expect(calls).toBe(0);
+  await page.locator('.ih-nav [data-page="admin"]').click();
+  const box=page.locator("#ih-audit");
+  await expect(box.getByRole("status")).toContainText("审计读取失败");
+  await expect(page.locator("#ih-users")).toContainText("qa-owner@example.com");
+  await box.getByLabel("审计类别").selectOption("security");
+  await expect(box).toContainText("登录成功");
+  await box.getByText("加载更早记录").click();
+  await expect(box).toContainText("撤销登录");
+  await expect(box.getByRole("status")).toContainText("已显示 2 条");
+  await page.setViewportSize({width:390,height:844});
+  await box.getByLabel("审计事件代码").fill("none");
+  await box.getByText("查询审计").click();
+  await expect(box.getByRole("status")).toContainText("没有符合条件");
+  await box.getByText("重置查询").click();
+  await expect(box).toContainText("登录成功");
+  expect(await box.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
+});
