@@ -331,3 +331,7 @@ body:has(#ih-privacy-screen[open]) dialog:not(#ih-privacy-screen){visibility:hid
 #ih-global-search .ih-board-row{margin-block:10px}
 #ih-global-search [hidden]{display:none}
 @media(max-width:480px){.ih-head:has(#ih-privacy-toggle) .ih-user-menu{flex-basis:100%}}
+
+#ih-account-health[hidden],#ih-account-health button[hidden]{display:none!important}
+#ih-account-health:not([hidden]){display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 16px;border-inline-start:4px solid #d58a20}
+#ih-account-health span{flex:1 1 240px}
