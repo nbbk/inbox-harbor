@@ -1406,8 +1406,7 @@
       );
       button.append(top, subject, preview, meta);
       button.onclick = () => {
-        const wasUnread = mail.isRead === false;
-        if (wasUnread) { mail.isRead = true; updateMailState(mail, {isRead:true}, false); }
+        markOpened(mail);
         mailState.selectedId = mail.id;
         renderMailCenter();
         if (matchMedia("(max-width: 768px)").matches)
@@ -1558,7 +1557,7 @@
       if(!target){position.textContent=delta>0?"本页最后一封":"本页第一封";return;}
       if(!dialog){moveReader(delta);return;}
       mailState.selectedId=target.id;
-      if(target.isRead===false){target.isRead=true;updateMailState(target,{isRead:true},false);}
+      markOpened(target);
       renderMailCenter();
       redraw(target);
       dialog.scrollTop=0;
@@ -1822,6 +1821,13 @@
 
   }
 
+  const markingRead=new WeakSet();
+  async function markOpened(mail){
+    if(mail.isRead!==false||markingRead.has(mail))return;
+    markingRead.add(mail);
+    try{await updateMailState(mail,{isRead:true},false);}
+    finally{markingRead.delete(mail);}
+  }
   async function updateMailState(mail, changes, rerender = true) {
     try {
       const result = await mailMutation(`/api/mails/${encodeURIComponent(mail.id)}/state`, {
