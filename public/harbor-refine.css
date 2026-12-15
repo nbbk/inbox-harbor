@@ -319,3 +319,9 @@ html[data-ih-list-size="large"] .ih-mail-row :is(time,small){font-size:13px}
 #ih-privacy-screen button{background:white;color:#124663}
 body:has(#ih-privacy-screen[open]){overflow:hidden}
 body:has(#ih-privacy-screen[open]) dialog:not(#ih-privacy-screen){visibility:hidden}
+
+#ih-reminder-banner[hidden]{display:none}
+#ih-reminder-banner:not([hidden]){width:100%;margin:0 0 16px;border:1px solid currentColor;white-space:normal}
+#ih-reminders .ih-board-row{margin-block:10px}
+#ih-reminders summary{cursor:pointer}
+#ih-reminders .ih-card{min-width:0;max-width:100%}
