@@ -1454,7 +1454,7 @@
         include.type="button";
         include.onclick=()=>{
           if(body.value.length+quote.length>body.maxLength){alert("正文过长，请自行摘录");return;}
-          body.value+=quote;include.remove();
+          body.value+=quote;include.remove();changed();
         };
         help.before(include);
       }
