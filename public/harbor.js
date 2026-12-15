@@ -123,6 +123,65 @@
     for (const [text, href] of [['隐私权政策','/privacy'],['服务条款','/terms']]) { const a = element('a','',text); a.href = href; nav.append(a); }
     return nav;
   }
+  function diagnosticsPanel(){
+    const box=element("section","ih-card");
+    box.id="ih-diagnostics";
+    box.innerHTML=`<h2>系统监控与诊断</h2>
+      <p class="ih-muted">按需采样，10 秒内复用结果。报告只含资源用量、版本、计数和任务状态，不含邮件、用户地址、密钥或服务器路径。</p>
+      <div class="ih-org-bar"><button type="button" class="ih-button">读取运行状态</button>
+      <button type="button" class="ih-button ih-button-quiet" disabled>下载诊断报告</button></div>
+      <p role="status" class="ih-muted"></p><div data-output></div>`;
+    const [read,download]=box.querySelectorAll("button");
+    const output=box.querySelector("[data-output]"),status=box.querySelector("[role=status]");
+    let report;
+    const bytes=n=>n==null?"未知":n>=1073741824?(n/1073741824).toFixed(2)+" GiB":(n/1048576).toFixed(1)+" MiB";
+    const messages={
+      disk_low:"数据分区可用空间低于 512 MiB 或 5%，请检查容量并安排扩容。",
+      storage_unknown:"部分磁盘指标不可用，请检查数据目录挂载和访问权限。",
+      paused:"自动收信已暂停，可在下方同步设置中恢复。",
+      sync:"最近有任务或异常的轮次出现失败或状态变化，请检查同步设置与邮箱连接。",
+      delivery:"存在失败投递记录，请相关用户检查通知渠道和重试情况。"
+    };
+    read.onclick=async()=>{
+      read.disabled=download.disabled=true;
+      status.textContent="正在采样…";output.replaceChildren();report=null;
+      try{
+        const result=await request("/api/v1/system/diagnostics");
+        if(!box.isConnected)return;
+        const {runtime,disk,data,sync,generatedAt,warnings}=result.report;
+        const d=data.deliveries;
+        status.textContent="采样时间 "+new Date(generatedAt).toLocaleString()+" · v"+result.report.version+" · 数据库结构版本 "+data.schema;
+        for(const key of warnings)output.append(element("p","",messages[key]));
+        const grid=element("div","");
+        grid.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:12px";
+        const seconds=runtime.uptimeSeconds;
+        for(const [title,value] of [
+          ["进程 CPU",runtime.cpuPercent+"%"],["常驻内存",bytes(runtime.rss)],
+          ["运行时长",Math.floor(seconds/3600)+" 小时 "+Math.floor(seconds%3600/60)+" 分"],
+          ["数据库",bytes(disk.database)],["可用空间",bytes(disk.free)],["数据分区容量",bytes(disk.total)],
+          ["启用用户",data.users],["近 15 分钟活跃用户",data.activeUsers],["有效会话",data.validSessions],
+          ["邮箱账户",data.accounts],["归档邮件",data.messages],["当前后台取件",sync.active],
+          ["通知已投递",d.delivered],["通知待处理 / 发送中",d.pending+" / "+d.sending],["通知失败",d.failed],
+          ["通知跳过 / 未知",d.skipped+" / "+d.unknown],["测试投递",d.tests],["卷内快照目录",disk.snapshots??"未知"]
+        ]){
+          const tile=element("div","");
+          tile.style.cssText="padding:12px;border:1px solid #dae6ec;border-radius:10px;display:grid;gap:6px";
+          tile.append(element("span","ih-muted",title),element("strong","",String(value)));grid.append(tile);
+        }
+        output.append(grid,element("p","ih-muted","CPU 按单核 100% 计，多核可超过 100%。数据库主文件另有 WAL "+bytes(disk.wal)+"、共享内存 "+bytes(disk.shared)+"。快照目录数不代表备份完整或可恢复。通知统计为现存记录，失败项可能仍会重试。"));
+        report=result.report;download.disabled=false;
+      }catch{status.textContent="读取失败，请稍后重试。";}
+      finally{read.disabled=false;}
+    };
+    download.onclick=()=>{
+      if(!report)return;
+      const a=element("a","");
+      a.href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:"application/json"}));
+      a.download="diagnostics-"+report.generatedAt.slice(0,10)+".json";
+      a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+    };
+    return box;
+  }
   function syncPanel(){
     const box=element("section","ih-card");
     box.id="ih-sync-settings";
@@ -1115,7 +1174,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');danger.id='ih-delete-account';danger.type='button';s.append(danger);}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});alert('密码已更新，请重新登录');lock();}catch(error){alert(error.message);}};
     s.querySelector('#ih-logout-all').onclick=async()=>{await request('/api/auth/logout-all',{method:'POST'});lock();}; return s;
   }
-  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(versionPanel(),syncPanel(),imapSettings(),brandingSettings(),legalSettings());return s;}
+  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';if(currentUser?.role==='owner')s.append(versionPanel(),diagnosticsPanel(),syncPanel(),imapSettings(),brandingSettings(),legalSettings());return s;}
   function brandingSettings() {
     const section = element("section", "ih-card ih-branding-settings");
     section.append(element("h2", "", "站点品牌"), element("p", "ih-section-copy", "站点名称会显示在登录页、侧边栏和浏览器标题中。名称支持 1–60 个 Unicode 字符；留空恢复默认名称。"));
