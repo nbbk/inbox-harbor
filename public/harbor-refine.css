@@ -306,3 +306,16 @@ html[data-ih-list-size="large"] .ih-mail-row :is(time,small){font-size:13px}
   .ih-swipe-controls .ih-muted{font-size:12px}
   html[data-ih-swipe="on"] :is(#ih-mail-reader,.ih-reading-dialog) .ih-mail-body{touch-action:pan-y pinch-zoom}
 }
+
+.ih-head:has(#ih-privacy-toggle){display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ih-head:has(#ih-privacy-toggle) .ih-user-menu{flex:1 1 72px;justify-content:flex-end}
+#ih-privacy-screen[open]{
+  position:fixed;inset:0;box-sizing:border-box;width:100%;height:100%;max-width:none;max-height:none;
+  margin:0;border:0;border-radius:0;padding:24px;overflow:auto;background:#10283e;color:white;
+  display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center;
+}
+#ih-privacy-screen::backdrop{background:#10283e}
+#ih-privacy-screen h2,#ih-privacy-screen p{color:white}
+#ih-privacy-screen button{background:white;color:#124663}
+body:has(#ih-privacy-screen[open]){overflow:hidden}
+body:has(#ih-privacy-screen[open]) dialog:not(#ih-privacy-screen){visibility:hidden}
