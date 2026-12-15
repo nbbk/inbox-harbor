@@ -63,6 +63,15 @@ function counts(db){
     (SELECT count(*) FROM instance_settings WHERE key='backup_schedule') AS schedules,
     (SELECT count(*) FROM instance_settings WHERE key='backup_dav' AND value!='') AS dav`).get()};
 }
+// Native SQLite may retry a busy step internally without rejecting backup().
+function progressGuard(clock=()=>performance.now()){
+  let best=Infinity,last=clock();
+  return ({remainingPages})=>{
+    const now=clock();
+    if(remainingPages<best){best=remainingPages;last=now;}
+    else if(now-last>=10000)throw Object.assign(Error('Snapshot stalled'),{code:'SQLITE_BUSY'});
+  };
+}
 async function run({dir,file,key,source,preview},mark=()=>{}){
   mark('prepare');
   const tmp=fs.mkdtempSync(path.join(dir,'.stage-'));
@@ -88,7 +97,7 @@ async function run({dir,file,key,source,preview},mark=()=>{}){
         try{
           db.exec('PRAGMA busy_timeout=3000');
           space(dir,2*db.prepare('PRAGMA page_size').get().page_size*db.prepare('PRAGMA page_count').get().page_count);
-          await backup(db,target,{rate:128});
+          await backup(db,target,{rate:128,progress:progressGuard()});
         }finally{db.close();}
         fs.renameSync(target,plain);
         break;
@@ -139,4 +148,4 @@ if(!isMainThread&&workerData?.snapshotJob){
   Promise.resolve().then(()=>restore(file,dir,keyPath?fs.readFileSync(keyPath):require('./storage').decodeMasterKey(process.env.INBOXHARBOR_MASTER_KEY)))
     .then(console.log).catch(()=>{console.error('恢复失败，请检查备份、原主密钥、磁盘空间和目标目录（必须不存在）');process.exitCode=1;});
 }
-module.exports={restore,run};
+module.exports={restore,run,progressGuard};
