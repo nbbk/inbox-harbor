@@ -147,9 +147,10 @@ test('Owner features protect direct requests, notifications and existing share U
   const notify=()=>pushTenantNotifications([{userId:owner.id,mail}],{sendFn:async()=>{calls++;},messageForFn:data=>{assert.ok(!String(data.appUrl).includes("/shared/mail/"));return {};}});
   await notify();
   assert.equal(calls,0);
-  const {profileExport,...legacy}=off;
+  const {profileExport,scheduledSend,...legacy}=off;
   const next=await call(mine,'PUT',url,{values:{...legacy,notifications:true},revision:saved.revision});
   assert.equal(next.values.profileExport,false);
+  assert.equal(next.values.scheduledSend,false);
   await notify();
   assert.equal(calls,1);
   await call(mine,'PUT',url,{action:"reset",revision:next.revision});

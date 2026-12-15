@@ -309,12 +309,12 @@
     panel.id="ih-features";
     const options=[
       ["google","新增 Google OAuth 邮箱"],["microsoft","新增 Microsoft OAuth 邮箱"],["imap","新增及完成 IMAP 连接"],
-      ["downloads","附件下载"],["csvImport","CSV 导入"],["profileExport","邮箱账户资料导出（JSON）"],["sending","邮箱发信及测试发送"],["notifications","通知推送、测试和重试"],
+      ["downloads","附件下载"],["csvImport","CSV 导入"],["profileExport","邮箱账户资料导出（JSON）"],["sending","邮箱发信及测试发送"],["scheduledSend","允许定时发送"],["notifications","通知推送、测试和重试"],
       ["sharing","公开邮件分享"],["invitations","创建及接受邀请"],["selfDelete","普通用户自助注销"]
     ];
     panel.innerHTML=`<h2>全站功能开关</h2><p class="ih-muted">默认全部开启。保存后服务端立即执行，其他已打开的页面刷新后更新入口。已开始的请求可能继续完成。公开注册在上方单独管理。</p>
       <fieldset disabled style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px;border:0;padding:12px 0;min-width:0"></fieldset>
-      <p class="ih-muted">关闭资料导出会停用批量下载入口，用户仍能查看和复制本人可见的邮箱资料。关闭新增连接不影响已绑定邮箱的收信与 OAuth 续期。发信与通知渠道分别控制。暂停通知时新邮件不会补推，已有待重试记录恢复后继续处理。</p>
+      <p class="ih-muted">关闭定时发送或邮箱发信会停止所有待发预约。重新开启或撤销设置不会补发，用户可在定时发件箱转为草稿。关闭资料导出会停用批量下载入口，用户仍能查看和复制本人可见的邮箱资料。关闭新增连接不影响已绑定邮箱的收信与 OAuth 续期。发信与通知渠道分别控制。暂停通知时新邮件不会补推，已有待重试记录恢复后继续处理。</p>
       <p class="ih-muted">暂停分享后通知指向登录页。重新开启时，未过期且未撤销的旧链接可再次访问。暂停邀请不会撤销已有邀请。</p>
       <div class="ih-org-bar"><button class="ih-button">保存功能开关</button><button class="ih-button ih-button-quiet">恢复全部开启</button><button class="ih-button ih-button-quiet">撤销上次更改</button><button class="ih-button ih-button-quiet">重新读取开关</button></div><p role="status"></p>`;
     const fields=panel.querySelector("fieldset"),buttons=[...panel.querySelectorAll("button")],status=panel.querySelector("[role=status]");
@@ -325,7 +325,7 @@
     }
     let revision,canUndo;
     async function run(action){
-      if(action!=="read"&&!confirm("确认更改全站设置？恢复公开分享会让有效的旧链接重新可用。"))return;
+      if(action!=="read"&&!confirm("确认更改全站设置？关闭定时发送或发信会停止所有待发预约，需用户重新预约。已发出的请求无法撤回。恢复公开分享会让有效的旧链接重新可用。"))return;
       const values=Object.fromEntries(options.map(([key])=>[key,fields.elements[key].checked]));
       fields.disabled=true;buttons.forEach(b=>b.disabled=true);
       try{
@@ -2713,10 +2713,11 @@
     box.append(element("h2","","定时发件箱"),close,status);
     dialog.append(box);document.body.append(dialog);dialog.showModal();
     try{
-      const {items}=await request("/api/v1/outbox");
+      const {items,paused}=await request("/api/v1/outbox");
       status.textContent=items.length?"时间按本机时区显示。超过 10 分钟未执行的预约将暂停。":"暂无定时邮件";
+      if(paused)status.textContent="站点已暂停定时发信。可将未发送的预约转为草稿，恢复后需重新预约。";
       for(const item of items){
-        const state={pending:"等待发送",blocked:"权限已变化",sending:"发送中",uncertain:"结果未知，请先核对原邮箱已发送目录",expired:"已过期"}[item.state];
+        const state={pending:"等待发送",blocked:"已停止，请检查发信设置后重新预约",sending:"发送中",uncertain:"结果未知，请先核对原邮箱已发送目录",expired:"已过期"}[item.state];
         const row=element("article");
         row.style.overflowWrap="anywhere";
         row.append(element("h3","",item.subject),element("p","",item.sender+" → "+item.to),element("p","",new Date(item.due).toLocaleString()+" · "+state));
@@ -2883,6 +2884,11 @@
     form.querySelector(".ih-dialog-close").onclick = dismiss;
     form.querySelector(".ih-compose-cancel").onclick = dismiss;
     const schedule=form.querySelector('[type="datetime-local"]');
+    if(!featureOn("scheduledSend")){
+      schedule.disabled=true;
+      schedule.parentElement.hidden=true;
+      schedule.parentElement.style.display="none";
+    }
     const caption=()=>form.querySelector('[type="submit"]').textContent=schedule.value?"预约发送":"发送邮件";
     schedule.oninput=caption;
     form.onsubmit = async (event) => {

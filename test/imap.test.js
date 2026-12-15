@@ -138,6 +138,24 @@ test("verify does not persist; credentials stay private and SMTP honors permissi
     await assert.rejects(require('../server').__sendOnce('https://example.invalid',{method:'POST'}),/response lost/);
     assert.equal(network.mock.calls.length,1);
     network.mock.restore();
+    async function scheduleSwitch(enabled){
+      const {values,revision}=await (await call(features)).json();
+      const result=await call(features,{values:{...values,scheduledSend:enabled},revision},"PUT");
+      assert.equal(result.status,200);
+      assert.equal((await result.json()).values.sending,true);
+    }
+    const held=await schedule("hold");
+    await scheduleSwitch(false);
+    const d=await (await call('/api/v1/drafts',msg)).json();
+    assert.equal((await call(queueUrl,{...msg,due,confirm:true,draftId:d.id,revision:d.revision})).status,403);
+    assert.equal((await call('/api/v1/drafts/'+d.id)).status,200);
+    assert.equal((await (await call(queueUrl)).json()).paused,true);
+    await scheduleSwitch(true);
+    await __outbox.tick(due);
+    assert.equal(imap.smtp.mock.calls.length,2);
+    await scheduleSwitch(false);
+    assert.equal((await call(queueUrl+'/'+held+'/cancel',{state:'blocked'})).status,200);
+    await scheduleSwitch(true);
     const cancelled=await schedule("cancel-me");
     assert.equal((await call(queueUrl+'/'+cancelled+'/cancel',{state:'pending'})).status,200);
     await schedule("restored");
@@ -154,6 +172,20 @@ test("verify does not persist; credentials stay private and SMTP honors permissi
     assert.equal(imap.smtp.mock.calls.length,2);
     await Promise.all([__outbox.tick(due),__outbox.tick(due)]);
     assert.equal(imap.smtp.mock.calls.at(-1).arguments[1].subject,"once");
+    const race=await schedule("during-check",1000);
+    let granted;
+    imap.smtp.mock.mockImplementationOnce(async(a,m,check)=>{
+      await scheduleSwitch(false);
+      await scheduleSwitch(true);
+      granted=check();
+      throw Error("test");
+    });
+    await __outbox.tick(due+1000);
+    assert.equal(granted,false);
+    assert.equal((await call(queueUrl+'/'+race+'/cancel',{state:'uncertain'})).status,200);
+    await scheduleSwitch(false);
+    assert.equal((await call("/api/mails/send",{...msg,parentMailId:undefined,subject:"manual"})).status,200);
+    await scheduleSwitch(true);
     await call("/api/accounts/"+saved.accountId+"/permissions",{sendEnabled:false},"PUT");
     assert.equal((await call("/api/mails/send",msg)).status,403);
     const savedAgain=await (await call('/api/v1/drafts',msg)).json();
@@ -161,7 +193,7 @@ test("verify does not persist; credentials stay private and SMTP honors permissi
     assert.equal((await call('/api/v1/drafts/'+savedAgain.id)).status,200);
     await __outbox.tick(due+6000);
     await __outbox.tick(due+7000);
-    assert.equal(imap.smtp.mock.calls.length,3);
+    assert.equal(imap.smtp.mock.calls.length,5);
     assert.equal((await (await call('/api/mails/'+restoredId+'/thread')).json()).total,2);
     assert.deepEqual((await (await call(queueUrl)).json()).items.map(x=>x.state),['uncertain','blocked']);
   }finally{await new Promise(r=>server.close(r));closeStorage();fs.rmSync(dir,{force:true,recursive:true});}

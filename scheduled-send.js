@@ -11,7 +11,7 @@ function registerOutbox(app,storage,auth,features,withDraft,deliver,valid){
   const db=storage.db,url='/api/v1/outbox';
   db.exec("CREATE TABLE IF NOT EXISTS scheduled_mail(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,due INTEGER NOT NULL,state TEXT NOT NULL,payload TEXT NOT NULL); CREATE INDEX IF NOT EXISTS scheduled_due ON scheduled_mail(state,due)");
   function account(user,id){
-    if(!features.enabled('sending')||!db.prepare('SELECT id FROM users WHERE id=? AND enabled=1').get(user))return;
+    if(!features.enabled('scheduledSend')||!features.enabled('sending')||!db.prepare('SELECT id FROM users WHERE id=? AND enabled=1').get(user))return;
     const a=new UserRepository(storage,user).get('accounts',id)?.payload;
     if(!a?.sendEnabled||a.needsSetup)return;
     if(a.provider==='imap')return a;
@@ -38,7 +38,7 @@ function registerOutbox(app,storage,auth,features,withDraft,deliver,valid){
       const {sender,values:{subject,to}}=unpack(row);
       return {id:row.id,due:row.due,state:row.state,sender,subject,to};
     });
-    res.json({items});
+    res.json({items,paused:!features.enabled('scheduledSend')||!features.enabled('sending')});
   });
   app.post(url,withDraft((req,res,clear)=>{
     const user=req.user.id,{accountId,to,subject,body,due,confirm}=req.body||{};
@@ -88,7 +88,9 @@ function registerOutbox(app,storage,auth,features,withDraft,deliver,valid){
         const a=account(user.id,values.accountId);
         if(!a||a.username!==sender||a.provider!==provider){state='blocked';continue;}
         const response={status(code){if(code===403||code===400)state='blocked';return this;},json(){}};
-        await deliver({user,body:values},response,()=>db.prepare("DELETE FROM scheduled_mail WHERE id=? AND state='sending'").run(row.id));
+        const epoch=features.scheduleEpoch();
+        const stillScheduled=()=>features.scheduleEpoch()===epoch&&features.enabled('scheduledSend')&&features.enabled('sending');
+        await deliver({user,body:values,stillScheduled},response,()=>db.prepare("DELETE FROM scheduled_mail WHERE id=? AND state='sending'").run(row.id));
       }catch{state='uncertain';}
       finally{
         db.prepare("UPDATE scheduled_mail SET state=? WHERE id=? AND state='sending'").run(state,row.id);
