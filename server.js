@@ -1785,6 +1785,15 @@ app.get("/auth/google/callback", async (req, res) => {
 
 // --- REST API ENDPOINTS ---
 
+function attentionRequired(account,health){
+  return !account.needsSetup&&account.status!=="pending"&&
+    ["network","authorization","permission","configuration","sync_failed"].includes(health.state);
+}
+app.get("/api/v1/account-health",(req,res)=>{
+  const accounts=loadTenantState(storage,req.user.id).accounts;
+  const count=accounts.filter(a=>attentionRequired(a,accountHealth(a))).length;
+  res.set("Cache-Control","private, no-store").json({success:true,count});
+});
 function publicAccount(account) {
   const {
     password,
@@ -1799,7 +1808,8 @@ function publicAccount(account) {
     lastSyncError,
     ...safe
   } = account;
-  return { ...safe, health: accountHealth(account) };
+  const health=accountHealth(account);
+  return { ...safe, health, attentionRequired:attentionRequired(account,health) };
 }
 
 app.get("/api/tg/config", (req, res) => res.status(410).json({ success: false, message: "旧 Telegram 配置接口已停用，请使用通知渠道设置。" }));
