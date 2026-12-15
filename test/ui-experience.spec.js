@@ -194,7 +194,7 @@ test("Owner version card checks only on demand and handles offline upstream", as
   expect(checks).toBe(1);
 });
 
-for (const mode of ["success","failed","wrong-user","expired","paused"]) {
+for (const mode of ["success","failed","wrong-user","expired","paused","search"]) {
   test("first sync after authorization: " + mode, async ({page}) => {
     await unlock(page);
     await mockMailExperience(page);
@@ -203,9 +203,12 @@ for (const mode of ["success","failed","wrong-user","expired","paused"]) {
     if(mode==="paused") await page.route("**/api/accounts", route=>route.fulfill({json:{accounts:[{
       id:"account-a",provider:"google",username:"a@example.com",status:"active",readEnabled:true,syncEnabled:false
     }]}}));
-    await page.route("**/api/accounts/fetch-mail",route=>{
+    let release;
+    const wait = new Promise(resolve=>{release=resolve;});
+    await page.route("**/api/accounts/fetch-mail",async route=>{
+      if(mode==="search") await wait;
       calls.push([route.request().method(),route.request().postDataJSON()]);
-      return route.fulfill({json:{success:true,results:[{accountId:"account-a",ok:mode==="success",newMailCount:1,health:{hint:"请重新授权"}}]}});
+      return route.fulfill({json:{success:true,results:[{accountId:"account-a",ok:["success","search"].includes(mode),newMailCount:0,archivedCount:1,health:{hint:"请重新授权"}}]}});
     });
     await page.evaluate(async mode=>{
       const {user}=await fetch("/api/auth/config").then(r=>r.json());
@@ -222,7 +225,16 @@ for (const mode of ["success","failed","wrong-user","expired","paused"]) {
       return;
     }
     await expect(panel).toBeVisible();
-    await expect(panel).toContainText(mode==="success"?"新增 1 封":mode==="paused"?"同步已关闭":"请重新授权");
+    if(mode==="search") {
+      const query = r => new URL(r.url()).searchParams.get("q")==="invoice";
+      const initial=page.waitForResponse(query);
+      await page.locator("#ih-mail-search").fill("invoice");
+      await initial;
+      const refreshed=page.waitForRequest(query);
+      release();
+      await refreshed;
+    }
+    await expect(panel).toContainText(["success","search"].includes(mode)?"新增 1 封":mode==="paused"?"同步已关闭":"请重新授权");
     await expect(page.locator("#ih-mail-account")).toHaveValue("a@example.com");
     await expect(page.locator("#ih-mail-sender")).toHaveValue("");
     expect(await page.evaluate(()=>sessionStorage.getItem("ih-authorized"))).toBeNull();
