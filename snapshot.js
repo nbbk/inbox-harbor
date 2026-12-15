@@ -65,12 +65,14 @@ async function run({dir,file,key,source}){
 async function restore(file,dir,key){
   fs.mkdirSync(dir,{mode:0o700});
   try{
-    const target=path.join(dir,'inboxharbor.db');
+    const target=path.join(dir,'.restore-'+crypto.randomUUID());
     const summary=await unpack(file,target,key);
     const db=new DatabaseSync(target);
     try{
+      if(db.prepare('PRAGMA journal_mode=DELETE').get().journal_mode!=='delete')throw Error('Journal active');
       db.exec("BEGIN;DELETE FROM sessions;DELETE FROM invitations;DELETE FROM share_links;DELETE FROM recovery_codes;DELETE FROM instance_settings WHERE key='backup_schedule';COMMIT;");
     }finally{db.close();}
+    fs.renameSync(target,path.join(dir,'inboxharbor.db'));
     return summary;
   }catch(e){fs.rmSync(dir,{recursive:true,force:true});throw e;}
 }
