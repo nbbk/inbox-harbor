@@ -2427,12 +2427,16 @@
         const state=await request(path);
         const reg=await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('后台服务尚未就绪，请刷新重试。')),8000);})]);
         let sub=await reg.pushManager.getSubscription();
+        const key=Uint8Array.from(atob(state.publicKey.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+        if(sub){
+          const bound=new Uint8Array(sub.options?.applicationServerKey||[]);
+          if(bound.length!==key.length||bound.some((v,i)=>v!==key[i]))throw Error('订阅密钥已变更，请关闭后台提醒并清除本站浏览器数据后重新登录开启。');
+        }
         if(index===2){
           status.textContent=state.subscribed&&sub&&Notification.permission==='granted'?'当前会话已订阅，实际送达取决于浏览器和网络。':'当前设备尚未就绪，请重新开启。';
           return;
         }
         if(epoch!==sessionEpoch)return;
-        const key=Uint8Array.from(atob(state.publicKey.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
         if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
         if(epoch!==sessionEpoch)return;
         await request(path,{method:'PUT',body:JSON.stringify({endpoint:sub.endpoint})});
