@@ -19,3 +19,9 @@ backups
 test-results
 playwright-report
 npm-debug.log*
+
+online-backups/
+*.ihb
+*.db-wal
+*.db-shm
+*.db-journal
