@@ -22,6 +22,17 @@ test('Owner features protect direct requests, notifications and existing share U
   await call(mine,'POST',upgrade,{},409);
   const cross=await fetch(base+upgrade,{method:'POST',headers:{cookie:mine,origin:'https://other.example.org',connection:'close','content-type':'application/json'},body:'{}'});
   assert.equal(cross.status,403);
+  const drafts='/api/v1/drafts',valuesDraft={to:'unfinished',subject:'private-draft-subject',body:'private-draft-body'};
+  await call('','GET',drafts,undefined,401);
+  const first=await call(mine,'POST',drafts,valuesDraft);
+  const item=drafts+'/'+first.id;
+  assert.equal((await call(mine,'GET',item)).body,valuesDraft.body);
+  const raw=__storage.db.prepare('SELECT payload FROM mail_drafts WHERE id=?').get(first.id).payload;
+  for(const value of Object.values(valuesDraft))assert.ok(!raw.includes(value));
+  assert.equal((await call(mine,'GET',drafts)).items[0].body,undefined);
+  const edited=await call(mine,'PUT',item,{...valuesDraft,revision:first.revision});
+  await call(mine,'PUT',item,{...valuesDraft,revision:first.revision},409);
+  await call(mine,'DELETE',item,{revision:first.revision},409);
   const {values,revision}=await call(mine);
   const off=Object.fromEntries(Object.keys(values).map(k=>[k,false]));
   const body={values:off,revision};let member;
@@ -36,10 +47,15 @@ test('Owner features protect direct requests, notifications and existing share U
       assert.equal(mismatch.status,401);
       assert.equal((await mismatch.json()).sessionChanged,true);
     }
+    assert.deepEqual((await call(cookie,'GET',drafts)).items,[]);
+    await call(cookie,'GET',item,undefined,404);
+    await call(cookie,'PUT',item,{...valuesDraft,revision:edited.revision},409);
+    await call(cookie,'DELETE',item,{revision:edited.revision},409);
     if(role==='user')member=cookie;
     await call(cookie,'GET',url,undefined,403);
     await call(cookie,'PUT',url,body,403);
   }
+  await call(mine,'DELETE',item,{revision:edited.revision});
   const repo=new UserRepository(__storage,owner.id);
   const mail={subject:"Demo",content:"sample",account:"owner@example.com",receivedAt:new Date().toISOString()};
   mail.id=repo.insert("messages",mail);
