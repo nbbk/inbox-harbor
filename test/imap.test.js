@@ -17,7 +17,7 @@ test("pin validated IPv4 and TLS identity; prevent preset overrides and private 
 });
 test("IMAP retry keeps UID checkpoint on missing or truncated body and decodes MIME",async()=>{
   const box={uidValidity:9n,uidNext:24,exists:20};
-  const source=Buffer.from("From: sender@example.org\r\nSubject: Test\r\n\r\nHello");
+  const source=Buffer.from("From: sender@example.org\r\nReply-To: Team <reply@example.org>\r\nSubject: Test\r\n\r\nHello");
   const client={fetchAll:async range=>{
     assert.equal(range,"6:20");
     return [{uid:23,size:source.length}];
@@ -30,6 +30,7 @@ test("IMAP retry keeps UID checkpoint on missing or truncated body and decodes M
   client.fetchOne=async()=>({source});
   const result=await imap.readBatch(example,client,box,()=>({}));
   assert.equal(result.bootstrap,true);
+  assert.equal(result.mails[0].replyTo,"reply@example.org");
   assert.match(result.mails[0].content,/Hello/);
   assert.deepEqual(result.cursor,{uid:23,validity:"9"});
   const next=await imap.readBatch({...example,syncCursor:result.cursor},client,box);
@@ -58,6 +59,8 @@ test("verify does not persist; credentials stay private and SMTP honors permissi
     assert.equal(list.accounts[0].provider,"imap");
     assert.ok(!JSON.stringify(list).includes(example.password));
     const msg={accountId:saved.accountId,to:"recipient@example.org",subject:"test",body:"body"};
+    for(const to of ["a@example.org,b@example.org","a@example.org;hidden",["a@example.org"],"a@example.org\r\nBcc:x@example.org"])
+      assert.equal((await call("/api/mails/send",{...msg,to})).status,400);
     assert.equal((await call("/api/mails/send",msg)).status,200);
     await call("/api/accounts/"+saved.accountId+"/permissions",{sendEnabled:false},"PUT");
     assert.equal((await call("/api/mails/send",msg)).status,403);
