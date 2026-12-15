@@ -40,7 +40,7 @@ function sanitize(target){
     const db=new DatabaseSync(target);
     try{
       if(db.prepare('PRAGMA journal_mode=DELETE').get().journal_mode!=='delete')throw Error('Journal active');
-      db.exec("BEGIN;DELETE FROM sessions;DELETE FROM invitations;DELETE FROM share_links;DELETE FROM recovery_codes;DELETE FROM instance_settings WHERE key='backup_schedule';COMMIT;");
+      db.exec("BEGIN;DELETE FROM sessions;DELETE FROM invitations;DELETE FROM share_links;DELETE FROM recovery_codes;DELETE FROM instance_settings WHERE key IN ('backup_schedule','backup_dav');COMMIT;");
       return counts(db);
     }finally{db.close();}
 }
@@ -56,7 +56,8 @@ function counts(db){
     (SELECT count(*) FROM invitations) AS invitations,
     (SELECT count(*) FROM share_links) AS shares,
     (SELECT count(*) FROM recovery_codes) AS codes,
-    (SELECT count(*) FROM instance_settings WHERE key='backup_schedule') AS schedules`).get()};
+    (SELECT count(*) FROM instance_settings WHERE key='backup_schedule') AS schedules,
+    (SELECT count(*) FROM instance_settings WHERE key='backup_dav' AND value!='') AS dav`).get()};
 }
 async function run({dir,file,key,source,preview}){
   const tmp=fs.mkdtempSync(path.join(dir,'.stage-'));

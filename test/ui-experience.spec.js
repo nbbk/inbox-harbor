@@ -466,3 +466,19 @@ test('Owner creates and validates a snapshot from settings',async({page})=>{
   await box.getByText('关闭预览',{exact:true}).click();
   await expect(box.getByRole('table')).toBeHidden();
 });
+
+test('Owner configures and clears WebDAV without echoing secrets',async({page})=>{
+  await unlock(page);
+  await page.locator('[data-page="admin"]').first().click();
+  const box=page.locator('#ih-dav');
+  await box.locator('input[type=url]').fill('https://dav.example.com/archive/');
+  await box.locator('input[type=text]').fill('backup-user');
+  const password=box.locator('input[type=password]');
+  await password.fill('fixture-only');
+  await box.getByText('保存 WebDAV').click();
+  await expect(box.getByRole('status')).toContainText('尚未验证');
+  await expect(password).toHaveValue('');
+  page.once('dialog',d=>d.accept());
+  await box.getByText('移除配置').click();
+  await expect(box.getByRole('status')).toContainText('未配置异地备份');
+});

@@ -55,15 +55,67 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
     await call(cookie,'POST',prefix+'/verify',{},403);
     await call(cookie,'GET',prefix+'/download',undefined,403);
   }
+  const dav=require('../backup-dav');
+  const data={url:'https://dav.example.com/archive/',username:'owner',password:'test-dav-secret',automatic:true};
+  for(const cookie of others){
+    for(const method of ['GET','PUT','DELETE'])await call(cookie,method,'/webdav',method==='PUT'?data:undefined,403);
+    await call(cookie,'POST',prefix+'/upload',{},403);
+  }
+  const status=async()=> (await call(mine,'GET','/webdav')).json();
+  await call(mine,'PUT','/webdav',{...data,url:'http://dav.example.com/'},400);
+  await call(mine,'PUT','/webdav',data);
+  assert.ok(!__auth.setting('backup_dav').includes(data.password));
+  assert.equal((await status()).password,undefined);
+  const {Readable,Writable}=require('node:stream');
+  const filePath=path.join(dir,'online-backups',id);
+  let payload,code=201,corrupt=false;
+  const requests=[];
+  function request(options,reply){
+    requests.push(options);
+    const chunks=[];
+    const req=new Writable({
+      write(chunk,encoding,done){chunks.push(chunk);done();},
+      final(done){
+        if(options.method==='PUT')payload=Buffer.concat(chunks);
+        const res=Readable.from(options.method==='PUT'?[]:[corrupt?Buffer.alloc(payload.length):payload]);
+        res.statusCode=options.method==='PUT'?code:200;reply(res);done();
+      }
+    });
+    req.setTimeout=()=>{};return req;
+  }
+  const perform=(settings,file,id)=>dav.transfer(settings,file,id,async()=>['8.8.8.8'],request);
+  await assert.rejects(dav.transfer(data,filePath,id,async()=>['8.8.8.8','127.0.0.1'],request));
+  assert.equal(requests.length,0);
+  await perform(data,filePath,id);
+  assert.deepEqual(payload,bytes);
+  assert.equal(requests[0].hostname,'8.8.8.8');
+  assert.equal(requests[0].servername,'dav.example.com');
+  assert.equal(requests[0].headers.Host,'dav.example.com');
+  assert.equal(requests[0].path,'/archive/'+id);
+  assert.equal(requests[0].headers['If-None-Match'],'*');
+  code=302;await assert.rejects(perform(data,filePath,id));assert.equal(requests.length,3);
+  code=201;corrupt=true;await assert.rejects(perform(data,filePath,id));corrupt=false;
+  const original=dav.transfer;
+  t.mock.method(dav,'transfer',(settings,file,name)=>original(settings,file,name,async()=>['8.8.8.8'],request));
+  await call(mine,'POST',prefix+'/upload',{});
+  assert.equal((await status()).last.ok,true);
+  assert.deepEqual(payload,bytes);
   await call(mine,'PUT','',{...settings,keep:0},400);
   await call(mine,'PUT','',settings);
   assert.deepEqual((await get()).settings,settings);
   const folder=path.join(dir,'online-backups'),file=path.join(folder,id);
   await __backups.tick();
   const auto=(await get()).items.find(x=>x.id.startsWith('auto-')).id;
+  assert.equal((await status()).last.id,auto);
+  const dry=await (await call(mine,'POST','/'+auto+'/preview',{})).json();
+  assert.equal(dry.summary.dav,1);assert.equal(dry.restored.dav,0);
+  corrupt=true;
   fs.renameSync(path.join(folder,auto),path.join(folder,auto.replace(/\d{13}/,'1000000000000')));
   await __backups.tick();
   assert.equal((await get()).items.length,2);
+  assert.equal((await status()).last.ok,false);
+  await call(mine,'DELETE','/webdav');
+  assert.deepEqual(await status(),{configured:false});
   const target=path.join(dir,'restore');
   await assert.rejects(restore(file,dir,__storage.key));
   await assert.rejects(restore(file,target,Buffer.alloc(32,123)));
