@@ -26,6 +26,10 @@ test('revoking a session during password verification cancels sensitive writes',
       auth.logout(token);
       await assert.rejects(pending,/重新登录/);
     }
+    let enabled=true;
+    const pendingDelete=auth.deleteOwnAccount(member.id,pass,auth.createSession(member),()=>enabled);
+    enabled=false;
+    await assert.rejects(pendingDelete,/暂停/);
     assert.equal(auth.listUsers().length,2);
     assert.ok((await auth.login(owner.email,pass)).token);
     assert.equal(await auth.resetWithRecoveryCode(owner.email,owner.recoveryCodes[0],'replacement password'),true);
