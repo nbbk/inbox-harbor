@@ -840,3 +840,57 @@ test('attachments download only after a user request and confirmation',async({pa
   expect(file.suggestedFilename()).toBe('demo.txt');
   expect(reads).toBe(1);
 });
+
+test('mobile reading dialog preserves selection, size and text privacy',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await unlock(page);await mockMailExperience(page);
+  const reader=page.locator('#ih-mail-reader'),dialog=page.locator('dialog.ih-reading-dialog');
+  await expect(reader.locator('.ih-mail-body')).toHaveText('验证码 123456');
+  await reader.getByRole('button',{name:'独立阅读'}).click();
+  await expect(dialog.locator('.ih-mail-body')).toHaveText('验证码 123456');
+  expect(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth)).toBeTruthy();
+  await dialog.getByRole('button',{name:'放大正文'}).click();
+  await expect(dialog.locator('.ih-mail-body')).toHaveCSS('font-size','18px');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(reader.locator('h2')).toHaveText('登录验证码');
+  await page.reload();
+  await expect(reader.locator('.ih-mail-body')).toHaveCSS('font-size','18px');
+  await reader.getByRole('button',{name:'恢复默认字号'}).click();
+  await expect(reader.locator('.ih-mail-body')).toHaveCSS('font-size','16px');
+  await reader.getByRole('button',{name:'独立阅读'}).click();
+  await page.evaluate(()=>window.dispatchEvent(new StorageEvent('storage',{key:'inboxharbor.active-user',newValue:'another'})));
+  await expect(dialog).toHaveCount(0);
+  await expect(reader).toHaveCount(0);
+});
+
+test('opt-in reader keys follow selection and ignore editing and batch selection',async({page})=>{
+  await unlock(page);await mockMailExperience(page);
+  const mails=['First','Next'].map(subject=>({id:subject,subject,sender:'demo@example.com',account:'a@example.com',isRead:true,content:'text'}));
+  await page.route('**/api/mails?*',r=>r.fulfill({json:{mails,pagination:{page:1,total:2,totalPages:1}}}));
+  await page.reload();
+  const reader=page.locator('#ih-mail-reader'),title=reader.locator('h2');
+  await expect(title).toHaveText('First');
+  await page.keyboard.press('j');
+  await expect(title).toHaveText('First');
+  await reader.getByLabel('快捷键').check();
+  await page.keyboard.press('j');
+  await expect(title).toHaveText('Next');
+  await page.keyboard.press('k');
+  await expect(title).toHaveText('First');
+  await page.keyboard.press('o');
+  await expect(page.locator('.ih-reading-dialog')).toBeVisible();
+  await page.keyboard.press('j');
+  await page.keyboard.press('Escape');
+  await expect(title).toHaveText('First');
+  await page.keyboard.press('/');
+  await expect(page.locator('#ih-mail-search')).toBeFocused();
+  await page.keyboard.type('jko');
+  await expect(page.locator('#ih-mail-search')).toHaveValue('jko');
+  await page.reload();
+  await expect(reader.getByLabel('快捷键')).toBeChecked();
+  await page.locator('#ih-mail-select-page').check();
+  await page.locator('#ih-mail-select-page').blur();
+  await page.keyboard.press('j');
+  await expect(title).toHaveText('First');
+});
