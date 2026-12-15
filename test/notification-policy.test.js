@@ -440,6 +440,11 @@ test('blank push cards do not block a full-quota user from disabling an existing
   __storage.db.prepare('INSERT INTO quotas(user_id,notification_limit) VALUES(?,?)').run('alice',1);
   __auth.setSetting('push_services_v1',JSON.stringify({revision:1,ntfy:{id:'n',url:'https://push.example.org'},gotify:{id:'g',url:''}}));
   const cookie=sessionCookie(__auth,'alice');
+  __auth.setSetting('quota_groups_v1',JSON.stringify({revision:1,groups:[{name:'暂停',accounts:null,notifications:0,members:['alice']}]}));
+  const swap=await api(base,cookie,'/api/v1/notifications','PUT',{channels:[{type:'ntfy',enabled:true,serviceId:'n',config:{topic:'test'}}]});
+  assert.equal(swap.response.status,400);
+  assert.match(swap.body.message,/配额/);
+  assert.equal(repo.get('channels',id).payload.enabled,true);
   const save=channel=>api(base,cookie,'/api/v1/notifications','PUT',{channels:[{id,type:'telegram',enabled:false,disclosure:'private'},channel]});
   const empty={type:'ntfy',enabled:false,serviceId:'n',config:{}};
   assert.equal((await save(empty)).response.status,200);
