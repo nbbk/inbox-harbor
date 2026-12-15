@@ -2310,6 +2310,8 @@ async function processSingleAccountFetchCore(acc, dataStore) {
     acc.lastChecked = new Date().toISOString();
     acc.syncStatus = "failed";
     acc.lastSyncError = acc.errorDetail;
+    acc.syncFailures=(acc.syncFailures||0)+1;
+    acc.nextSyncAt=new Date(Date.now()+1000*syncPolicy.delaySeconds(acc,syncControl.settings())).toISOString();
     return [];
   }
   let verify = acc.provider === "imap" ? {status:"active"} :
@@ -2826,7 +2828,15 @@ app.post("/api/mails/clear", (req, res) => {
 // Polling and manual fetches share the per-account single-flight guard.
 const backgroundPollTimer=setInterval(()=>syncPolicy.poll(syncControl,{
   list:()=>listAllAccountsWithUser(storage),
-  sync:syncAndPersistAccount,
+  sync:async(userId,id)=>{
+    // A queued mailbox may have been paused, removed, disabled or fetched manually.
+    const current=storage.db.prepare("SELECT a.payload FROM mail_accounts a JOIN users u ON u.id=a.user_id WHERE a.user_id=? AND a.id=? AND u.enabled=1").get(userId,id);
+    const a=current&&storage.decrypt(current.payload);
+    if(!a||a.needsSetup||a.readEnabled===false||a.syncEnabled===false||
+       (a.nextSyncAt&&Date.parse(a.nextSyncAt)>Date.now()))
+      return {stale:true,notifiableMails:[]};
+    return syncAndPersistAccount(userId,id);
+  },
   notify:pushTenantNotifications,
   retry:retryTenantNotifications
 }),5000).unref();
