@@ -360,6 +360,8 @@ async function pushTenantNotifications(events, deps = {}) {
       : tenant.channels.filter((channel) => matchedIds.has(channel.id));
     for (const channel of candidates) {
       if(!features.enabled("notifications"))return;
+      const user=storage.db.prepare('SELECT id,role FROM users WHERE id=? AND enabled=1').get(userId);
+      if(!user)break;
       if(!storage.db.prepare('SELECT 1 FROM mail_messages WHERE user_id=? AND id=?').get(userId,mail.id))break;
       const flightKey = `${userId}:${channel.id}:${mail.id}`;
       if (deliverySendFlights.has(flightKey)) continue;
@@ -385,9 +387,16 @@ async function pushTenantNotifications(events, deps = {}) {
       const flight = (async () => {
         let ok = false, failure = null;
         try {
-          const share = features.enabled("sharing") && getOrCreateShare(userId, mail.id, Number(storage.db.prepare('SELECT value FROM instance_settings WHERE key=?').get(`user:${userId}:shareLinkDays`)?.value) || 30);
-          validateChannelPolicy(channel, user.role);
-          await sendFn(channel, messageFn({ ...mail, appUrl: share ? `${PUBLIC_BASE_URL}/shared/mail/${share.token}` : PUBLIC_BASE_URL, siteName: readSiteName(authService) }), user.role);
+          // Earlier channels may have awaited network I/O. Resolve consent again.
+          const row=tenant.repo.get('channels',channel.id);
+          if(!row?.payload?.enabled||row.type!==channel.type)throw Error('Channel unavailable');
+          const current={...row.payload,id:row.id,type:row.type};
+          const {disclosure,notificationInput}=require('./notifications');
+          validateChannelPolicy(current,user.role);
+          const share=disclosure(current)==='link'&&features.enabled("sharing")&&
+            getOrCreateShare(userId,mail.id,Number(authService.setting('user:'+userId+':shareLinkDays'))||30);
+          const url=share?PUBLIC_BASE_URL+'/shared/mail/'+share.token:PUBLIC_BASE_URL;
+          await sendFn(current,messageFn(notificationInput(current,mail,readSiteName(authService),url)),user.role);
           ok = true;
         } catch (e) {
           failure = e;
@@ -2021,7 +2030,11 @@ app.put("/api/v1/notifications", (req, res) => {
       const old = previous.find(
         (item) => item.id === channel.id || item.type === channel.type,
       );
+      const disclosure=channel.disclosure??'private';
+      if(!['private','summary','link'].includes(disclosure))throw Error('通知内容选项无效');
+      if(disclosure!=='private'&&channel.confirmDisclosure!==true)throw Error('请确认向该渠道公开邮件信息');
       return validateChannelPolicy({
+        disclosure,
         id: old?.id || channel.id || `${channel.type}_${Date.now()}_${index}`,
         type: channel.type,
         enabled: channel.enabled === true,
@@ -2032,10 +2045,14 @@ app.put("/api/v1/notifications", (req, res) => {
     const quota = storage.db.prepare('SELECT notification_limit FROM quotas WHERE user_id=?').get(req.user.id)?.notification_limit;
     const additions = channels.filter((channel) => !previous.some((old) => old.id === channel.id)).length;
     if (Number.isInteger(quota) && quota >= 0 && previous.length + additions > quota) throw new Error('已达到当前账户配额');
+    storage.db.exec('BEGIN IMMEDIATE');
+    try{
     for (const channel of channels) { const old = previous.find((item) => item.id === channel.id); if (old) tenant.repo.update('channels', old.id, channel, { type: channel.type }); else channel.id = tenant.repo.insert('channels', channel, { type: channel.type }); }
     for (const old of previous) if (!channels.some((item) => item.id === old.id)) tenant.repo.delete('channels', old.id);
     storage.db.prepare('INSERT OR REPLACE INTO instance_settings (key,value) VALUES (?,?)').run(`user:${req.user.id}:shareLinkDays`, String(shareLinkDays));
-    authService.audit(req.user, 'notification.channels.updated', 'notification_channel', null, { count: channels.length });
+    authService.audit(req.user, 'notification.channels.updated', 'notification_channel', null, { count: channels.length,summary:channels.filter(c=>c.disclosure==='summary').length,link:channels.filter(c=>c.disclosure==='link').length });
+    storage.db.exec('COMMIT');
+    }catch(error){storage.db.exec('ROLLBACK');throw error;}
     res.json({
       success: true,
       configuration: publicConfig({ includeFullBody: true, shareLinkDays, channels }),
@@ -2065,7 +2082,7 @@ app.post("/api/v1/notifications/:type/test", async (req, res) => {
         account: "local@inboxharbor.app",
         sender: readSiteName(authService),
         siteName: readSiteName(authService),
-        content: `${readSiteName(authService)} 的渠道连接正常。之后的新邮件可按当前设置发送完整正文。`,
+        content: `${readSiteName(authService)} 的渠道连接正常。新邮件通知内容取决于此渠道已保存的隐私设置。`,
       }), req.user.role,
     );
     recordTenantTestDelivery(req.user.id, saved?.id, type, true);

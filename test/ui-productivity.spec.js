@@ -170,3 +170,25 @@ test("notification preview uses unsaved rules and clears outdated results",async
   expect(body.sample).toBeUndefined();
   expect(saved).toBe(false);
 });
+
+test('notification disclosure defaults to private and requires confirmation before saving',async({page})=>{
+  await unlock(page);await mockProductivity(page);
+  const writes=[];
+  await page.route('**/api/v1/notifications',route=>{
+    if(route.request().method()!=='PUT')return route.fallback();
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({json:{success:true}});
+  });
+  await page.locator('[data-page=notifications]').first().click();
+  const mode=page.getByLabel('Bark 通知内容');
+  await expect(mode).toHaveValue('private');
+  await mode.selectOption('link');
+  page.once('dialog',d=>d.dismiss());
+  await page.locator('#ih-save').click();
+  expect(writes).toHaveLength(0);
+  await expect(mode).toHaveValue('link');
+  page.on('dialog',d=>d.accept());
+  await page.locator('#ih-save').click();
+  await expect.poll(()=>writes.length).toBe(1);
+  expect(writes[0].channels[0]).toMatchObject({disclosure:'link',confirmDisclosure:true});
+});
