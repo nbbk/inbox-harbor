@@ -5,6 +5,7 @@ const {Worker}=require('node:worker_threads');
 const pattern=/^(manual|auto)-(\d{13})-[a-f0-9]{24}\.ihb$/;
 function registerBackups(app,storage,auth){
   const url='/api/v1/system/backups',dir=path.join(storage.directory,'online-backups');
+  const dav=require("./backup-dav").service(storage,auth);
   let active,timer,stopped=false,retryAt=0;
   const settings=()=>JSON.parse(auth.setting('backup_schedule','{"intervalHours":0,"keep":7}'));
   function ensure(){
@@ -31,7 +32,12 @@ function registerBackups(app,storage,auth){
       worker.once('message',result=>{summary=result;});
       worker.once('error',()=>{summary=null;});
       worker.once('exit',code=>!code&&summary?resolve(summary):reject(Error('Backup failed')));
-    }).then(summary=>{
+    }).then(async summary=>{
+      if(kind==='upload')await dav.upload(actor,path.join(dir,id),id,false);
+      if(kind==='auto'){
+        try{await dav.upload(actor,path.join(dir,id),id,true);}
+        catch{console.warn('WebDAV 上传未验证，请检查后台异地备份状态');}
+      }
       if(kind==='auto'){
         const {keep}=settings();
         if(Number.isInteger(keep)&&keep>=1&&keep<=30){
@@ -60,6 +66,17 @@ function registerBackups(app,storage,auth){
       }
     };
   }
+  app.get(url+'/webdav',route((req,res)=>res.json(dav.view())));
+  app.put(url+'/webdav',route((req,res)=>{
+    try{res.json(dav.save(req.body||{},req.user));}
+    catch{res.status(400).json({message:'请填写 HTTPS 公网域名目录、用户名和应用密码，仅支持 443 端口'});}
+  }));
+  app.delete(url+'/webdav',route((req,res)=>res.json(dav.save(null,req.user))));
+  app.post(url+'/:id/upload',route(async(req,res)=>{
+    if(!dav.view().configured)return res.status(400).json({message:'请先配置 WebDAV'});
+    try{res.json(await job(req.user,'upload',req.params.id));}
+    catch{res.status(502).json({message:'上传或校验失败，请检查备份、目录、读写权限及是否已存在同名文件'});}
+  }));
   app.get(url,route((req,res)=>res.json({success:true,items:list(),settings:settings(),busy:!!active})));
   app.put(url,route((req,res)=>{
     const {intervalHours,keep}=req.body||{};
