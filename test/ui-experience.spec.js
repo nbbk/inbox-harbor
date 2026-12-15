@@ -304,3 +304,27 @@ test("organize accounts, filter and pause only the selected page",async({page})=
   },names);
   expect(enabled).toEqual([false,true]);
 });
+
+test("CSV preview skips duplicates and invalid rows without writing before confirmation",async({page})=>{
+  await unlock(page);
+  await page.locator('[data-page="accounts"]').first().click();
+  const username='csv'+Date.now()+'@gmail.com';
+  const csv=[
+    'username,provider,groupName,remark,tags',
+    username+',google,工作组,"财务,主账户",订单',
+    username+',google,工作组,重复记录,订单',
+    'invalid-address,google,工作组,错误记录,订单',
+  ].join('\r\n');
+  const imported=()=>page.evaluate(async username=>{
+    const {accounts}=await (await fetch('/api/accounts')).json();
+    return accounts.filter(a=>a.username===username).map(({provider,remark})=>({provider,remark}));
+  },username);
+  await page.locator('#ih-csv').click();
+  const dialog=page.locator('dialog[open]');
+  await dialog.locator('input[type=file]').setInputFiles({name:'accounts.csv',mimeType:'text/csv',buffer:Buffer.from(csv,'utf8')});
+  for(const label of ['可导入 1','重复 1','错误 1'])await expect(dialog).toContainText(label);
+  expect(await imported()).toEqual([]);
+  await dialog.getByRole('button',{name:'导入 1 个邮箱',exact:true}).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await imported()).toEqual([{provider:'google',remark:'财务,主账户'}]);
+});

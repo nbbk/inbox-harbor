@@ -1765,6 +1765,7 @@ app.put("/api/accounts/:id/permissions", (req, res) => {
   const tenant = loadTenantState(storage, req.user.id); const account = tenant.accounts.find((a) => a.id === req.params.id);
   if (!account)
     return res.status(404).json({ success: false, message: "账号不存在" });
+  if(account.needsSetup)return res.status(409).json({success:false,message:"请先完成邮箱连接。"});
   if(account.provider==="imap" && req.body.sendEnabled===true && !account.smtpHost) return res.status(400).json({success:false,message:"此连接未配置 SMTP，请在连接时勾选发信。"});
   const oauthPermissionChanged =
     (typeof req.body.readEnabled === "boolean" && req.body.readEnabled !== account.readEnabled) ||
@@ -2104,6 +2105,7 @@ app.put("/api/v1/imap-servers",(req,res)=>{
   authService.audit(req.user,"imap.servers.updated","instance",null,{});
   res.json({success:true});
 });
+require("./account-csv").registerCsv(app,storage,authService,()=>({...imap.presets,...Object.fromEntries(imapRules())}));
 const imapProbes=new Map();
 app.post("/api/accounts/imap",async(req,res)=>{
   const userId=req.user.id, input=req.body||{};
@@ -2118,18 +2120,30 @@ app.post("/api/accounts/imap",async(req,res)=>{
     status:"active",syncStatus:"pending",syncFailures:0,pollIntervalSeconds:120,mailCount:0,
     createdAt:new Date().toISOString(),lastChecked:new Date().toISOString()};
   if(username.endsWith("@gmail.com")&&typeof account.password==="string") account.password=account.password.replace(/ /g,"");
-  try {checkedImap(account);enforceQuota(storage,userId,"accounts");}
+  const repo=new UserRepository(storage,userId);
+  const pending=input.pendingId && typeof input.pendingId==="string" ? repo.get("accounts",input.pendingId) : null;
+  if(input.pendingId && (!pending || pending.payload.needsSetup!==true || pending.provider!=="imap" ||
+    pending.address!==username || pending.payload.imapHost!==input.imapHost))
+    return res.status(409).json({success:false,message:"待连接邮箱已变化，请刷新后重试。"});
+  try {checkedImap(account);if(!pending)enforceQuota(storage,userId,"accounts");}
   catch {return res.status(400).json({success:false,message:"请检查账户配额、邮箱地址、专用密码及后台允许的服务器。"});}
-  if(loadTenantState(storage,userId).accounts.some(a=>a.username.toLowerCase()===username))
+  if(!pending && loadTenantState(storage,userId).accounts.some(a=>a.username.toLowerCase()===username))
     return res.status(409).json({success:false,message:"此邮箱已添加，请勿重复绑定。"});
   state.busy=true;state.count++;imapProbes.set(userId,state);
   try {
     await imap.verify(account);
     checkedImap(account);
     if(input.verifyOnly!==false) return res.json({success:true});
-    enforceQuota(storage,userId,"accounts");
-    const tenant=loadTenantState(storage,userId);
-    const accountId=tenant.repo.insert("accounts",account,{provider:"imap",address:username});
+    let accountId;
+    if(pending){
+      accountId=pending.id;
+      account.createdAt=pending.payload.createdAt;
+      if(!repo.updateIfUnchanged("accounts",accountId,account,{},pending.updated_at))
+        return res.status(409).json({success:false,message:"邮箱已发生变动，请刷新后重试。"});
+    }else{
+      enforceQuota(storage,userId,"accounts");
+      accountId=repo.insert("accounts",account,{provider:"imap",address:username});
+    }
     authService.audit(req.user,"imap.connected","mail_account",accountId,{sendEnabled});
     res.json({success:true,accountId});
   } catch {
@@ -2222,7 +2236,7 @@ app.post("/api/accounts/check-status", async (req, res) => {
 
   const targetAccounts = tenant.accounts.filter(
     (acc) =>
-      acc.readEnabled !== false &&
+      !acc.needsSetup && acc.readEnabled !== false &&
       (!ids || ids.length === 0 || ids.includes(acc.id)),
   );
   let checkedCount = 0;
@@ -2433,10 +2447,10 @@ app.post("/api/accounts/fetch-mail", async (req, res) => {
     (acc) => !ids || ids.length === 0 || ids.includes(acc.id),
   );
   const summaries = selectedAccounts
-    .filter((account) => account.readEnabled === false || account.syncEnabled === false)
+    .filter((account) => account.needsSetup || account.readEnabled === false || account.syncEnabled === false)
     .map((account) => ({ accountId: account.id, ok: false, skipped: true, stale: false, newMailCount: 0, health: accountHealth(account) }));
   const targetAccounts = selectedAccounts.filter(
-    (account) => account.readEnabled !== false && account.syncEnabled !== false,
+    (account) => !account.needsSetup && account.readEnabled !== false && account.syncEnabled !== false,
   );
   const newMailsAll = [];
 
@@ -2818,7 +2832,7 @@ const backgroundPollTimer = setInterval(async () => {
     const now = Date.now();
     const allAccounts = listAllAccountsWithUser(storage).filter(
       ({ account: acc }) =>
-        acc.readEnabled !== false &&
+        !acc.needsSetup && acc.readEnabled !== false &&
         acc.syncEnabled !== false &&
         (!acc.nextSyncAt || new Date(acc.nextSyncAt).getTime() <= now),
     );

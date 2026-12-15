@@ -45,6 +45,10 @@ function registerOrganize(app,storage,auth){
         storage.db.exec("ROLLBACK");
         return res.status(404).json({success:false,message:"部分账户不存在，未修改任何邮箱。请刷新后重试。"});
       }
+      if(patch.syncEnabled===true && rows.some(row=>row.payload.needsSetup)){
+        storage.db.exec("ROLLBACK");
+        return res.status(409).json({success:false,message:"选中项包含未连接的邮箱，请先完成连接。"});
+      }
       const {syncEnabled,...metadata}=patch;
       const read=storage.db.prepare("SELECT payload FROM account_organization WHERE user_id=? AND account_id=?");
       const write=storage.db.prepare("INSERT INTO account_organization(user_id,account_id,payload) VALUES(?,?,?) ON CONFLICT(user_id,account_id) DO UPDATE SET payload=excluded.payload");
