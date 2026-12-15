@@ -3130,7 +3130,8 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         if(data.quiet)line("处于免打扰时段，结束时间 "+policy.quietHours.end+"（"+policy.quietHours.timeZone+"）。");
         for(const rule of data.rules)line("规则 "+rule.number+" · "+(rule.reasons.join("、")||"命中"));
         for(const id of data.disabled)line(label(id)+" · 渠道已停用");
-        for(const item of data.outcomes)line(label(item.id)+" · "+({candidate:"预计投递",quiet:"免打扰延后",paused:"全站暂停",duplicate:"重复已抑制",sending:"相同通知发送中，稍后判断"}[item.state]));
+        if(data.junkReason)line("本地垃圾规则已拦截："+data.junkReason);
+        for(const item of data.outcomes)line(label(item.id)+" · "+({local_junk:"垃圾规则跳过",candidate:"预计投递",quiet:"免打扰延后",paused:"全站暂停",duplicate:"重复已抑制",sending:"相同通知发送中，稍后判断"}[item.state]));
         if(!data.outcomes.length)line("没有匹配的启用渠道。");
         line("预览按新邮件计算，未测试渠道连通性。重复抑制 "+data.dedupeMinutes+" 分钟，仅参考现有记录。模拟邮件不提取验证码。");
       }catch(error){if(seq===version)result.textContent=error.message;}
