@@ -1391,3 +1391,21 @@ test("phone swipes respect gesture boundaries, batch mode and independent readin
   await reader.getByRole("button",{name:"下一封",exact:true}).click();
   await expect(title).toHaveText("Next");
 });
+
+test("opening an unread message retries after a failed read update",async({page})=>{
+  await unlock(page);await mockMailExperience(page);
+  const mails=["First","Next"].map(subject=>({id:subject,subject,content:subject,isRead:subject==="First"}));
+  await page.route("**/api/mails?*",r=>r.fulfill({json:{mails,pagination:{page:1,total:2,totalPages:1}}}));
+  let attempts=0;
+  await page.route("**/api/mails/Next/state",r=>++attempts===1?
+    r.fulfill({status:503,json:{message:"测试写入失败"}}):r.fulfill({json:{mail:{isRead:true}}}));
+  await page.reload();
+  const target=page.locator("#ih-mail-list .ih-mail-row").last();
+  const error=page.waitForEvent("dialog");
+  const click=target.click();
+  const notice=await error;
+  expect(notice.message()).toContain("测试写入失败");
+  await notice.accept();await click;
+  await target.click();
+  await expect.poll(()=>attempts).toBe(2);
+});
