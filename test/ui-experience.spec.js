@@ -299,6 +299,16 @@ test("organize accounts, filter and pause only the selected page",async({page})=
   await expect(row).toContainText("#订单");
   await page.reload();
   await expect(row).toContainText("主账户");
+  await page.getByLabel('选择 '+names[0],{exact:true}).check();
+  const file=page.waitForEvent('download');
+  await page.locator('#ih-export-profiles').click();
+  const download=await file;
+  expect(download.suggestedFilename()).toBe('mailbox-profiles.json');
+  const chunks=[];
+  for await(const chunk of await download.createReadStream())chunks.push(chunk);
+  const profiles=JSON.parse(Buffer.concat(chunks).toString());
+  expect(profiles).toHaveLength(1);
+  expect(profiles[0]).toMatchObject({username:names[0],remark:"主账户",groupName:"工作组",pinned:true});
   await page.getByLabel("邮箱分组",{exact:true}).selectOption({label:"工作组"});
   await expect(page.locator(".ih-account-row").filter({hasText:names[1]})).toHaveCount(0);
   await page.getByLabel("选择本页",{exact:true}).check();
@@ -462,21 +472,27 @@ test("Owner disables CSV import and undoes without a restart",async({page})=>{
   const panel=page.locator("#ih-features");
   const csv=panel.locator('[name="csvImport"]');
   await expect(csv).toBeChecked();
+  const profiles=panel.locator('[name=profileExport]');
+  await expect(profiles).toBeChecked();
+  await profiles.uncheck();
   await csv.uncheck();
   page.once("dialog",d=>d.accept());
   await panel.getByText("保存功能开关").click();
   await expect(panel.getByRole("status")).toContainText("已保存");
   await page.locator('[data-page="accounts"]').first().click();
   await expect(page.locator("#ih-csv")).toBeHidden();
+  await expect(page.locator("#ih-export-profiles")).toBeHidden();
   await page.reload();
   await expect(page.locator("#ih-add")).toBeVisible();
   await expect(page.locator("#ih-csv")).toBeHidden();
+  await expect(page.locator("#ih-export-profiles")).toBeHidden();
   await page.locator('[data-page="admin"]').first().click();
   page.once("dialog",d=>d.accept());
   await panel.getByText("撤销上次更改").click();
   await expect(csv).toBeChecked();
   await page.locator('[data-page="accounts"]').first().click();
   await expect(page.locator("#ih-csv")).toBeVisible();
+  await expect(page.locator("#ih-export-profiles")).toBeVisible();
 });
 
 test('Owner creates and validates a snapshot from settings',async({page})=>{
