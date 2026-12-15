@@ -1,4 +1,5 @@
 const PROVIDERS = Object.freeze({
+  imap: { label: "IMAP", oauth: false },
   google: { label: 'Google', oauth: true },
   microsoft: { label: 'Microsoft', oauth: true },
   qq: { label: 'QQ邮箱', oauth: false },
@@ -16,6 +17,7 @@ function detectProvider(email) {
 }
 
 function normalizeProvider(provider, email) {
+  if(provider==="imap") return "imap";
   const detected = detectProvider(email);
   if (detected === 'qq' || detected === 'netease') return detected;
   return Object.hasOwn(PROVIDERS, provider) ? provider : detectProvider(email);
