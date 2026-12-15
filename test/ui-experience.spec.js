@@ -801,3 +801,21 @@ test('schedule explicitly instead of sending immediately',async({page})=>{
   expect(scheduled[0]).toMatchObject({confirm:true,to:'demo@example.org',due:expect.any(Number)});
   expect(sent).toHaveLength(0);
 });
+
+test('reader loads selected conversation on demand as plain text',async({page})=>{
+  await unlock(page);
+  const calls=[];
+  const item={id:'prior',subject:'前一封邮件',sender:'prior@example.org',content:'会话内容 <b>原样显示</b>'};
+  await page.route('**/api/mails/*/thread',route=>{
+    calls.push(new URL(route.request().url()).pathname);
+    return route.fulfill({json:{items:[item],total:1}});
+  });
+  await mockMailExperience(page);
+  const reader=page.locator('#ih-mail-reader');
+  const toggle=reader.getByText('查看会话',{exact:true});
+  await expect(toggle).toBeVisible();
+  expect(calls).toEqual([]);
+  await toggle.click();
+  for(const value of [item.subject,item.sender,item.content])await expect(reader).toContainText(value);
+  expect(calls).toEqual(['/api/mails/mail-a/thread']);
+});

@@ -1066,6 +1066,7 @@ async function fetchMicrosoftMails(acc, accessToken) {
 
       mails.push({
         id: "mail_" + item.id,
+        nativeThread:item.conversationId,
         account: acc.username,
         provider: "microsoft",
         sender: cleanSender,
@@ -1191,6 +1192,7 @@ async function fetchGoogleMails(acc, accessToken, persistBootstrap) {
 
             mails.push({
               id: "mail_gmail_" + item.id,
+              nativeThread:item.threadId,
               account: acc.username,
               provider: "google",
               sender: cleanSender,
@@ -2589,6 +2591,7 @@ app.post("/api/accounts/send-test-mail", async (req, res) => {
   });
 });
 
+require('./mail-threads').registerThreads(app,storage,loadTenantState,publicMail);
 app.get("/api/mails", (req, res) => {
   const query = { ...req.query };
   if (query.sender && !query.from) query.from = query.sender;
@@ -2795,7 +2798,9 @@ async function deliverMail(req,res,clearDraft){
       ...await mailSendFailure(response, account.provider),
     });
   }
+  const parent=tenant.mails.find(m=>(m.threadLocalId||m.id)===req.body.parentMailId&&m.accountId===account.id&&m.provider===account.provider);
   const sentMail = {
+    ...(parent?{parentMailId:parent.threadLocalId||parent.id}:{}),
     id: `sent_${crypto.randomUUID()}`,
     direction: "sent",
     account: account.username,

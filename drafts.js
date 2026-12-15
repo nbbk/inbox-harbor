@@ -36,6 +36,10 @@ function registerDrafts(app,storage){
   function save(req,res){
     const user=req.user.id,id=req.params.id||randomUUID(),data=req.body||{};
     const values=Object.fromEntries(fields.map(k=>[k,data[k]??'']));
+    if(data.parentMailId!==undefined){
+      if(typeof data.parentMailId!=='string'||data.parentMailId.length>200)return res.status(400).json({message:'原信标识无效'});
+      values.parentMailId=data.parentMailId;
+    }
     if(fields.some(k=>typeof values[k]!=='string')||values.body.length>100000||values.subject.length>200||
       values.to.length>320||/[\r\n\0]/.test(values.to+values.subject)||!fields.slice(1).some(k=>values[k].trim()))
       return res.status(400).json({message:'请输入收件人、主题或正文，检查内容长度'});
@@ -70,7 +74,7 @@ function registerDrafts(app,storage){
     const row=read.get(user,id);
     if(!row||revision!==row.revision)return conflict(res);
     const draft=unpack(row);
-    if(fields.some(k=>draft[k]!==req.body[k]))return conflict(res);
+    if(draft.parentMailId!==req.body.parentMailId||fields.some(k=>draft[k]!==req.body[k]))return conflict(res);
     sending.add(key(user,id));
     try{
       await handler(req,res,()=>remove.run(user,id,revision));

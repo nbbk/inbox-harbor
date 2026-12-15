@@ -49,7 +49,7 @@ function registerOutbox(app,storage,auth,features,withDraft,deliver,valid){
       return res.status(400).json({message:'请检查邮件内容并确认 10 秒至 90 天内的发送时间'});
     const a=account(user,accountId);
     if(!a)return res.status(403).json({message:'请检查发信权限'});
-    const id=randomUUID(),values={accountId,to,subject,body};
+    const id=randomUUID(),values={accountId,to,subject,body,parentMailId:req.body.parentMailId};
     const saved=transaction(()=>{
       if(db.prepare('SELECT count(*) n FROM scheduled_mail WHERE user_id=?').get(user).n>=30)return false;
       db.prepare("INSERT INTO scheduled_mail VALUES(?,?,?,'pending',?)").run(id,user,due,storage.encrypt({user,id,due,values,sender:a.username,provider:a.provider}));

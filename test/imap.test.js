@@ -17,7 +17,7 @@ test("pin validated IPv4 and TLS identity; prevent preset overrides and private 
 });
 test("IMAP retry keeps UID checkpoint on missing or truncated body and decodes MIME",async()=>{
   const box={uidValidity:9n,uidNext:24,exists:20};
-  const source=Buffer.from("From: sender@example.org\r\nReply-To: Team <reply@example.org>\r\nSubject: Test\r\n\r\nHello");
+  const source=Buffer.from("From: sender@example.org\r\nReply-To: Team <reply@example.org>\r\nMessage-ID: <a@test.org>\r\nIn-Reply-To: <b@test.org>\r\nSubject: Test\r\n\r\nHello");
   const client={fetchAll:async range=>{
     assert.equal(range,"6:20");
     return [{uid:23,size:source.length}];
@@ -31,6 +31,7 @@ test("IMAP retry keeps UID checkpoint on missing or truncated body and decodes M
   const result=await imap.readBatch(example,client,box,()=>({}));
   assert.equal(result.bootstrap,true);
   assert.equal(result.mails[0].replyTo,"reply@example.org");
+  assert.deepEqual(result.mails[0].threadRefs,['<a@test.org>','<b@test.org>']);
   assert.match(result.mails[0].content,/Hello/);
   assert.deepEqual(result.cursor,{uid:23,validity:"9"});
   const next=await imap.readBatch({...example,syncCursor:result.cursor},client,box);
@@ -58,7 +59,9 @@ test("verify does not persist; credentials stay private and SMTP honors permissi
     const list=await(await call("/api/accounts")).json();
     assert.equal(list.accounts[0].provider,"imap");
     assert.ok(!JSON.stringify(list).includes(example.password));
-    const msg={accountId:saved.accountId,to:"recipient@example.org",subject:"test",body:"body"};
+    const repo=new (require('../repository').UserRepository)(require('../server').__storage,owner.id);
+    const parentMailId=repo.insert('messages',{account:example.username,provider:'imap',sender:'recipient@example.org',subject:'Original',content:'Original',receivedAt:new Date().toISOString()},{account_id:saved.accountId});
+    const msg={parentMailId,accountId:saved.accountId,to:"recipient@example.org",subject:"test",body:"body"};
     for(const to of ["a@example.org,b@example.org","a@example.org;hidden",["a@example.org"],"a@example.org\r\nBcc:x@example.org"])
       assert.equal((await call("/api/mails/send",{...msg,to})).status,400);
     const draft=await (await call('/api/v1/drafts',msg)).json();
@@ -67,6 +70,9 @@ test("verify does not persist; credentials stay private and SMTP honors permissi
     assert.equal((await call('/api/mails/send',outgoing)).status,200);
     assert.equal((await call('/api/v1/drafts/'+draft.id)).status,404);
     assert.equal((await call('/api/mails/send',outgoing)).status,409);
+    const thread=()=>call('/api/mails/'+parentMailId+'/thread').then(r=>r.json());
+    assert.equal((await thread()).total,1);
+    assert.equal((await thread()).items[0].subject,'test');
     const uncertain=await (await call('/api/v1/drafts',msg)).json();
     const count=()=>__auth.db.prepare('SELECT count(*) n FROM mail_messages').get().n;
     const before=count();
@@ -98,6 +104,12 @@ test("verify does not persist; credentials stay private and SMTP honors permissi
     require('../scheduled-send').suspendOutbox(__storage.db);
     await schedule("once");
     await schedule("blocked",5000);
+    for(const action of ['move','restore']){
+      assert.equal((await call('/api/v1/trash/'+action,{ids:[parentMailId]})).status,200);
+    }
+    assert.equal((await call('/api/mails/'+parentMailId+'/thread')).status,404);
+    const restoredId=repo.list('messages').find(m=>m.payload.threadLocalId===parentMailId).id;
+    assert.notEqual(restoredId,parentMailId);
     await __outbox.tick(due-1);
     assert.equal(imap.smtp.mock.calls.length,2);
     await Promise.all([__outbox.tick(due),__outbox.tick(due)]);
@@ -110,6 +122,7 @@ test("verify does not persist; credentials stay private and SMTP honors permissi
     await __outbox.tick(due+6000);
     await __outbox.tick(due+7000);
     assert.equal(imap.smtp.mock.calls.length,3);
+    assert.equal((await (await call('/api/mails/'+restoredId+'/thread')).json()).total,2);
     assert.deepEqual((await (await call(queueUrl)).json()).items.map(x=>x.state),['uncertain','blocked']);
   }finally{await new Promise(r=>server.close(r));closeStorage();fs.rmSync(dir,{force:true,recursive:true});}
 });
