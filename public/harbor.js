@@ -788,6 +788,28 @@
     return section;
   }
 
+  let english=false;
+  try{english=localStorage.getItem("inboxharbor.language")==="en";}catch{}
+  const uiText=(zh,en)=>english?en:zh;
+  document.documentElement.lang=uiText("zh-CN","en");
+  function languageButton(refresh){
+    const control=element("button","ih-button ih-button-quiet");
+    control.type="button";
+    function applyLanguage(){
+      control.textContent=uiText("English","简体中文");
+      control.lang=uiText("en","zh-CN");
+      refresh();
+    }
+    control.onclick=()=>{
+      english=!english;
+      document.documentElement.lang=uiText("zh-CN","en");
+      try{localStorage.setItem("inboxharbor.language",document.documentElement.lang);}catch{}
+      applyLanguage();
+      revealNavigation();
+    };
+    applyLanguage();
+    return control;
+  }
   function renderLock() {
     root.innerHTML = "";
     const box = element("div", "ih-lock");
@@ -828,6 +850,23 @@
     if (pendingInviteToken && featureOn("invitations")) action("接受邀请", () => renderRegistration(pendingInviteToken));
     action("忘记密码", renderRecoveryReset);
     card.append(form, actions, legalLinks()); box.append(card); root.append(box);
+    const links=card.querySelector(".ih-legal-links");
+    const actionNames=new Map([["首次设置 Owner","Set up owner"],["创建账号","Create account"],["接受邀请","Accept invitation"],["忘记密码","Forgot password?"]]);
+    const controls=Array.from(actions.children,node=>[node,node.textContent]);
+    const description=card.querySelector("p"), original=description.textContent;
+    const language=languageButton(()=>{
+      description.textContent=uiText(original,"Connect Google and Microsoft mailboxes to read, search and sort mail, find verification codes and receive notifications.");
+      for(const [field,zh,en] of [[email,"邮箱地址","Email address"],[input,"密码","Password"],[otp,"验证器 6 位动态码","6-digit authenticator code"]]){
+        field.placeholder=uiText(zh,en);
+        field.setAttribute("aria-label",field===otp?uiText("登录动态码",en):field.placeholder);
+      }
+      button.textContent=uiText("登录","Sign in");
+      for(const [node,zh] of controls)node.textContent=uiText(zh,actionNames.get(zh)||zh);
+      links.setAttribute("aria-label",uiText("政策与条款","Policies and terms"));
+      links.children[0].textContent=uiText("隐私权政策","Privacy policy");
+      links.children[1].textContent=uiText("服务条款","Terms of service");
+    });
+    actions.append(language);
   }
   function confirmPassword(title,description,action,withCode=false){
     return new Promise(resolve=>{
@@ -925,13 +964,16 @@
       button.title=button.textContent;
       button.setAttribute("aria-label",button.title);
     }
+    const names={overview:"Overview",workbench:"Dashboard",codes:"Verification codes",accounts:"Mail accounts",connectors:"Connectors",notifications:"Notifications",profile:"Profile",admin:"Admin",guide:"Help"};
+    const short={overview:"Home",workbench:"Stats",codes:"Codes",accounts:"Mail",connectors:"Setup",notifications:"Alerts",profile:"Me",admin:"Admin",guide:"Help"};
+    const labels=Array.from([...nav.children,...mobile.children],node=>[node,node.textContent]);
     function apply(small){
       shell.classList.toggle("ih-compact",small);
       toggle.setAttribute("aria-expanded",String(!small));
-      toggle.setAttribute("aria-label",small?"展开侧栏":"收起侧栏");
+      toggle.setAttribute("aria-label",small?uiText("展开侧栏","Expand sidebar"):uiText("收起侧栏","Collapse sidebar"));
       toggle.title=toggle.getAttribute("aria-label");
-      toggle.textContent=small?"展开":"‹  收起侧栏";
-      for(const button of nav.children)button.textContent=small?compact[button.dataset.page]:button.title;
+      toggle.textContent=small?uiText("展开","Open"):uiText("‹  收起侧栏","‹  Collapse sidebar");
+      for(const button of nav.children)button.textContent=small?uiText(compact[button.dataset.page],short[button.dataset.page]):button.title;
     }
     let small=false;
     try{small=localStorage.getItem(key)==="compact";}catch{}
@@ -950,7 +992,7 @@
     shell.append(bar);
     all.onclick=()=>{
       const dialog=element("dialog","ih-all-pages");
-      dialog.setAttribute("aria-label","全部页面");
+      dialog.setAttribute("aria-label",uiText("全部页面","All pages"));
       const grid=element("div","ih-page-grid");
       for(const item of nav.children){
         const choice=element("button","ih-button ih-button-quiet",item.title);
@@ -961,12 +1003,25 @@
         };
         grid.append(choice);
       }
-      const close=element("button","ih-button ih-button-quiet","关闭导航");
+      const close=element("button","ih-button ih-button-quiet",uiText("关闭导航","Close navigation"));
       close.onclick=()=>dialog.close();
       dialog.onclose=()=>dialog.remove();
-      dialog.append(element("h2","","全部页面"),grid,close);
+      dialog.append(element("h2","",uiText("全部页面","All pages")),grid,close);
       shell.append(dialog);dialog.showModal();
       grid.querySelector('[aria-current="page"]')?.focus();
+    };
+    return ()=>{
+      for(const [node,zh] of labels){
+        const id=node.dataset.page;
+        node.title=uiText(zh,names[id]);
+        node.setAttribute("aria-label",node.title);
+        if(node.parentNode===mobile)node.textContent=uiText(zh,short[id]);
+      }
+      nav.setAttribute("aria-label",uiText("主导航","Main navigation"));
+      mobile.setAttribute("aria-label",uiText("手机导航","Mobile navigation"));
+      all.textContent=uiText("全部","All");
+      all.setAttribute("aria-label",uiText("全部页面","All pages"));
+      apply(small);
     };
   }
   function revealNavigation(){
@@ -1115,7 +1170,23 @@
       const [a, b] = x.split("|");
       mobile.append(navButton(a, b));
     });
-    navigationControls(shell,side,nav,mobile);
+    const updateNavigation=navigationControls(shell,side,nav,mobile);
+    const role=who.querySelector(".ih-role"),roleName=role.textContent;
+    head.insertBefore(languageButton(()=>{
+      updateNavigation();
+      role.textContent=uiText(roleName,roleName==="管理员"?"Admin":roleName==="成员"?"Member":roleName);
+      side.querySelector(".ih-local").textContent=uiText("● 本机私有服务","● Self-hosted");
+      logout.textContent=uiText("退出","Sign out");
+      privacy.textContent=uiText("隐私模式","Privacy");
+      privacy.title=uiText("隐藏此页面内容（Alt + Shift + H）","Hide content (Alt + Shift + H)");
+      searchAll.textContent=uiText("全局搜索","Search");
+      searchAll.title=uiText("全局搜索（Ctrl / ⌘ + K）","Search (Ctrl / ⌘ + K)");
+      main.querySelector(".ih-mail-head h1").textContent=uiText("邮件中心","Mail center");
+      main.querySelector(".ih-mail-head p").textContent=uiText("聚合查看所有账户的重要邮件与验证码。","Important mail and verification codes across your accounts.");
+      main.querySelector("#ih-compose").textContent=uiText("写邮件","Compose");
+      const refresh=main.querySelector("#ih-mail-refresh");
+      refresh.textContent=refresh.disabled?uiText("刷新中…","Refreshing…"):uiText("刷新列表","Refresh");
+    }),searchAll);
     root.append(shell);
     clearTimeout(reminderTimer);
     reminderTimer=setTimeout(checkReminders,30000);
@@ -1598,13 +1669,13 @@
     interval.onchange=()=>{mailState.interval=Number(interval.value);writePreferences();refreshNotice("");scheduleRefresh();};
     s.querySelector("#ih-mail-refresh").onclick = async () => {
       const button = s.querySelector("#ih-mail-refresh");
-      button.disabled = true; button.textContent = "刷新中…";
+      button.disabled = true; button.textContent = uiText("刷新中…","Refreshing…");
       try {
         const accounts = await request("/api/accounts");
         mailState.accounts = accounts.accounts || [];
         await loadMailPage(mailState.page || 1,"manual");
       } catch (error) { alert(error.message); }
-      finally { button.disabled = false; button.textContent = "刷新列表"; }
+      finally { button.disabled = false; button.textContent = uiText("刷新列表","Refresh"); }
     };
     const junk=element("button","ih-button ih-button-quiet","垃圾规则");
     junk.id="ih-junk-rules";junk.onclick=()=>openJunkRules();

@@ -1687,3 +1687,27 @@ test('Owner can preview retention without enabling cleanup, save and undo',async
   page.once('dialog',d=>d.accept());await button('撤销上次修改').click();
   await expect(days).toHaveValue(before);await expect(enabled).not.toBeChecked();
 });
+
+test('language switching preserves credentials, route and preference',async({page})=>{
+  await unlock(page);
+  const button=name=>page.getByRole('button',{name,exact:true});
+  await button('退出').click();
+  const email=page.locator('#harbor-ui input[autocomplete=username]');
+  const password=page.locator('#harbor-ui input[autocomplete=current-password]');
+  await email.fill('qa-owner@example.com');
+  await password.fill('qa safe password');
+  await button('English').click();
+  await expect(email).toHaveValue('qa-owner@example.com');
+  await expect(password).toHaveValue('qa safe password');
+  await expect(page.locator('html')).toHaveAttribute('lang','en');
+  await button('Sign in').click();
+  const accounts=page.locator('.ih-nav [data-page="accounts"]');
+  await expect(accounts).toHaveText('Mail accounts');
+  await accounts.click();
+  await page.reload();
+  await expect(accounts).toHaveText('Mail accounts');
+  await expect(page.locator('#ih-accounts-list')).toBeVisible();
+  await button('简体中文').click();
+  await expect(accounts).toHaveText('邮箱账户');
+  await expect(page.locator('#ih-accounts-list')).toBeVisible();
+});
