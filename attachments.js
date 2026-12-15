@@ -71,7 +71,7 @@ function registerAttachments(app,storage,features,auth,services){
     if(!req.user)return res.status(401).end();
     const user=req.user.id,repo=new UserRepository(storage,user);
     const current=()=>{
-      if(!features.enabled('downloads')||!storage.db.prepare('SELECT id FROM users WHERE id=? AND enabled=1').get(user))return;
+      if(!features.enabled('downloads')||auth.session(services.readSessionToken(req))?.id!==user)return;
       const row=repo.get('messages',req.params.id),mail=row?.payload;
       if(!row?.account_id||!mail.hasAttachments||mail.direction==='sent')return;
       const a=repo.get('accounts',row.account_id)?.payload;
