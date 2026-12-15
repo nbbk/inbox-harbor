@@ -2344,6 +2344,8 @@ async function summarizeManualSync(userId, account) {
       ok: result.stale !== true && health.state === "normal",
       stale: result.stale === true,
       newMailCount: result.notifiableMails?.length || 0,
+      archivedCount: result.persistedNewMails?.length || 0,
+      joinedSync: result.follower === true,
       health,
       mails: result.notifiableMails || [],
     };
