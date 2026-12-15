@@ -157,7 +157,7 @@
     mailState.textSize=[12,14,16,18,20,22,24,26,28,30].includes(value.textSize)?value.textSize:16;
     mailState.readerKeys=value.readerKeys===true;
     for (const key of ["category","account","query","sender","dateFrom","dateTo","unread","starred","pageSize"]) if (value[key] !== undefined) mailState[key] = value[key];
-    if (!["全部","已发送","验证码","通知","账单","社交","推广","其他"].includes(mailState.category)) mailState.category = "全部";
+    if (!["全部","已发送","验证码","通知","账单","社交","推广","其他","垃圾邮件"].includes(mailState.category)) mailState.category = "全部";
     for (const key of ["unread","starred"]) if (![ "", "true", "false" ].includes(String(mailState[key]))) mailState[key] = "";
     for (const key of ["account","query","sender","dateFrom","dateTo"]) mailState[key] = typeof mailState[key] === "string" ? mailState[key].slice(0,500) : (key === "account" ? "全部" : "");
     for (const key of ["dateFrom","dateTo"]) if (!/^\d{4}-\d{2}-\d{2}$/.test(mailState[key])) mailState[key] = "";
@@ -1488,6 +1488,54 @@
     panel.addEventListener("open-board",()=>{update();if(reminderStamp)checkReminders();});
     return panel;
   }
+  function openJunkRules(mail){
+    const path="/api/v1/junk-rules";
+    const dialog=element("dialog","ih-dialog"),box=element("form","ih-dialog-card");
+    const head=element("div","ih-dialog-head"),close=element("button","ih-dialog-close","×");
+    close.type="button";close.setAttribute("aria-label","关闭规则");close.onclick=()=>dialog.close();
+    head.append(element("h2","","本地垃圾规则"),close);
+    box.append(head,element("p","ih-muted","每行一条，每组最多 100 条。允许地址优先。其余任一条件命中，邮件移至本站垃圾邮件分类，不再触发新邮件通知或展示在验证码中心。规则对历史邮件也生效，不删除邮件，不修改原邮箱。全局搜索仍可找到。"));
+    const fields={};
+    for(const [name,label] of Object.entries({allowed:"始终允许的发件地址",senders:"拦截发件地址",domains:"拦截域名（精确匹配，不含 @）",subjects:"主题包含（每条最多 80 字）"})){
+      const input=element("textarea"),wrap=element("label","ih-field-label",label);
+      input.name=name;input.rows=2;input.disabled=true;
+      input.style.cssText="width:100%;min-height:58px;resize:vertical";
+      fields[name]=input;wrap.append(input);box.append(wrap);
+    }
+    const status=element("p","ih-muted","正在加载…"),save=element("button","ih-button","保存规则");
+    save.disabled=true;status.setAttribute("role","status");box.append(status,save);
+    dialog.append(box);root.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();
+    let revision;
+    request(path).then(data=>{
+      if(!dialog.open)return;
+      revision=data.revision;
+      for(const [k,input] of Object.entries(fields)){
+        input.disabled=false;input.value=data[k].join("\n");
+      }
+      save.disabled=false;status.textContent="移除对应规则即可恢复普通分类，已跳过的通知不补发。";
+      if(mail){
+        const from=singleAddress(mail.sender).toLowerCase();
+        if(!from){status.textContent="无法确定单个发件地址，请手动核对规则。";return;}
+        const key=mail.junkReason?"allowed":"senders",opposite=mail.junkReason?"senders":"allowed";
+        fields[key].value=[...new Set([...data[key],from])].join("\n");
+        fields[opposite].value=data[opposite].filter(x=>x!==from).join("\n");
+        status.textContent="待确认："+(mail.junkReason?"始终允许 ":"拦截 ")+from+" 的全部邮件。请核对后保存。";
+        fields[key].focus();
+      }
+    }).catch(e=>status.textContent=e.message);
+    box.onsubmit=async e=>{
+      e.preventDefault();
+      if(save.disabled)return;
+      const data={revision};
+      for(const [k,input] of Object.entries(fields))data[k]=input.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
+      save.disabled=true;
+      try{
+        await request(path,{method:"PUT",body:JSON.stringify(data)});
+        dialog.close();
+        if(document.querySelector("#ih-overview.active"))await loadMailPage(1);
+      }catch(error){save.disabled=false;status.textContent=error.message;}
+    };
+  }
   function overview() {
     const s = element("section", "ih-page active");
     s.id = "ih-overview";
@@ -1518,7 +1566,9 @@
       } catch (error) { alert(error.message); }
       finally { button.disabled = false; button.textContent = "刷新列表"; }
     };
-    s.querySelector("#ih-trash").before(reminderButton());
+    const junk=element("button","ih-button ih-button-quiet","垃圾规则");
+    junk.id="ih-junk-rules";junk.onclick=()=>openJunkRules();
+    s.querySelector("#ih-trash").before(reminderButton(),junk);
     s.querySelector("#ih-trash").onclick=openTrash;
     s.querySelector("#ih-trash-selected").onclick=()=>moveToTrash([...mailState.selectedIds]);
     s.querySelector("#ih-outbox").onclick=openOutbox;
@@ -1561,6 +1611,7 @@
     "社交",
     "推广",
     "其他",
+    "垃圾邮件",
   ];
 
   function formatMailTime(value) {
@@ -1977,6 +2028,11 @@
     const {bar,make}=readingControls();
     make("独立阅读","独立阅读",()=>openReading(mail));
     make("稍后提醒","稍后提醒",()=>showReminders(mail));
+    if(mail.direction!=="sent"){
+      const action=mail.junkReason?"允许此发件人":"拦截此发件人";
+      make(action,action,()=>openJunkRules(mail));
+      if(mail.junkReason)bar.append(element("span","ih-muted","命中规则："+mail.junkReason));
+    }
     const ownerAccount=allAccounts.find(a=>a.username===mail.account);
     if(ownerAccount&&mail.direction!=="sent")make("记录别名与网站","关联网站",()=>aliasDirectory(ownerAccount,mail));
     if(featureOn("sharing"))make("限时分享","限时分享",()=>shareMail(mail));
@@ -2027,7 +2083,8 @@
       category.add(new Option(value, value)),
     );
     category.value = mail.category === "已发送" ? "其他" : mail.category;
-    category.disabled = mail.direction === "sent";
+    category.disabled = mail.direction === "sent"||!!mail.junkReason;
+    if(mail.junkReason)category.hidden=true;
     category.onchange = async () => {
       const result = await mailMutation(`/api/mails/${encodeURIComponent(mail.id)}/category`, {
         method: "PATCH",
@@ -2198,6 +2255,7 @@
         body: JSON.stringify(changes),
       });
       Object.assign(mail, result.mail);
+      if(mail.junkReason)mail.category="垃圾邮件";
       if (rerender) renderMailCenter();
     } catch (error) {
       alert(error.message);
@@ -3107,7 +3165,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         detail.append(element("small","", "最近尝试："+formatMailTime(item.updatedAt||item.createdAt)+" · 尝试 "+(item.attempts||0)+" 次"));
         if(item.mail?.account)detail.append(element("small","",item.mail.account));
         if(item.error)detail.append(element("small","ih-delivery-error",item.error.label+"："+item.error.hint));
-        if(item.deferredReason)detail.append(element("small","",({quiet_hours:"免打扰期间暂缓投递",dedupe_retry:"等待相同通知的投递结果后重试",deduplicated:"窗口内相同通知已成功投递，本条不重复发送"})[item.deferredReason]||""));
+        if(item.deferredReason)detail.append(element("small","",({local_junk:"命中本站垃圾规则，已跳过",quiet_hours:"免打扰期间暂缓投递",dedupe_retry:"等待相同通知的投递结果后重试",deduplicated:"窗口内相同通知已成功投递，本条不重复发送"})[item.deferredReason]||""));
         if(item.nextRetryAt)detail.append(element("small","","预计重试："+formatMailTime(item.nextRetryAt)));
         else if(item.state==="failed")detail.append(element("small","",item.kind==="test"?"测试不会自动重试，请修正配置后再次测试。":"暂无自动重试计划，请检查渠道配置。"));
         row.append(detail,element("span","ih-delivery-state",stateLabels[item.state]||"状态未知"));box.append(row);
