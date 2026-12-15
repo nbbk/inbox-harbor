@@ -40,7 +40,7 @@ function safeFailure(value, fallback = "delivery_failed") {
 }
 
 function accountHealth(account = {}) {
-  if (account.provider && !["google", "microsoft"].includes(account.provider)) return { state: "unsupported", code: "unsupported", ...HEALTH_COPY.unsupported, lastCheckedAt: account.lastChecked || null, lastSyncedAt: account.lastSyncAt || null, nextSyncAt: null };
+  if (account.provider && !["google", "microsoft", "imap"].includes(account.provider)) return { state: "unsupported", code: "unsupported", ...HEALTH_COPY.unsupported, lastCheckedAt: account.lastChecked || null, lastSyncedAt: account.lastSyncAt || null, nextSyncAt: null };
   if (account.readEnabled === false || account.syncEnabled === false) {
     return { state: "paused", code: "paused", ...HEALTH_COPY.paused, lastCheckedAt: account.lastChecked || null, lastSyncedAt: account.lastSyncAt || null, nextSyncAt: account.nextSyncAt || null };
   }
