@@ -923,7 +923,7 @@
   function overview() {
     const s = element("section", "ih-page active");
     s.id = "ih-overview";
-    s.innerHTML = `<div class="ih-mail-head"><div><h1>邮件中心</h1><p>聚合查看所有账户的重要邮件与验证码。</p></div><div class="ih-mail-head-actions"><label class="ih-muted">自动刷新 <select id="ih-auto-refresh" aria-label="自动刷新间隔"><option value="0">关闭</option><option value="30">30 秒</option><option value="60">1 分钟</option><option value="120">2 分钟</option><option value="300">5 分钟</option></select></label><span id="ih-mail-summary">0 封邮件</span><button id="ih-mail-refresh" class="ih-button ih-button-quiet">刷新列表</button><button id="ih-trash" class="ih-button ih-button-quiet">回收站</button><button id="ih-drafts" class="ih-button ih-button-quiet">草稿箱</button><button id="ih-compose" class="ih-button">写邮件</button></div></div>
+    s.innerHTML = `<div class="ih-mail-head"><div><h1>邮件中心</h1><p>聚合查看所有账户的重要邮件与验证码。</p></div><div class="ih-mail-head-actions"><label class="ih-muted">自动刷新 <select id="ih-auto-refresh" aria-label="自动刷新间隔"><option value="0">关闭</option><option value="30">30 秒</option><option value="60">1 分钟</option><option value="120">2 分钟</option><option value="300">5 分钟</option></select></label><span id="ih-mail-summary">0 封邮件</span><button id="ih-mail-refresh" class="ih-button ih-button-quiet">刷新列表</button><button id="ih-trash" class="ih-button ih-button-quiet">回收站</button><button id="ih-outbox" class="ih-button ih-button-quiet">定时发件箱</button><button id="ih-drafts" class="ih-button ih-button-quiet">草稿箱</button><button id="ih-compose" class="ih-button">写邮件</button></div></div>
       <div role="status" id="ih-refresh-notice" class="ih-muted"></div><div class="ih-mail-categories" id="ih-mail-categories" aria-label="邮件分类"></div>
       <div class="ih-mail-tools">
         <label class="ih-mail-search"><span>搜索</span><input id="ih-mail-search" placeholder="搜索主题、发件人或正文"></label>
@@ -952,6 +952,7 @@
     };
     s.querySelector("#ih-trash").onclick=openTrash;
     s.querySelector("#ih-trash-selected").onclick=()=>moveToTrash([...mailState.selectedIds]);
+    s.querySelector("#ih-outbox").onclick=openOutbox;
     s.querySelector("#ih-drafts").onclick=openDrafts;
     s.querySelector("#ih-compose").onclick = ()=>openCompose();
     const scheduleFilter = () => { ++mailRequestSequence; mailState.selectedIds = []; renderBatchToolbar(mailState.mails); writePreferences(); clearTimeout(mailState.searchTimer); mailState.searchTimer = setTimeout(() => loadMailPage(1), 250); };
@@ -1562,6 +1563,37 @@
     populate();
     request(templateUrl).then(populate).catch(()=>{feedback.textContent="签名与模板加载失败，可点击管理重试。";});
   }
+  async function openOutbox(){
+    const dialog=element("dialog","ih-dialog ih-draft-dialog"),box=element("section","ih-dialog-card");
+    const close=element("button","ih-button","关闭"),status=element("p","ih-muted","正在加载…");
+    close.onclick=()=>dialog.close();
+    dialog.onclose=()=>dialog.remove();
+    box.append(element("h2","","定时发件箱"),close,status);
+    dialog.append(box);document.body.append(dialog);dialog.showModal();
+    try{
+      const {items}=await request("/api/v1/outbox");
+      status.textContent=items.length?"时间按本机时区显示。超过 10 分钟未执行的预约将暂停。":"暂无定时邮件";
+      for(const item of items){
+        const state={pending:"等待发送",blocked:"权限已变化",sending:"发送中",uncertain:"结果未知，请先核对原邮箱已发送目录",expired:"已过期"}[item.state];
+        const row=element("article");
+        row.style.overflowWrap="anywhere";
+        row.append(element("h3","",item.subject),element("p","",item.sender+" → "+item.to),element("p","",new Date(item.due).toLocaleString()+" · "+state));
+        if(item.state!=="sending"){
+          const cancel=element("button","ih-button ih-button-quiet",item.state==="pending"?"取消并转草稿":"转为草稿");
+          cancel.onclick=async()=>{
+            if(!confirm((item.state==="uncertain"?"此信可能已发出，请核对后再操作。":"")+"移入草稿箱并停止预约？"))return;
+            cancel.disabled=true;
+            try{
+              await request("/api/v1/outbox/"+encodeURIComponent(item.id)+"/cancel",{method:"POST",body:JSON.stringify({state:item.state})});
+              row.remove();status.textContent="已移入草稿箱";
+            }catch(e){status.textContent=e.message;cancel.disabled=false;}
+          };
+          row.append(cancel);
+        }
+        box.append(row);
+      }
+    }catch(e){status.textContent=e.message;}
+  }
   function openCompose(source=null,mode="new",draft=null) {
     if(!featureOn("sending")&&!draft)return;
 
@@ -1585,6 +1617,7 @@
       <label class="ih-field-label">收件人<input name="to" type="email" placeholder="name@example.com" required></label>
       <label class="ih-field-label">主题<input name="subject" maxlength="200" placeholder="请输入邮件主题" required></label>
       <label class="ih-field-label">正文<textarea name="body" rows="10" maxlength="100000" placeholder="请输入邮件正文" required></textarea></label>
+      <label class="ih-field-label">定时发送（本机时间，留空立即发送，最多 90 天）<input type="datetime-local"></label>
       <p class="ih-dialog-help">${eligible.length ? "发送前请再次核对收件人。" : "暂无可发信账户。请先到邮箱账户开启发信权限，并重新完成 OAuth 授权。"}</p>
       <div class="ih-dialog-actions"><button type="button" class="ih-button ih-button-quiet ih-compose-cancel">取消</button><button type="submit" class="ih-button" ${eligible.length ? "" : "disabled"}>发送邮件</button></div>`;
     const select = form.elements.accountId;
@@ -1706,26 +1739,32 @@
     }
     form.querySelector(".ih-dialog-close").onclick = dismiss;
     form.querySelector(".ih-compose-cancel").onclick = dismiss;
+    const schedule=form.querySelector('[type="datetime-local"]');
+    const caption=()=>form.querySelector('[type="submit"]').textContent=schedule.value?"预约发送":"发送邮件";
+    schedule.oninput=caption;
     form.onsubmit = async (event) => {
       event.preventDefault();
       const submit = form.querySelector('[type="submit"]');
       if(busy||submit.disabled||!dialog.isConnected||!featureOn("sending"))return;
-      if(source||mode==="draft"){
+      const due=schedule.value?new Date(schedule.value).getTime():null;
+      if(due!==null&&(!Number.isFinite(due)||due<Date.now()+10000||due>Date.now()+90*86400000)){help.textContent="请选择 10 秒至 90 天内的时间";return;}
+      if(due||source||mode==="draft"){
         const sender=eligible.find(a=>a.id===select.value);
         if(!sender||!singleAddress(form.elements.to.value)){help.textContent="请核对发件账户与唯一收件人";return;}
-        if(!confirm("确认从 "+sender.username+" 发往 "+form.elements.to.value+"？请检查主题和正文中的敏感内容。"))return;
+        if(!confirm((due?"预约于 "+new Date(due).toLocaleString()+" "+Intl.DateTimeFormat().resolvedOptions().timeZone+"，":"")+"确认从 "+sender.username+" 发往 "+form.elements.to.value+"？请检查主题和正文中的敏感内容。"))return;
       }
       busy=true;clearTimeout(timer);
       form.inert=true;
       submit.disabled = true;
-      submit.textContent = "正在发送…";
+      submit.textContent = due?"正在预约…":"正在发送…";
       try {
         if(pending)await pending;
-        if(draft&&dirty())await persist();
+        if((due&&!draft)||(draft&&dirty()))await persist();
         if(!dialog.isConnected)return;
         const outgoing=values();
         if(draft)Object.assign(outgoing,{draftId:draft.id,revision:draft.revision});
-        const result = await request("/api/mails/send", {
+        if(due)Object.assign(outgoing,{due,confirm:true});
+        const result = await request(due?"/api/v1/outbox":"/api/mails/send", {
           method: "POST",
           body: JSON.stringify(outgoing),
         });
@@ -1746,7 +1785,7 @@
         form.querySelector(".ih-dialog-help").textContent = error.message;
         busy=false;form.inert=false;
         submit.disabled = false;
-        submit.textContent = "发送邮件";
+        caption();
       }
     };
     dialog.addEventListener("cancel", (event) => {
