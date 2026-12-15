@@ -298,3 +298,11 @@ html[data-ih-list-size="large"] .ih-mail-row :is(time,small){font-size:13px}
   html[data-ih-density="compact"] .ih-account-row:not(.ih-account-row-head){min-height:54px}
   html[data-ih-density="compact"] .ih-account-row:not(.ih-account-row-head)>div{padding-block:7px}
 }
+
+.ih-swipe-controls{display:none}
+@media(max-width:768px){
+  .ih-swipe-controls{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:16px 0;flex-wrap:wrap}
+  .ih-swipe-controls .ih-button{min-height:44px;padding:8px 12px}
+  .ih-swipe-controls .ih-muted{font-size:12px}
+  html[data-ih-swipe="on"] :is(#ih-mail-reader,.ih-reading-dialog) .ih-mail-body{touch-action:pan-y pinch-zoom}
+}
