@@ -38,7 +38,7 @@ jobs:
           retention-days: 7
 
       - name: Docker upgrade and rollback drill
-        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/controlled-upgrade'
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
