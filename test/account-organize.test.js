@@ -25,7 +25,7 @@ test('organize selected accounts atomically inside one tenant',async t=>{
     return json;
   }
   function add(user,username){
-    return new UserRepository(__storage,user.id).insert("accounts",{username,provider:"google",note:"sensitive-value",syncEnabled:true},{address:username,provider:"google"});
+    return new UserRepository(__storage,user.id).insert("accounts",{username,provider:"google",status:"active",note:"sensitive-value",syncEnabled:true},{address:username,provider:"google"});
   }
   const a=add(member,'alpha@example.com'),b=add(member,'bravo@example.com'),c=add(member,'charlie@example.com'),foreign=add(owner,'delta@example.com');
   const changes={groupName:'工作',remark:'测试备注',tags:['提醒','工作'],pinned:true,sortOrder:3,syncEnabled:false};
@@ -89,6 +89,24 @@ test('organize selected accounts atomically inside one tenant',async t=>{
   await retryTenantNotifications({...deps,now:Date.now()+200000});
   assert.equal(sent,2);
   assert.equal(repo.get("accounts",b).payload.syncEnabled,false);
+  const health=async cookie=>{
+    const response=await fetch(base+"/api/v1/account-health",{headers:{cookie,connection:"close"}});
+    assert.match(response.headers.get("cache-control"),/no-store/);
+    return response.json();
+  };
+  const seed=(name,fields)=>repo.insert("accounts",{provider:"google",username:name,status:"active",...fields},{address:name,provider:"google"});
+  seed("issue@example.org",{syncStatus:"failed",lastSyncError:"sensitive-value"});
+  seed("expired@example.org",{status:"invalid"});
+  seed("paused@example.org",{status:"invalid",syncEnabled:false});
+  seed("setup@example.org",{needsSetup:true,status:"invalid"});
+  seed("pending@example.org",{status:"pending"});
+  seed("normal@example.org",{lastSyncAt:new Date().toISOString()});
+  assert.deepEqual(await health(mine),{success:true,count:2});
+  assert.deepEqual(await health(other),{success:true,count:0});
+  const flagged=(await call(mine,"GET")).accounts.filter(x=>x.attentionRequired);
+  assert.deepEqual(flagged.map(x=>x.username).sort(),["expired@example.org","issue@example.org"]);
+  await put(flagged.map(x=>x.id),{syncEnabled:false},200);
+  assert.deepEqual(await health(mine),{success:true,count:0});
   repo.delete("accounts",a);
   assert.equal(__storage.db.prepare("SELECT count(*) n FROM account_organization WHERE account_id=?").get(a).n,0);
 });
