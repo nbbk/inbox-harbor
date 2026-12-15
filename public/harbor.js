@@ -88,12 +88,14 @@
   }
   function writePreferences() {
     try {
-      const value = { interval:mailState.interval, category: mailState.category, account: mailState.account, query: mailState.query, sender: mailState.sender, dateFrom: mailState.dateFrom, dateTo: mailState.dateTo, unread: mailState.unread, starred: mailState.starred, pageSize: mailState.pageSize };
+      const value = { textSize:mailState.textSize,readerKeys:mailState.readerKeys,interval:mailState.interval, category: mailState.category, account: mailState.account, query: mailState.query, sender: mailState.sender, dateFrom: mailState.dateFrom, dateTo: mailState.dateTo, unread: mailState.unread, starred: mailState.starred, pageSize: mailState.pageSize };
       localStorage.setItem(preferenceKey(), JSON.stringify(value));
     } catch {}
   }
   function restorePreferences() {
     const value = readPreferences();
+    mailState.textSize=[12,14,16,18,20,22,24,26,28,30].includes(value.textSize)?value.textSize:16;
+    mailState.readerKeys=value.readerKeys===true;
     for (const key of ["category","account","query","sender","dateFrom","dateTo","unread","starred","pageSize"]) if (value[key] !== undefined) mailState[key] = value[key];
     if (!["全部","已发送","验证码","通知","账单","社交","推广","其他"].includes(mailState.category)) mailState.category = "全部";
     for (const key of ["unread","starred"]) if (![ "", "true", "false" ].includes(String(mailState[key]))) mailState[key] = "";
@@ -142,7 +144,7 @@
     if(currentUser&&(event.key===null||event.key==="inboxharbor.active-user")&&event.newValue!==currentUser.id)lock(false);
   });
   function lock(broadcast=true) {
-    document.querySelectorAll(".ih-compose-dialog,.ih-draft-dialog,.ih-template-dialog,.ih-trash-dialog").forEach(node=>node.remove());
+    document.querySelectorAll(".ih-compose-dialog,.ih-draft-dialog,.ih-template-dialog,.ih-trash-dialog,.ih-reading-dialog").forEach(node=>node.remove());
     const leaving=currentUser?.id;
     stopRefresh();mailLoading=0;
     try{if(currentUser)sessionStorage.removeItem(readingKey());}catch{}
@@ -1216,6 +1218,92 @@
     } finally {if(mailLoading===sequence)mailLoading=0;}
   }
 
+  function readingControls(){
+    const bar=element("div","ih-reading-controls");
+    const make=(name,label,fn)=>{
+      const b=element("button","ih-button ih-button-quiet",label);
+      b.type="button";b.title=name;b.setAttribute("aria-label",name);
+      b.onclick=fn;bar.append(b);return b;
+    };
+    make("缩小正文","A−",()=>changeTextSize(-2));
+    make("恢复默认字号","",()=>changeTextSize(0));
+    make("放大正文","A+",()=>changeTextSize(2));
+    return {bar,make};
+  }
+  function changeTextSize(delta){
+    if(delta!==undefined){
+      mailState.textSize=delta?Math.min(30,Math.max(12,(mailState.textSize||16)+delta)):16;
+      writePreferences();
+    }
+    const size=mailState.textSize||16;
+    for(const container of document.querySelectorAll("#ih-mail-reader,.ih-reading-dialog")){
+      container.style.setProperty("--ih-reading-size",size+"px");
+      const controls=container.querySelector(".ih-reading-controls");
+      if(!controls)continue;
+      controls.children[0].disabled=size<=12;
+      controls.children[1].textContent=size+" px";
+      controls.children[2].disabled=size>=30;
+    }
+  }
+  function moveReader(step){
+    const rows=Array.from(document.querySelectorAll("#ih-mail-list .ih-mail-row"));
+    const index=rows.findIndex(row=>row.classList.contains("active"));
+    if(index<0||!rows[index+step])return;
+    rows[index+step].click();
+    const selected=document.querySelector("#ih-mail-list .ih-mail-row.active");
+    selected?.focus({preventScroll:true});
+    if(!matchMedia("(max-width: 760px)").matches)selected?.scrollIntoView({block:"nearest"});
+    const reader=document.getElementById("ih-mail-reader");
+    if(reader)reader.scrollTop=0;
+  }
+  function openReading(mail){
+    if(!currentUser||document.querySelector("dialog[open]"))return;
+    const dialog=element("dialog","ih-reading-dialog");
+    dialog.setAttribute("aria-labelledby","ih-reading-title");
+    const {bar,make}=readingControls();
+    const close=make("退出独立阅读","退出阅读",()=>dialog.close());
+    close.autofocus=true;
+    const article=element("article");
+    const title=element("h2","",mail.subject||"无主题");
+    title.id="ih-reading-title";
+    article.append(title,element("p","ih-muted",(mail.sender||mail.account||"未知发件人")+" → "+(mail.recipient||mail.account||"未知收件人")),
+      element("time","ih-muted",formatMailTime(mail.receivedAt)),element("div","ih-mail-body",mail.content||"无正文内容"));
+    dialog.append(bar,article);
+    dialog.onclose=()=>dialog.remove();
+    document.body.append(dialog);
+    changeTextSize();
+    dialog.showModal();
+  }
+  function addReadingTools(reader,mail){
+    const {bar,make}=readingControls();
+    make("独立阅读","独立阅读",()=>openReading(mail));
+    const label=element("label"),enable=element("input");
+    enable.type="checkbox";enable.className="ih-key-toggle";enable.checked=!!mailState.readerKeys;
+    const help=element("span","ih-muted","J 下一封 · K 上一封 · O 独立阅读 · / 搜索");
+    help.hidden=!enable.checked;
+    enable.onchange=()=>{
+      mailState.readerKeys=enable.checked;help.hidden=!enable.checked;
+      writePreferences();
+    };
+    label.append(enable," 快捷键");
+    bar.append(label,help);
+    reader.append(bar);changeTextSize();
+  }
+  document.addEventListener("keydown",event=>{
+    if(!currentUser||!mailState.readerKeys||event.defaultPrevented||event.repeat||event.isComposing||
+      event.ctrlKey||event.altKey||event.metaKey||event.shiftKey||document.hidden||
+      !document.querySelector("#ih-overview.active")||document.querySelector("dialog[open]")||
+      mailLoading||mailState.searchTimer||batchBusy||mailState.selectedIds.length||mailState.writing||
+      event.target.isContentEditable||event.target.closest?.("input:not(.ih-key-toggle),select,textarea,[role=textbox]"))return;
+    const key=event.key.toLowerCase();
+    if(!["j","k","o","/"].includes(key))return;
+    event.preventDefault();
+    if(key==="/")return document.getElementById("ih-mail-search")?.focus();
+    if(key==="o"){
+      const mail=visibleMails().find(m=>m.id===mailState.selectedId);
+      if(mail)openReading(mail);
+    }else moveReader(key==="j"?1:-1);
+  });
   function renderMailReader(mail) {
     const reader = document.getElementById("ih-mail-reader");
     if (!reader) return;
@@ -1281,6 +1369,7 @@
     );
     meta.append(sender, element("time", "", formatMailTime(mail.receivedAt)));
     reader.append(readerTop, title, meta);
+    addReadingTools(reader,mail);
     const thread=element("details","ih-thread");
     const summary=element("summary","","查看会话");
     summary.style.cursor="pointer";
@@ -1304,7 +1393,7 @@
           const entry=element("details"),heading=element("summary","",item.subject||"无主题");
           heading.style.cursor="pointer";
           entry.style.overflowWrap="anywhere";
-          const body=element("div","",item.content);
+          const body=element("div","ih-thread-text",item.content);
           body.style.whiteSpace="pre-wrap";
           entry.append(heading,element("p","ih-muted",(item.sender||"未知发件人")+" → "+(item.recipient||"未知收件人")+" · "+formatMailTime(item.receivedAt)),body);
           entry.open=offset===0&&displayed.size===1;

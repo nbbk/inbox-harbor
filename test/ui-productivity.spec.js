@@ -21,7 +21,7 @@ async function unlock(page) {
   if (await notice.isVisible().catch(() => false)) await notice.getByRole("button", { name: "我已安全保存" }).click();
 }
 
-async function mockProductivity(page) {
+async function mockProductivity(page, onPolicySave) {
   let mailState = [
     {id:"m1",subject:"账单提醒",sender:"billing@example.com",account:"a@example.com",content:"one",preview:"one",category:"账单",receivedAt:"2026-09-29T10:00:00Z",isRead:false,isStarred:false},
     {id:"m2",subject:"登录验证码",sender:"alerts@example.com",account:"a@example.com",content:"two",preview:"two",category:"验证码",receivedAt:"2026-09-29T09:00:00Z",isRead:true,isStarred:true}
@@ -41,7 +41,14 @@ async function mockProductivity(page) {
   });
   await page.route("**/api/v1/notifications", route => route.fulfill({json:{catalog:{bark:{name:"Bark",icon:"●",fields:[],guide:"/guide"}},configuration:{shareLinkDays:30,channels:[{id:"channel-a",type:"bark",name:"Bark",enabled:true}]}}}));
   await page.route("**/api/v1/notifications/deliveries?*", route => route.fulfill({json:{deliveries:[],total:0,page:1,pageSize:20}}));
-  await page.route("**/api/v1/notification-rules", route => route.fulfill({json:{policy:{rules:[{id:"r1",enabled:true,sender:"",keyword:"",channelIds:["channel-a"]}],quietHours:{enabled:false,start:"22:00",end:"07:00",timeZone:"Asia/Shanghai"},dedupeMinutes:5}}}));
+  await page.route("**/api/v1/notification-rules", async route => {
+    if (route.request().method() === "PUT" && onPolicySave) {
+      const policy=route.request().postDataJSON();
+      onPolicySave(policy);
+      return route.fulfill({json:{success:true,policy}});
+    }
+    return route.fulfill({json:{policy:{rules:[{id:"r1",enabled:true,sender:"",keyword:"",channelIds:["channel-a"]}],quietHours:{enabled:false,start:"22:00",end:"07:00",timeZone:"Asia/Shanghai"},dedupeMinutes:5}}});
+  });
   await page.route("**/api/v1/connectors/check", route => route.fulfill({json:{results:{google:{ready:true,label:"配置完整",hint:"可以授权"},microsoft:{ready:false,label:"未配置",hint:"填写 Client ID"}}}}));
   await page.reload();
   await expect(page.locator("#ih-mail-list")).toBeVisible();
@@ -68,12 +75,8 @@ test("batch state uses visible tenant ids and refreshes unread filter", async ({
 
 test("notification rules save channel ids and quiet hours", async ({page}) => {
   let body;
-  await unlock(page); await mockProductivity(page);
-  await page.unroute("**/api/v1/notification-rules");
-  await page.route("**/api/v1/notification-rules", async route => {
-    if (route.request().method() === "PUT") { body=JSON.parse(route.request().postData()||"{}"); await route.fulfill({json:{success:true,policy:body}}); }
-    else await route.fulfill({json:{policy:{rules:[{id:"r1",enabled:true,channelIds:["channel-a"]}],quietHours:{enabled:false,start:"22:00",end:"07:00",timeZone:"Asia/Shanghai"},dedupeMinutes:5}}});
-  });
+  await unlock(page);
+  await mockProductivity(page,policy=>{body=policy;});
   await page.locator("[data-page=notifications]").first().click();
   const row = page.locator(".ih-rule-row").first();
   await row.locator("input[placeholder=发件人]").fill("alerts@example.com");
