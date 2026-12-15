@@ -291,12 +291,25 @@
         element("p","","已在临时副本演练，当前实例未切换。以下为记录数量，相同数量也可能包含不同数据。"));
       if(!restored.owners||current.schemaVersion!==summary.schemaVersion)
         report.append(element("strong","","请勿直接切换：快照缺少启用的 Owner 或数据库版本不一致。"));
+      const access={
+        missing:"缺少启用的 Owner，请勿切换。",
+        invalid:"快照中的 Owner 验证器配置无法校验，请勿切换。",
+        "different-owner":"无法确认是同一 Owner，请先核实快照账户身份和验证器。",
+        changed:"恢复将启用不同的验证器绑定。请勿切换，直到用快照对应的验证器完成隔离登录测试。",
+        removed:"恢复将移除当前 Owner 的双重验证，重新开放前请重新绑定。",
+        same:"Owner 验证器密钥一致，仍需在隔离环境确认密码和动态码可用。",
+        none:"快照中的 Owner 未绑定验证器，恢复后建议启用双重验证。"
+      };
+      report.append(element("h4","","登录与发信检查"),
+        element("p","",access[data.ownerCheck]||"无法判断验证器状态，请先隔离验证。"),
+        element("p","","恢复码会全部清除。核实原主密钥已独立保管，登录后重新生成恢复码。"));
+      if(summary.scheduled||restored.uncertain)report.append(element("p","","本次将暂停 "+summary.scheduled+" 封待发或发送中的邮件。恢复后共 "+restored.uncertain+" 封状态不确定，请先核对服务商已发送记录，避免重复发送。"));
       const table=element("table","");
       table.style.width="100%";
       const head=table.createTHead().insertRow();
       for(const label of ["项目","当前","快照","恢复后"])head.append(element("th","",label));
       const body=table.createTBody();
-      for(const [key,label] of Object.entries({schemaVersion:"库版本",users:"用户",owners:"启用的 Owner",accounts:"邮箱",messages:"邮件",channels:"通知渠道",sessions:"会话",invitations:"邀请",shares:"分享",codes:"恢复码",schedules:"备份计划配置",dav:"异地备份配置"})){
+      for(const [key,label] of Object.entries({schemaVersion:"库版本",users:"用户",owners:"启用的 Owner",totp:"验证器绑定",ownerTotp:"Owner 绑定",scheduled:"待发与发送中",uncertain:"发送状态不确定",accounts:"邮箱",messages:"邮件",channels:"通知渠道",sessions:"会话",invitations:"邀请",shares:"分享",codes:"恢复码",schedules:"备份计划配置",dav:"异地备份配置"})){
         const row=body.insertRow();
         row.append(element("th","",label));
         for(const source of [current,summary,restored]){
