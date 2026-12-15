@@ -22,6 +22,7 @@ function candidates(type,row,storage,user){
   return [{title:subject,detail:[direction==='sent'?'已发送':'收件',account,direction==='sent'?recipient:sender].filter(Boolean).join(' · '),fields:[subject,sender,recipient,account,content,preview]}];
 }
 function register(app,storage){
+  const index=require('./mail-search-index').createIndex();
   const db=storage.db,path='/api/v1/search';
   db.exec('CREATE INDEX IF NOT EXISTS idx_alias_search_user ON account_aliases(user_id);CREATE INDEX IF NOT EXISTS idx_draft_search_user ON mail_drafts(user_id)');
   app.post(path,(req,res)=>{
@@ -36,10 +37,13 @@ function register(app,storage){
     let remaining=200;
     for(let i=selected.indexOf(type);i<selected.length;i++){
       type=selected[i];
+      const filter=type==='mail'?index.begin(user,term):null;
       const rows=db.prepare(sql[type]+' LIMIT ?').iterate(user,before,remaining+1);
       for(const row of rows){
         if(remaining--===0)return res.json({items,next:{type,before:row.position+1,skip:0}});
+        if(filter?.miss(row)){skip=0;continue;}
         const entries=candidates(type,row,storage,user);
+        filter?.remember(row,entries[0].fields);
         for(let j=skip;j<entries.length;j++){
           const {title,detail,fields}=entries[j];
           if(!fields.some(v=>typeof v==='string'&&v.toLowerCase().includes(term)))continue;
@@ -59,5 +63,6 @@ function register(app,storage){
     const {subject,sender,recipient,content,receivedAt,account}=storage.decrypt(row.payload);
     res.json({id:req.params.id,subject,sender,recipient,content,receivedAt,account});
   });
+  return index;
 }
 module.exports={register};
