@@ -112,7 +112,7 @@ test("branding stays text safe, preserves logo, restores preferences, and fits m
   await page.setViewportSize({width:390,height:844});
   await unlock(page); await mockProductivity(page);
   await page.getByRole("button",{name:"我的"}).click();
-  await page.getByRole("button",{name:"管理"}).click();
+  await page.getByRole("button",{name:"管理",exact:true}).click();
   const hostile = "<img src=x onerror=alert(1)>收件港";
   await page.locator("#ih-site-name").fill(hostile);
   await page.getByRole("button",{name:"保存站点名称"}).click();
