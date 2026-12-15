@@ -48,11 +48,36 @@ function sanitize(target){
       return counts(db);
     }finally{db.close();}
 }
+function ownerAccess(db,key){
+  const {Storage}=require('./storage');
+  const owner=db.prepare("SELECT id FROM users WHERE role='owner' AND enabled=1").get();
+  if(!owner)return null;
+  const row=db.prepare("SELECT value FROM instance_settings WHERE key=?").get("user:"+owner.id+":totp");
+  if(!row)return {id:owner.id,secret:null};
+  try{
+    const data=Storage.prototype.decrypt.call({key},row.value);
+    if(data.id!==owner.id||!Number.isSafeInteger(data.last)||typeof data.secret!=="string"||
+        Buffer.from(data.secret,"base64").length!==20||Buffer.from(data.secret,"base64").toString("base64")!==data.secret)throw Error();
+    return {id:owner.id,secret:data.secret};
+  }catch{return {invalid:true};}
+}
+function compareAccess(current,backup){
+  if(!backup)return "missing";
+  if(backup.invalid)return "invalid";
+  if(!current||current.invalid||backup.id!==current.id)return "different-owner";
+  if(backup.secret!==current.secret)return backup.secret?"changed":"removed";
+  return backup.secret?"same":"none";
+}
 function counts(db){
+  const outbox=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='scheduled_mail'").get();
   return {...db.prepare(`SELECT
     (SELECT max(version) FROM schema_migrations) AS schemaVersion,
     (SELECT count(*) FROM users) AS users,
     (SELECT count(*) FROM users WHERE enabled=1 AND role='owner') AS owners,
+    (SELECT count(*) FROM users u JOIN instance_settings i ON i.key='user:'||u.id||':totp') AS totp,
+    (SELECT count(*) FROM users u JOIN instance_settings i ON i.key='user:'||u.id||':totp' WHERE u.enabled=1 AND u.role='owner') AS ownerTotp,
+    ${outbox?"(SELECT count(*) FROM scheduled_mail WHERE state IN ('pending','sending'))":"0"} AS scheduled,
+    ${outbox?"(SELECT count(*) FROM scheduled_mail WHERE state='uncertain')":"0"} AS uncertain,
     (SELECT count(*) FROM mail_accounts) AS accounts,
     (SELECT count(*) FROM mail_messages) AS messages,
     (SELECT count(*) FROM notification_channels) AS channels,
@@ -81,11 +106,14 @@ async function run({dir,file,key,source,preview},mark=()=>{}){
       await unpack(file,check,key,mark);
       mark('preview');
       const before=new DatabaseSync(check,{readOnly:true});
-      let summary;
-      try{summary=counts(before);}finally{before.close();}
+      let summary,access;
+      try{summary=counts(before);access=ownerAccess(before,key);}finally{before.close();}
       const restored=sanitize(check);
       const live=new DatabaseSync(preview,{readOnly:true});
-      try{live.exec('PRAGMA busy_timeout=3000');return {summary,restored,current:counts(live)};}finally{live.close();}
+      try{live.exec('PRAGMA busy_timeout=3000;BEGIN');
+        const current=counts(live);
+        const ownerCheck=compareAccess(ownerAccess(live,key),access);
+        return {summary,restored,current,ownerCheck};}finally{live.close();}
     }
     if(!source)return await unpack(file,check,key,mark);
     const plain=path.join(tmp,'snapshot.db'),out=path.join(tmp,'encrypted');
