@@ -45,22 +45,30 @@ function quietEndsAt(policy, now = Date.now()) {
   for (let step = 1; step <= 24 * 60 + 1; step++) { const candidate = now + step * 60000; if (!isQuiet(policy, candidate)) return candidate; }
   return now + 24 * 60 * 60000;
 }
-function matchingChannelIds(policy, mail, channels) {
-  const enabled = (channels || []).filter((channel) => channel.enabled);
-  const activeRules = (policy.rules || []).filter((rule) => rule.enabled);
-  if (!activeRules.length) return enabled.map((channel) => channel.id);
-  const sender = String(mail.sender || "").trim().toLowerCase();
-  const text = [mail.subject, mail.content, mail.preview].map((value) => String(value || "").toLowerCase()).join("\n");
-  const ids = new Set();
-  for (const rule of activeRules) {
-    if (rule.accountId && rule.accountId !== mail.accountId) continue;
-    if (rule.sender && !sender.includes(rule.sender)) continue;
-    if (rule.keyword && !text.includes(rule.keyword)) continue;
-    for (const id of rule.channelIds) if (enabled.some((channel) => channel.id === id)) ids.add(id);
-  }
-  return [...ids];
+function explainMatches(policy,mail,channels){
+  const enabled=new Set(channels.filter(c=>c.enabled).map(c=>c.id));
+  const sender=String(mail.sender||'').trim().toLowerCase();
+  const text=[mail.subject,mail.content,mail.preview].map(v=>String(v||'').toLowerCase()).join('\n');
+  const selected=new Set();
+  const rules=policy.rules.map((rule,index)=>{
+    const reasons=[];
+    if(!rule.enabled)reasons.push('未启用');
+    else{
+      if(rule.accountId&&rule.accountId!==mail.accountId)reasons.push('邮箱不同');
+      if(rule.sender&&!sender.includes(rule.sender))reasons.push('发件人不符');
+      if(rule.keyword&&!text.includes(rule.keyword))reasons.push('未找到关键词');
+    }
+    if(!reasons.length)for(const id of rule.channelIds)selected.add(id);
+    return {number:index+1,reasons};
+  });
+  const fallback=!policy.rules.some(r=>r.enabled);
+  const ids=fallback?[...enabled]:[...selected];
+  return {rules,fallback,channelIds:ids.filter(id=>enabled.has(id)),disabled:ids.filter(id=>!enabled.has(id))};
+}
+function matchingChannelIds(policy,mail,channels){
+  return explainMatches(policy,mail,channels||[]).channelIds;
 }
 function dedupeKey(mail) {
   return [mail.accountId || mail.account || "", mail.sender || "", mail.subject || "", mail.code && mail.code !== "未发现验证码" ? mail.code : ""].map((value) => String(value).trim().toLowerCase()).join("\u001f");
 }
-module.exports = { DEFAULT_POLICY, normalizePolicy, isQuiet, quietEndsAt, matchingChannelIds, dedupeKey };
+module.exports = { DEFAULT_POLICY, normalizePolicy, isQuiet, quietEndsAt, explainMatches, matchingChannelIds, dedupeKey };
