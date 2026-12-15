@@ -2435,6 +2435,7 @@ function mergeFetchedMails(acc, dataStore, fetched, bootstrap) {
 // Single-account incremental fetcher core; accountSyncFlights supplies the single-flight lock.
 async function processSingleAccountFetchCore(acc, dataStore) {
   if (acc.readEnabled === false || acc.syncEnabled === false) return [];
+  let completedFetch;
   acc.syncStatus = "syncing";
   acc.lastSyncError = null;
   if (acc.provider !== "imap" && !supportsOAuth(acc.provider)) {
@@ -2444,7 +2445,7 @@ async function processSingleAccountFetchCore(acc, dataStore) {
     acc.syncStatus = "failed";
     acc.lastSyncError = acc.errorDetail;
     acc.syncFailures=(acc.syncFailures||0)+1;
-    acc.nextSyncAt=new Date(Date.now()+1000*syncPolicy.delaySeconds(acc,syncControl.settings())).toISOString();
+    syncPolicy.schedule(acc,syncControl.settings(),syncControl.idleLimit());
     return [];
   }
   let verify = acc.provider === "imap" ? {status:"active"} :
@@ -2465,6 +2466,7 @@ async function processSingleAccountFetchCore(acc, dataStore) {
     const fetched = fetchResult.mails;
 
     newMails.push(...mergeFetchedMails(acc, dataStore, fetched, fetchResult.bootstrap));
+      completedFetch=fetchResult;
       acc.mailCount = (acc.mailCount || 0) + newMails.length;
       acc.syncStatus = "idle";
       acc.syncFailures = 0;
@@ -2484,8 +2486,7 @@ async function processSingleAccountFetchCore(acc, dataStore) {
     acc.syncFailures = (acc.syncFailures || 0) + 1;
     acc.lastSyncError = verify.error || "授权无效";
   }
-  const delay = syncPolicy.delaySeconds(acc,syncControl.settings());
-  acc.nextSyncAt = new Date(Date.now() + delay * 1000).toISOString();
+  syncPolicy.schedule(acc,syncControl.settings(),syncControl.idleLimit(),completedFetch);
   return newMails;
 }
 
@@ -2571,6 +2572,7 @@ async function summarizeManualSync(userId, account) {
         const expected = current.storageUpdatedAt;
         const failure = safeFailure(error, "sync_failed");
         const toStore = { ...current, syncStatus: "failed", syncFailures: Number(current.syncFailures || 0) + 1, lastSyncError: failure.code, lastChecked: new Date().toISOString() };
+        syncPolicy.schedule(toStore,syncControl.settings(),syncControl.idleLimit());
         delete toStore.storageUpdatedAt;
         delete toStore.storageCreatedAt;
         tenant.repo.updateIfUnchanged("accounts", current.id, toStore, { provider: toStore.provider, address: toStore.username }, expected);
