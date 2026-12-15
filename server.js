@@ -119,6 +119,7 @@ const syncPolicy=require("./system-sync");
 const syncControl=syncPolicy.registerSync(app,authService);
 require("./diagnostics").registerDiagnostics(app,storage,syncControl);
 const backupControl=require("./online-backup").registerBackups(app,storage,authService);
+require("./upgrade-api").registerUpgrade(app,storage,authService,backupControl,authWait,readSessionToken);
 require("./code-center").registerCodes(app,storage);
 require("./account-organize").registerOrganize(app,storage,authService);
 app.get('/api/auth/config',(req,res)=>res.json({success:true,features:features.values(),ownerInitialized:authService.setting('owner_initialized','0')==='1',allowPublicRegistration:authService.setting('allow_public_registration','false')==='true',user:authService.session(readSessionToken(req))}));

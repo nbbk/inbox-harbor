@@ -43,3 +43,6 @@ online-backups/
 *.db-wal
 *.db-shm
 *.db-journal
+
+.upgrade-state.json*
+compose.active.yaml*

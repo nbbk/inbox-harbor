@@ -1,0 +1,22 @@
+[Unit]
+Description=InboxHarbor controlled updates
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/inbox-harbor
+ExecStart=/usr/bin/node /opt/inbox-harbor/upgrade-host.js
+User=root
+Group=1000
+RuntimeDirectory=inboxharbor-updater
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0007
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

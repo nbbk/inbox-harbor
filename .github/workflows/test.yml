@@ -36,3 +36,14 @@ jobs:
             test-results/
             playwright-report/
           retention-days: 7
+
+      - name: Docker upgrade and rollback drill
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/controlled-upgrade'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          drill=$(mktemp -d "$RUNNER_TEMP/upgrade-XXXXXXXX")
+          git archive HEAD | tar -x -C "$drill"
+          cd "$drill"
+          node scripts/upgrade-drill.js

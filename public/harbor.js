@@ -444,7 +444,47 @@
     release.style.overflowWrap="anywhere";
     for(const item of [release,report])item.setAttribute("aria-live","polite");
     box.append(release,report);
+    const upgrade=element("div",""),progress=element("p","ih-muted"),install=element("button","ih-button","备份并升级"),password=element("input","");
+    const refresh=element("button","ih-button ih-button-quiet","刷新升级状态");
+    install.type=refresh.type="button";
+    password.type="password";password.autocomplete="current-password";password.placeholder="确认 Owner 当前密码";
+    progress.setAttribute("role","status");
+    upgrade.append(progress,password,install,refresh);
+    box.append(upgrade);
+    let target=null,ready=false,submitting=false,poll;
+    function controls(){
+      password.hidden=install.hidden=!target||!ready;
+      install.disabled=submitting;
+    }
+    const phases={disabled:"未启用独立升级服务",idle:"升级服务就绪",offline:"升级服务暂不可用",preparing:"正在预检并创建备份",checking:"正在独立验签",pulling:"正在拉取镜像",verifying:"正在复核备份",switching:"正在切换并检查健康状态",rollback:"正在回滚镜像",failed:"升级前检查或准备失败，未切换镜像",complete:"升级完成，请刷新页面",reverted:"新版本未通过检查，已回滚旧镜像",emergency:"回滚未确认，请联系运维人员检查宿主机"};
+    async function readUpgrade(){
+      clearTimeout(poll);
+      let repeat=false;
+      try{
+        const data=await request("/api/v1/system/upgrade");
+        ready=!!data.ready;
+        progress.textContent=(phases[data.phase]||"状态未知")+(data.at?" · "+new Date(data.at).toLocaleString():"");
+        repeat=["preparing","checking","pulling","verifying","switching","rollback"].includes(data.phase);
+      }catch{ready=false;progress.textContent="暂时无法连接，稍后刷新升级状态";repeat=true;}
+      controls();
+      if(repeat&&upgrade.isConnected)poll=setTimeout(readUpgrade,5000);
+    }
+    refresh.onclick=readUpgrade;
+    install.onclick=async()=>{
+      if(!password.value||!target||!ready||submitting)return;
+      if(!confirm("将创建加密备份并切换至 "+target.tag+"。服务会短暂中断，失败时仅回退镜像。已单独保管主密钥？"))return;
+      const body=JSON.stringify({digest:target.digest,password:password.value});
+      password.value="";submitting=true;controls();
+      progress.textContent="正在二次验证、检查版本并创建备份…";
+      try{
+        await request("/api/v1/system/upgrade",{method:"POST",body});
+        target=null;progress.textContent="已提交升级请求";poll=setTimeout(readUpgrade,1500);
+      }catch(error){progress.textContent=error.message;}
+      finally{submitting=false;controls();}
+    };
+    controls();readUpgrade();
     async function loadRelease(){
+      target=null;password.value="";controls();
       release.replaceChildren(element("p","ih-muted","正在查询正式版本…"));
       try{
         const data=await request("/api/v1/system/version?check=release");
@@ -452,6 +492,9 @@
         release.replaceChildren(element("h3","","正式版 "+(data.tag||"")),element("p","",labels[data.state]||"未知"));
         if(data.tag){
           const proof=data.signature;
+          if(data.state==="newer"&&proof?.status==="verified"&&proof.compatible){
+            target={digest:proof.digest,tag:data.tag};controls();
+          }
           const hints={unsigned:"缺少签名清单",untrusted:"实例未配置发布公钥",invalid:"签名无效或清单与标签不符"};
           const message=proof?.status==="verified"
             ?"发布签名有效 · "+(proof.compatible?"同库版本和平台匹配，仍需部署检查":"不满足新版、平台或数据库版本条件")

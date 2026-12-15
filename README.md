@@ -310,3 +310,21 @@ Owner 在「管理后台 → 全站功能开关」可控制新增 Google、Micro
 - 部署者在 Compose 的 .env 中用单引号包裹完整多行公钥，变量名为 `INBOXHARBOR_RELEASE_PUBLIC_KEY`，重建容器使配置生效。更换受信公钥也需部署者操作。未设置时仍可使用原有本地构建及查询功能。
 - 每次发版前同步修改 package.json 和锁文件版本。迁移变化时同步调整 release-manifest.js 的 schema。合并后从 Actions → Signed release 手动选择 main，输入准确的三段版本号（不含 v）。工作流重跑测试、构建并启动容器检查、推送 GHCR、签名自检、创建标签及 Release。首次发布后检查包可见性和目标主机拉取权限。
 - 若签名或发布失败，可能已留下镜像或标签。先检查摘要和标签对应的提交，勿覆盖既有正式版本。首次发布前没有可安装版本。签名只证明清单来源，无法代替部署时重新验签、备份及健康检查。
+
+### 可选的独立升级服务（Linux AMD64）
+
+默认关闭。仅适用于使用本仓库 Compose、服务名 inboxharbor、命名卷 inboxharbor-data、当前数据库与发布清单同结构的部署。宿主机需要 Node.js 24、systemd、Docker 和支持 up --wait 的 Compose v2。独立升级器拥有宿主 Docker 控制权，禁止将 Docker socket 挂入网页服务。使用前在隔离环境演练。旧版 scripts/update-linux.sh 不读取活动镜像覆盖文件，启用后请勿混用。
+
+1. 先下载已校验备份并独立保管主密钥。核对原 Compose 项目名、卷名和环境文件。将受信的本版代码安装到 /opt/inbox-harbor，目录、父目录、脚本、Compose 和 .env 均由 root 管理，普通用户和应用容器不得写入。将原项目名设置为 .env 的 COMPOSE_PROJECT_NAME，避免创建第二个实例。已有部署迁移时安排维护窗口，先停止旧服务，不删除卷。
+2. 将独立核验的发布公钥保存为 /opt/inbox-harbor/release-public.pem，同时按上文设置容器公钥。确认 GHCR 镜像可拉取，宿主机和数据卷有足够空间。服务文件使用 GID 1000，对应容器 node 用户的组，需核实该组没有其他不受信成员。服务目录只允许该组访问。若 UID 映射或组不匹配，先调整部署隔离再启用。
+3. 以宿主机管理员身份进行一次安装。确认 /usr/bin/node 为 Node 24，首次启用时在项目目录执行以下命令。
+```sh
+cd /opt/inbox-harbor
+install -m 0644 scripts/inboxharbor-updater.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now inboxharbor-updater
+docker compose -f compose.yaml -f compose.upgrade.yaml up -d --build --wait
+```
+4. 在后台系统版本检查更新。仅在已连接升级服务、存在更高版本且验签和平台、数据库版本匹配时显示升级按钮。确认主密钥已另存后输入当前 Owner 密码。会重新检查版本、生成新的加密手动包、独立查验发布、拉取固定摘要、复核备份，再短暂停机切换。点击刷新升级状态查看进度。服务中断时稍后重新打开页面。手动包不会被计划轮转。
+5. 切换后核验容器健康、实际镜像 ID、版本、提交和数据库结构。失败时切回保留的本地旧镜像，不覆盖数据库。切换中断后重启升级器会尝试回退。出现回滚未确认时停止自动操作，检查 journalctl -u inboxharbor-updater、.upgrade-state.json 及 Docker 状态，核对旧镜像 ID 后由运维人员恢复。不要清理 rollback 镜像、删除数据卷或直接覆盖数据库。需要数据恢复时按隔离恢复流程执行。
+6. 首次切换后日常重建须使用 `docker compose -f compose.yaml -f compose.upgrade.yaml -f compose.active.yaml up -d --no-build --pull never --wait`。升级器本身和公钥更新仍由宿主机管理员维护。若关闭服务，先确认无任务，保留当前镜像覆盖文件，停止并禁用 systemd 服务，重建时去掉 compose.upgrade.yaml。

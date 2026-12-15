@@ -502,3 +502,26 @@ test('Owner runs local upgrade preflight on demand',async({page})=>{
   await expect(page.locator('#ih-backups')).toBeInViewport();
   expect(reads).toEqual(['GET?check=preflight']);
 });
+
+test('Owner upgrade requires trusted target and clears password after submit',async({page})=>{
+  let payload;
+  const digest='sha256:'+'b'.repeat(64);
+  await page.route('**/api/v1/system/upgrade',route=>{
+    if(route.request().method()==='POST')payload=route.request().postDataJSON();
+    return route.fulfill({json:payload?{success:true}:{phase:'idle',ready:true}});
+  });
+  await page.route('**/api/v1/system/version?check=release',route=>route.fulfill({json:{state:'newer',tag:'v2.0.0',signature:{status:'verified',compatible:true,digest,targetSchema:9}}}));
+  await page.route('**/api/v1/system/version?check=1',route=>route.fulfill({json:{status:'unavailable'}}));
+  await unlock(page);
+  await page.locator('[data-page="admin"]').first().click();
+  const box=page.locator('#ih-version'),install=box.getByText('备份并升级',{exact:true});
+  await expect(box).toContainText('升级服务就绪');
+  await expect(install).toBeHidden();
+  await box.getByText('检查更新',{exact:true}).click();
+  const pass=box.getByPlaceholder('确认 Owner 当前密码');
+  await pass.fill('test-only');page.once('dialog',d=>d.accept());
+  await install.click();
+  await expect(install).toBeHidden();
+  expect(payload).toEqual({digest,password:'test-only'});
+  await expect(pass).toHaveValue('');
+});

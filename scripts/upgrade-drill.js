@@ -1,0 +1,55 @@
+'use strict';
+const assert=require('node:assert/strict');
+const crypto=require('node:crypto');
+const fs=require('node:fs');
+const {execFileSync}=require('node:child_process');
+const {operations,upgrade}=require('../upgrade-host');
+async function drill(){
+  assert.equal(process.env.GITHUB_ACTIONS,'true');
+  assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');
+  assert.ok(process.env.RUNNER_TEMP&&process.cwd().startsWith(process.env.RUNNER_TEMP+'/'));
+  const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
+  const compose=(...args)=>docker('compose','-f','compose.yaml','-f','compose.upgrade.yaml',...args);
+  assert.equal(docker('volume','ls','-q','--filter','name=^inboxharbor-data$'),'');
+  process.env.INBOXHARBOR_ADMIN_TOKEN=crypto.randomBytes(32).toString('hex');
+  process.env.INBOXHARBOR_REVISION='a'.repeat(40);
+  process.env.INBOXHARBOR_MASTER_KEY=crypto.randomBytes(32).toString('hex');
+  compose('up','-d','--build','--wait','--wait-timeout','100');
+  const old=await operations.inspect();
+  const backup='manual-'+Date.now()+'-'+crypto.randomBytes(12).toString('hex')+'.ihb';
+  docker('exec',old.cid,'node','-e',
+    "const dir='/data/online-backups';require('fs').mkdirSync(dir,{recursive:true,mode:0o700});require('./snapshot').run({dir,key:Buffer.from(process.env.INBOXHARBOR_MASTER_KEY,'hex'),source:'/data/inboxharbor.db',file:dir+'/'+process.argv[1]}).catch(()=>process.exit(1))",backup);
+  const target='b'.repeat(40);
+  const digest='sha256:'+'c'.repeat(64);
+  const states=[];
+  let changed=false;
+  await upgrade({digest,backup},r=>states.push(r.phase),{
+    ...operations,
+    release:async()=>({state:'newer',tag:'v9.0.0',sha:target,signature:{status:'verified',compatible:true,digest}}),
+    prepare:async(ref,previous,rollback)=>{
+      docker('tag',previous.id,rollback);
+      docker('build','--build-arg','INBOXHARBOR_REVISION='+target,'-t','inboxharbor:candidate','.');
+      return docker('image','inspect','--format','{{.Id}}','inboxharbor:candidate');
+    },
+    activate:async(ref,expected)=>{
+      if(ref.startsWith('ghcr.io/')){
+        const candidate='inboxharbor:rollback-'+expected.id.slice(7);
+        docker('tag',expected.id,candidate);
+        await operations.activate(candidate,{...expected,version:old.version});
+        changed=true;
+        throw Error('simulated failure after healthy switch');
+      }
+      await operations.activate(ref,expected);
+    }
+  });
+  assert.equal(changed,true,JSON.stringify(states));
+  assert.equal(states.at(-1),'reverted');
+  const restored=await operations.inspect();
+  assert.equal(restored.id,old.id);
+  assert.equal(restored.revision,old.revision);
+  assert.notEqual(restored.cid,old.cid);
+  await operations.verifyBackup(restored,backup);
+  assert.ok(fs.existsSync('compose.active.yaml'));
+  console.log('Docker switch, rollback and encrypted snapshot recheck passed');
+}
+drill().catch(error=>{console.error(error.message);process.exitCode=1;});
