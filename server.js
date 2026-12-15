@@ -45,7 +45,6 @@ const {
   getGmailBody,
   MAIL_CATEGORIES,
   publicMail,
-  queryMails,
   sortMailsNewestFirst,
 } = require("./mail-utils");
 const {
@@ -2710,6 +2709,7 @@ app.post("/api/accounts/send-test-mail", async (req, res) => {
 
 require('./attachments').registerAttachments(app,storage,features,authService,{readSessionToken,imap,checkedImap,verifyGoogleAccount,verifyMicrosoftAccount});
 require('./mail-threads').registerThreads(app,storage,loadTenantState,publicMail);
+const mailPager=require('./mail-pager').createPager(storage);
 const reminderSummary=require('./mail-reminders').register(app,storage);
 app.get("/api/mails", (req, res) => {
   const query = { ...req.query };
@@ -2721,8 +2721,7 @@ app.get("/api/mails", (req, res) => {
   const unread = bool(query.unread), starred = bool(query.starred);
   if (unread === undefined || starred === undefined) return res.status(400).json({ success: false, message: "未读和收藏筛选必须为 true 或 false" });
   const tenant = loadTenantState(storage, req.user.id);
-  const mails = tenant.mails.filter((mail) => (unread === null || Boolean(!mail.isRead) === unread) && (starred === null || Boolean(mail.isStarred) === starred));
-  const result = queryMails(mails, query, tenant.rules,junkRules.matcher(storage,req.user.id));
+  const result = mailPager.read(req.user.id,tenant,query,unread,starred);
   res.json({ success: true, ...result, reminders:reminderSummary(req.user.id) });
 });
 
@@ -3034,11 +3033,11 @@ function shutdown(server, done = () => {}) {
   browserAlerts.stop();
   const pendingBackup=Promise.all([backupControl.stop(),outbox.stop()]);
   let finished=false;
-  const finish = async () => { if(finished)return;finished=true;clearInterval(backgroundPollTimer);if(pendingBackup)await pendingBackup; try { searchIndex.close();storage.close(); } finally { try { instanceLock?.release(); } finally { activeServer=null; done(); } } };
+  const finish = async () => { if(finished)return;finished=true;clearInterval(backgroundPollTimer);if(pendingBackup)await pendingBackup; try { mailPager.clear();searchIndex.close();storage.close(); } finally { try { instanceLock?.release(); } finally { activeServer=null; done(); } } };
   if (!server) return finish();
   // stop accepting first; force-close only after a bounded drain period.
   const timer = setTimeout(() => { try { server.closeAllConnections?.(); } catch {} finish(); }, 5000).unref();
   server.close(() => { clearTimeout(timer); finish(); });
 }
 if(require.main===module)startServer();
-module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,__sendOnce:sendOnce,__outbox:outbox,__backups:backupControl,closeStorage:()=>{browserAlerts.stop();backupControl.stop();clearInterval(backgroundPollTimer);searchIndex.close();storage.close();instanceLock?.release();}};
+module.exports={app,startServer,shutdown,runBackgroundPoll,syncAndPersistAccount,pushTenantNotifications,retryTenantNotifications,getOrCreateShare,mergeFetchedMails,setSyncCoreForTest:(fn)=>{syncCoreForTest=fn||processSingleAccountFetchCore;},__storage:storage,__auth:authService,__instanceLock:()=>instanceLock,__sendOnce:sendOnce,__outbox:outbox,__backups:backupControl,closeStorage:()=>{browserAlerts.stop();backupControl.stop();clearInterval(backgroundPollTimer);mailPager.clear();searchIndex.close();storage.close();instanceLock?.release();}};
