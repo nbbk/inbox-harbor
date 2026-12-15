@@ -2798,9 +2798,9 @@ async function deliverMail(req,res,clearDraft){
       ...await mailSendFailure(response, account.provider),
     });
   }
-  const parent=tenant.mails.find(m=>m.id===req.body.parentMailId&&m.accountId===account.id&&m.provider===account.provider);
+  const parent=tenant.mails.find(m=>(m.threadLocalId||m.id)===req.body.parentMailId&&m.accountId===account.id&&m.provider===account.provider);
   const sentMail = {
-    ...(parent?{parentMailId:parent.id}:{}),
+    ...(parent?{parentMailId:parent.threadLocalId||parent.id}:{}),
     id: `sent_${crypto.randomUUID()}`,
     direction: "sent",
     account: account.username,
