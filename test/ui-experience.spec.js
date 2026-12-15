@@ -572,3 +572,17 @@ test('mail refresh preserves reader and scroll, suspends for batch and other vie
   await page.reload();
   await expect(page.locator('#ih-auto-refresh')).toHaveValue('0');
 });
+
+test('a different active user locks the previous tab without clearing the new marker',async({page,context})=>{
+  await unlock(page);
+  await mockMailExperience(page);
+  await expect(page.locator('#ih-mail-reader h2')).toHaveText('登录验证码');
+  const other=await context.newPage();
+  await other.goto('/');
+  await expect(other.locator('#ih-mail-reader')).toBeVisible();
+  await other.evaluate(()=>localStorage.setItem('inboxharbor.active-user','another-user'));
+  await expect(page.locator('#ih-mail-reader')).toHaveCount(0);
+  await expect(page.getByPlaceholder('邮箱地址')).toBeVisible();
+  expect(await other.evaluate(()=>localStorage.getItem('inboxharbor.active-user'))).toBe('another-user');
+  await other.close();
+});
