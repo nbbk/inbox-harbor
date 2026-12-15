@@ -142,7 +142,7 @@
     if(currentUser&&(event.key===null||event.key==="inboxharbor.active-user")&&event.newValue!==currentUser.id)lock(false);
   });
   function lock(broadcast=true) {
-    document.querySelectorAll(".ih-compose-dialog,.ih-draft-dialog").forEach(node=>node.remove());
+    document.querySelectorAll(".ih-compose-dialog,.ih-draft-dialog,.ih-template-dialog").forEach(node=>node.remove());
     const leaving=currentUser?.id;
     stopRefresh();mailLoading=0;
     try{if(currentUser)sessionStorage.removeItem(readingKey());}catch{}
@@ -1386,6 +1386,106 @@
     }
     loadDrafts();
   }
+  const templateUrl="/api/v1/compose-templates";
+  function manageTemplates(onSaved){
+    const dialog=element("dialog","ih-dialog ih-template-dialog");
+    const box=element("section","ih-dialog-card");
+    box.innerHTML='<div class="ih-dialog-head"><h2>签名与模板</h2><button type="button" class="ih-dialog-close" aria-label="关闭管理">×</button></div>'+
+      '<p class="ih-muted">仅自己可见，合计最多 30 条。修改不会影响已经写好的草稿。</p>'+
+      '<label class="ih-field-label">编辑条目<select><option value="">新增条目</option></select></label>'+
+      '<label class="ih-field-label">类型<select><option value="signature">个人签名</option><option value="template">邮件模板</option></select></label>'+
+      '<label class="ih-field-label">名称<input maxlength="50" placeholder="例如：工作签名"></label>'+
+      '<label class="ih-field-label">关联发件账户<select><option value="">所有账户通用</option></select></label>'+
+      '<label class="ih-field-label">模板主题<input maxlength="200" placeholder="可选，仅填入空白主题"></label>'+
+      '<label class="ih-field-label">内容<textarea rows="6" placeholder="输入纯文本"></textarea></label>'+
+      '<p class="ih-muted" role="status">正在读取…</p><div class="ih-dialog-actions"><button type="button" class="ih-button">保存条目</button><button type="button" class="ih-button ih-button-danger">删除条目</button></div>';
+    const [pick,kind,account]=box.querySelectorAll("select"),[name,subject]=box.querySelectorAll("input");
+    const body=box.querySelector("textarea"),[close,save,remove]=box.querySelectorAll("button"),status=box.querySelector('[role="status"]');
+    for(const a of mailState.accounts)account.append(new Option(a.username,a.id));
+    dialog.append(box);document.body.append(dialog);
+    let data,dirty=false,busy=false;
+    const dismiss=()=>{if(!busy&&(!dirty||confirm("放弃未保存的条目修改？")))dialog.close();};
+    close.onclick=dismiss;
+    dialog.oncancel=e=>{e.preventDefault();dismiss();};
+    dialog.onclose=()=>dialog.remove();
+    function layout(){
+      const sig=kind.value==="signature";
+      account.parentElement.style.display=sig?"":"none";
+      subject.parentElement.style.display=sig?"none":"";
+      body.maxLength=sig?2000:10000;
+    }
+    let selected="";
+    function edit(){
+      selected=pick.value;
+      const item=data.items.find(x=>x.id===selected);
+      name.value=item?.name||"";body.value=item?.body||"";subject.value=item?.subject||"";
+      kind.value=item?.kind||"signature";account.value=item?.accountId||"";
+      if(account.selectedIndex<0){
+        account.append(new Option("原邮箱已移除，请重新选择",item.accountId,true,true));
+      }
+      dirty=false;remove.disabled=!item;layout();
+    }
+    pick.onchange=()=>{
+      if(dirty&&!confirm("放弃未保存的条目修改？")){pick.value=selected;return;}
+      status.textContent="";edit();
+    };
+    kind.onchange=layout;
+    box.oninput=e=>{if(e.target!==pick)dirty=true;};
+    async function sync(method){
+      if(busy)return;
+      const deleting=method==="DELETE",reading=method==="GET";
+      if(deleting&&!confirm("确认删除该条目？已插入的文字会保留。"))return;
+      const payload=reading?null:{revision:data.revision,kind:kind.value,name:name.value,body:body.value,
+        subject:kind.value==="template"?subject.value:"",accountId:kind.value==="signature"?account.value:""};
+      busy=true;box.inert=true;
+      try{
+        data=await request(templateUrl+(!reading&&selected?"/"+encodeURIComponent(selected):""),{method,body:reading?undefined:JSON.stringify(payload)});
+        if(!dialog.isConnected)return;
+        pick.replaceChildren(new Option("新增条目",""));
+        for(const item of data.items)pick.append(new Option((item.kind==="signature"?"签名 · ":"模板 · ")+item.name,item.id));
+        edit();
+        status.textContent=reading?"共 "+data.items.length+" 条":deleting?"已删除":"已保存";
+        onSaved?.(data);
+      }catch(error){status.textContent=error.message;}
+      finally{busy=false;box.inert=false;if(!data){save.disabled=remove.disabled=pick.disabled=true;}}
+    }
+    save.onclick=()=>sync(selected?"PUT":"POST");remove.onclick=()=>sync("DELETE");
+    layout();dialog.showModal();sync("GET");
+  }
+  function templateTools(form,changed){
+    const bar=element("div","ih-org-bar");
+    bar.innerHTML='<select aria-label="选择签名或模板" style="max-width:100%;min-width:0;flex:1"></select><button class="ih-button ih-button-quiet" type="button">插入</button><button class="ih-button ih-button-quiet" type="button">管理签名与模板</button>';
+    const pick=bar.querySelector("select"),[insert,manage]=bar.querySelectorAll("button");
+    const account=form.elements.accountId,body=form.elements.body,subject=form.elements.subject;
+    const feedback=element("p","ih-muted");feedback.setAttribute("aria-live","polite");
+    body.parentElement.before(bar,feedback);
+    let items=[],revision=-1;
+    function populate(data){
+      if(data&&data.revision>=revision){items=data.items;revision=data.revision;}
+      const choices=items.filter(x=>!x.accountId||x.accountId===account.value);
+      pick.replaceChildren(new Option(choices.length?"选择签名或模板":"暂无可用条目",""));
+      for(const item of choices)pick.append(new Option((item.kind==="signature"?"签名 · ":"模板 · ")+item.name,item.id));
+      insert.disabled=true;
+    }
+    account.addEventListener("change",()=>{populate();feedback.textContent="切换账户后，请核对正文中已插入的签名。";});
+    pick.onchange=()=>{insert.disabled=!pick.value;};
+    manage.onclick=()=>manageTemplates(populate);
+    insert.onclick=()=>{
+      const item=items.find(x=>x.id===pick.value);
+      if(!item||item.accountId&&item.accountId!==account.value)return;
+      const sig=item.kind==="signature";
+      const text=sig?"\n\n-- \n"+item.body:item.body;
+      if(sig&&body.value.includes(text)){feedback.textContent="正文中已包含该签名";return;}
+      if(body.value.length+text.length>body.maxLength){feedback.textContent="插入后正文过长，请先缩短内容";return;}
+      const cursor=body.selectionEnd;
+      body.setRangeText(text,cursor,cursor,"end");
+      if(!sig&&!subject.value.trim())subject.value=item.subject;
+      body.focus();changed();
+      feedback.textContent=sig?"签名已插入":"模板已插入";
+    };
+    populate();
+    request(templateUrl).then(populate).catch(()=>{feedback.textContent="签名与模板加载失败，可点击管理重试。";});
+  }
   function openCompose(source=null,mode="new",draft=null) {
     if(!featureOn("sending")&&!draft)return;
 
@@ -1503,7 +1603,8 @@
       notice.textContent="有未保存修改";
       timer=setTimeout(()=>{if(!busy&&dialog.isConnected&&dirty())persist().catch(()=>{});},1800);
     }
-    form.addEventListener("input",changed);
+    form.addEventListener("input",event=>{if(event.target.name)changed();});
+    templateTools(form,changed);
     async function finishSave(asCopy){
       if(busy)return;
       busy=true;
@@ -1727,6 +1828,9 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
   function profile() {
     const s = element("section", "ih-page"); s.id="ih-profile";
     s.innerHTML='<div class="ih-section-head"><div><h1>个人中心</h1><p class="ih-section-copy">管理你的登录安全、用量和邮件共享链接。</p></div></div><div class="ih-profile-grid"><section class="ih-card"><h2>账户信息</h2><p id="ih-profile-identity">正在读取…</p><div id="ih-profile-quota" class="ih-quota"></div><button id="ih-recovery" class="ih-button ih-button-quiet" type="button">重新生成恢复码</button></section><form id="ih-password-form" class="ih-card"><h2>修改密码</h2><label class="ih-field-label">当前密码<input name="currentPassword" type="password" required></label><label class="ih-field-label">新密码<input name="newPassword" type="password" minlength="12" required></label><div class="ih-section-actions"><button class="ih-button" type="submit">更新密码</button><button class="ih-button ih-button-quiet" type="button" id="ih-logout-all">退出全部设备</button></div></form></div><section class="ih-card"><div class="ih-section-head"><div><h2>我的共享链接</h2><p class="ih-section-copy">已撤销或过期链接不会再公开邮件内容。</p></div></div><div id="ih-shares" class="ih-simple-list"></div></section>';
+    const manage=element("button","ih-button ih-button-quiet","管理签名与模板");
+    manage.type="button";manage.onclick=()=>manageTemplates();
+    s.querySelector("#ih-recovery").after(manage);
     if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');danger.id='ih-delete-account';danger.type='button';s.append(danger);}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});alert('密码已更新，请重新登录');lock();}catch(error){alert(error.message);}};
     s.querySelector('#ih-logout-all').onclick=async()=>{await request('/api/auth/logout-all',{method:'POST'});lock();}; return s;
   }
