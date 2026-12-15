@@ -329,7 +329,15 @@
     let savedPage = "overview";
     try { savedPage = sessionStorage.getItem(`inboxharbor.active-page.${currentUser.id}`) || savedPage; } catch {}
     show(savedPage);
-    load();
+    let authorizedId;
+    try {
+      const raw = sessionStorage.getItem("ih-authorized");
+      sessionStorage.removeItem("ih-authorized");
+      const marker = JSON.parse(raw);
+      const age = Date.now() - marker?.at;
+      if (marker?.userId === currentUser.id && age >= 0 && age < 120000 && typeof marker.accountId === "string") authorizedId = marker.accountId;
+    } catch {}
+    load(authorizedId);
     renderRecoveryNotice();
   }
   function show(page) {
@@ -1209,7 +1217,40 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       '<div class="ih-section-head"><div><h1>使用与更新</h1><p class="ih-section-copy">复制命令前，请确认项目目录是 /www/wwwroot/InboxHarbor。</p></div></div><div class="ih-guide-grid"><section class="ih-card"><h2>首次 Docker 手动启动</h2><pre class="ih-command">cd /www/wwwroot/InboxHarbor\ndocker compose build --pull\ndocker compose up -d\ndocker compose ps\ndocker compose exec -T inboxharbor npm run credentials</pre><p class="ih-muted">不需要在宿主机安装 Node.js；程序会自动生成管理口令。</p></section><section class="ih-card"><h2>更新到最新版</h2><pre class="ih-command">git config --global --add safe.directory /www/wwwroot/InboxHarbor\ncd /www/wwwroot/InboxHarbor\ngit remote set-url origin https://github.com/nbbk/inbox-harbor.git\ngit pull --ff-only origin main\ndocker compose up -d --build</pre><p class="ih-muted">第一行用于修复 detected dubious ownership。只信任这个准确目录，不要设置 safe.directory \'*\'。</p></section><section class="ih-card"><h2>后续一键更新</h2><pre class="ih-command">cd /www/wwwroot/InboxHarbor\nchmod +x scripts/update-linux.sh\n./scripts/update-linux.sh</pre><p class="ih-muted">脚本只允许快进更新，不会用 reset 强制覆盖服务器修改。</p></section><section class="ih-card"><h2>非 Docker 临时运行</h2><pre class="ih-command">cd /www/wwwroot/InboxHarbor\nnode --version\nnpm ci --omit=dev\nnpm start</pre><p class="ih-muted">Node 必须为 v24 或更高；关闭终端后程序会停止，生产环境建议使用 Docker。</p></section></div>';
     return s;
   }
-  async function load() {
+  async function firstSync(account) {
+    const epoch = sessionEpoch;
+    const card = element("section","ih-card");
+    card.id = "ih-first-sync";
+    card.style.overflowWrap = "anywhere";
+    const title = element("strong","",account.username + " · 已授权");
+    const message = element("p","ih-muted","正在同步收件箱…");
+    message.setAttribute("role","status");
+    const action = element("button","ih-button ih-button-quiet","查看邮箱状态");
+    action.type = "button";
+    action.onclick = () => show("accounts");
+    const close = element("button","ih-button ih-button-quiet","关闭");
+    close.type = "button";
+    close.onclick = () => card.remove();
+    card.append(title,message,action," ",close);
+    document.getElementById("ih-first-sync")?.remove();
+    document.getElementById("ih-mail-categories").before(card);
+    if (account.readEnabled === false || account.syncEnabled === false) {
+      message.textContent = "收信或同步已关闭。请在邮箱账户中开启后取件。";
+      return;
+    }
+    try {
+      const result = await request("/api/accounts/fetch-mail", {method:"POST",body:JSON.stringify({ids:[account.id]})});
+      if (epoch !== sessionEpoch) return;
+      const item = result.results?.find(row => row.accountId === account.id);
+      message.textContent = item?.ok
+        ? "同步完成，本次新增 " + item.newMailCount + " 封。"
+        : (item?.skipped ? "已跳过同步。" : "本次同步未完成。") + (item?.health?.hint || "请检查邮箱状态并重新取件。");
+      if (mailState.account === account.username && !mailState.searchTimer && !mailState.selectedIds.length) await loadMailPage(mailState.page);
+    } catch {
+      message.textContent = "未能确认同步结果，请检查网络或前往邮箱账户手动取件。";
+    }
+  }
+  async function load(authorizedId) {
     const loadSequence = ++activeLoadSequence;
     const epoch = sessionEpoch;
     try {
@@ -1221,6 +1262,15 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       try { const validAccounts = new Set((accounts.accounts||[]).map(a=>a.username)); if(mailState.account !== "全部" && !validAccounts.has(mailState.account)) mailState.account="全部"; } catch {}
       renderAccounts(accounts.accounts);
       mailState.accounts = accounts.accounts || [];
+      const linked = authorizedId && mailState.accounts.find(a => a.id === authorizedId);
+      if (linked) {
+        clearTimeout(mailState.searchTimer);
+        Object.assign(mailState,{category:"全部",account:linked.username,query:"",sender:"",dateFrom:"",dateTo:"",unread:"",starred:"",page:1,selectedIds:[],selectedId:"",searchTimer:null});
+        writePreferences();
+        show("overview");
+        renderMailCenter([],mailState.accounts);
+        void firstSync(linked);
+      }
       await loadMailPage(mailState.page || 1);
       if (loadSequence !== activeLoadSequence || epoch !== sessionEpoch || !currentUser) return;
       if (currentUser.role === "owner") loadConnectors().catch(() => {});
@@ -1291,7 +1341,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         setTimeout(poll, 5000);
       });
       if (!popup.closed) popup.close();
-      await load();
+      await load(a.id);
     } catch (error) {
       if (popup && !popup.closed) popup.close();
       throw error;
