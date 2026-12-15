@@ -206,4 +206,4 @@ body:has(dialog.ih-recovery-notice[open]) { overflow: hidden; }
 .ih-code-number{font:700 24px/1.4 ui-monospace,monospace;letter-spacing:.08em;flex:1 1 110px;color:#11698b}
 .ih-code-card>button{margin-top:auto}
 .ih-code-body{white-space:pre-wrap;overflow-wrap:anywhere;max-height:60vh;overflow:auto}
-@media(max-width:900px){nav.ih-mobile{display:flex;overflow-x:auto}nav.ih-mobile button{flex:1 0 auto;white-space:nowrap}}
+@media(max-width:768px){nav.ih-mobile{display:flex;overflow-x:auto}nav.ih-mobile button{flex:1 0 auto;white-space:nowrap}}
