@@ -73,6 +73,38 @@ test("policy delivery is tenant-scoped, deduplicates successful repeats, queues 
 });
 
 
+test("batch pin reorders cached pages and undo rejects foreign, stale and reused tokens",async()=>{
+  await withHttp(async({__storage,__auth,base})=>{
+    user(__storage,"alice");user(__storage,"bob");
+    const alice=new UserRepository(__storage,"alice");
+    const cookie=sessionCookie(__auth,"alice"),other=sessionCookie(__auth,"bob");
+    const add=(day,isPinned)=>alice.insert("messages",{subject:"fixture",receivedAt:new Date(2026,0,day).toISOString(),isPinned},{account_id:null});
+    const original=add(1,true),old=add(2,false),recent=add(3,false);
+    const page=async n=>(await api(base,cookie,"/api/mails?pageSize=1&page="+n)).body.mails[0].id;
+    const batch=async(ids,state)=>api(base,cookie,"/api/mails/batch-state","POST",{ids,state});
+    const undo=async(token,c=cookie)=>(await api(base,c,"/api/mails/undo-state","POST",{token})).response.status;
+    assert.equal(await page(1),original);
+    assert.equal(await page(3),old);
+    assert.equal((await batch([old],{isPinned:"true"})).response.status,400);
+    const result=await batch([old,original],{isPinned:true});
+    assert.equal(result.body.changedCount,1);
+    assert.equal(await page(1),old);
+    assert.equal(await undo(result.body.undoToken,other),409);
+    assert.equal(await undo(result.body.undoToken),200);
+    assert.equal(await page(1),original);
+    assert.equal(await page(3),old);
+    assert.equal(await undo(result.body.undoToken),409);
+    const second=await batch([old,recent],{isRead:true,isStarred:true});
+    await batch([recent],{isStarred:false});
+    assert.equal(await undo(second.body.undoToken),409);
+    assert.equal(alice.get("messages",old).payload.isStarred,true);
+    assert.equal(alice.get("messages",recent).payload.isStarred,false);
+    const third=await batch([old,recent],{isRead:false});
+    assert.equal(await undo(third.body.undoToken),200);
+    assert.equal(alice.get("messages",old).payload.isRead,true);
+  });
+});
+
 test("batch state HTTP filters unread and starred without writing foreign or unknown mail IDs", async () => {
   await withHttp(async ({ __storage, __auth, base }) => {
     user(__storage, "alice"); user(__storage, "bob");
