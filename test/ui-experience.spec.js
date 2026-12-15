@@ -468,6 +468,10 @@ test('Owner creates and validates a snapshot from settings',async({page})=>{
   await box.getByText('恢复预览',{exact:true}).first().click();
   await expect(box.getByRole('status')).toContainText('恢复演练完成',{timeout:15000});
   await expect(box.getByRole('table')).toContainText('恢复后');
+  await expect(box.getByText('登录与发信检查')).toBeVisible();
+  await expect(box).toContainText('恢复码会全部清除');
+  await expect(box.getByRole('table')).toContainText('Owner 绑定');
+  await expect(box.getByRole('row').filter({hasText:'待发与发送中'}).locator('td').last()).toHaveText('0');
   await expect(box.getByRole('row').filter({hasText:'会话'}).locator('td').last()).toHaveText('0');
   await box.getByText('关闭预览',{exact:true}).click();
   await expect(box.getByRole('table')).toBeHidden();
