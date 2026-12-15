@@ -1524,3 +1524,26 @@ test('switching accounts removes covered OAuth input before showing login',async
   await expect(page.getByPlaceholder('邮箱地址')).toBeVisible();
   await expect(page.locator('dialog textarea[name=emails],#ih-privacy-screen')).toHaveCount(0);
 });
+
+test('manual timed sharing needs consent and supports immediate revocation',async({page})=>{
+  await unlock(page);await mockMailExperience(page);
+  const sent=[];
+  await page.route('**/api/mails/mail-a/share-links',route=>{
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({status:201,json:{id:'link1',url:'https://example.test/shared/mail/random',expiresAt:new Date(Date.now()+900000).toISOString(),maxAccesses:1}});
+  });
+  await page.route('**/api/share-links/link1/revoke',route=>route.fulfill({json:{success:true}}));
+  await page.getByRole('button',{name:'限时分享'}).click();
+  const dialog=page.locator('#ih-timed-share');
+  const create=dialog.getByText('生成链接');
+  await expect(create).toBeDisabled();
+  await expect(dialog).toContainText('验证码');
+  await dialog.getByRole('checkbox').check();
+  await create.click();
+  const address=dialog.getByLabel('分享地址');
+  await expect(address).toHaveValue('https://example.test/shared/mail/random');
+  expect(sent).toEqual([{minutes:15,maxAccesses:1,confirmed:true}]);
+  await dialog.getByText('立即撤销').click();
+  await expect(dialog).toContainText('链接已撤销');
+  await expect(address).toHaveCount(0);
+});
