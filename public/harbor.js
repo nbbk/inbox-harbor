@@ -2060,7 +2060,7 @@
     };
     fields.append(element("button","ih-button",uiText("保存规则","Save rule")));
     form.append(fields);
-    box.append(head,element("p","ih-muted",uiText("仅影响你在本站的收件分类，包括历史邮件。垃圾规则和单封手动分类优先，其次是发件人，再是完整域名（不含子域）。保存相同条件会更新分类。","Applies to your local inbox, including past mail. Junk and manual categories take priority, then sender, then exact domain (no subdomains). Saving the same match updates its category.")),form,status,list);
+    box.append(head,element("p","ih-muted",uiText("仅影响你在本站的收件分类，包括历史邮件。垃圾规则和单封手动分类优先，其次是发件人，再是完整域名（不含子域）。相同条件会更新分类。更改匹配方式或匹配值后保存，原规则仍保留。","Applies to your local inbox, including past mail. Junk and manual categories take priority, then sender, then exact domain (no subdomains). Saving the same match updates its category. Changing the match type or value keeps the original rule.")),form,status,list);
     dialog.append(box);root.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();
     let rules=[],busy=false;
     function draw(){
