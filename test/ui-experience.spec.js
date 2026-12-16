@@ -2797,3 +2797,22 @@ test('mail selection spans pages with exact IDs, limits, confirmation and undo',
   await pick(200).check();await page.locator('#ih-mail-search').fill('different');
   await expect(count).toHaveText('已选择 0 封');
 });
+
+test('manual backup published before audit failure becomes visible without a second write',async({page})=>{
+  const id='manual-1700000000000-0123456789abcdef01234567.ihb';
+  let writes=0;
+  await page.route('**/api/v1/system/backups',r=>{
+    if(r.request().method()==='POST'){
+      writes++;
+      return r.fulfill({status:500,json:{stage:'audit',publishedId:id,message:'加密包已生成并校验，但审计写入失败。'}});
+    }
+    return r.fulfill({json:{success:true,settings:{intervalHours:0,keep:7},items:writes?[{id,created:1700000000000,bytes:512}]:[],failures:[]}});
+  });
+  await unlock(page);
+  await page.locator('[data-page="admin"]').first().click();
+  const panel=page.locator('#ih-backups');
+  await panel.getByText('立即备份',{exact:true}).click();
+  await expect(panel.getByRole('status')).toContainText('审计写入失败');
+  await expect(panel.getByText('下载加密包',{exact:true})).toHaveAttribute('href','/api/v1/system/backups/'+id+'/download');
+  expect(writes).toBe(1);
+});
