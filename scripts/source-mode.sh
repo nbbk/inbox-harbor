@@ -14,6 +14,25 @@ if ! docker compose up --help | grep -q -- '--wait-timeout'; then
   exit 1
 fi
 check_source_mode() {
+  for override in compose.override.yaml compose.override.yml docker-compose.override.yaml docker-compose.override.yml; do
+    if [ -e "$override" ]; then
+      printf '%s\n' '发现自定义 Compose 覆盖文件，已停止源码部署。' >&2
+      exit 1
+    fi
+  done
+  if [ -n "${COMPOSE_ENV_FILES:-}" ] || { [ -f .env ] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?COMPOSE_FILE[[:space:]]*[:=]' .env; }; then
+    printf '%s\n' '发现自定义 Compose 环境配置，已停止源码部署。' >&2
+    exit 1
+  fi
+  # Compare the resolved plans without printing secrets or requiring jq.
+  docker compose config --quiet
+  docker compose -f compose.yaml config --quiet
+  implicit=$(docker compose config --format json | sha256sum)
+  explicit=$(docker compose -f compose.yaml config --format json | sha256sum)
+  if [ "$implicit" != "$explicit" ]; then
+    printf '%s\n' '检测到自定义 Compose 部署计划，已停止源码部署。' >&2
+    exit 1
+  fi
   cid=$(docker compose ps -aq inboxharbor)
   if [ -n "$cid" ]; then
     mode=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/run/inboxharbor-updater"}}managed{{end}}{{end}}' "$cid")
