@@ -1432,6 +1432,15 @@ function parseImportText(text) {
 
 // --- MICROSOFT OFFICIAL DEVICE CODE FLOW ---
 
+const pausedOAuthMessage = "站点已暂停此连接器的新授权，请联系站点管理员。";
+function oauthLinkPaused(account) {
+  return (account.provider === "google" || account.provider === "microsoft") &&
+    !features.enabled(account.provider) && !parseCredentials(account).refreshToken;
+}
+function rejectPausedLink(res) {
+  return res.status(403).json({success:false,message:pausedOAuthMessage});
+}
+
 app.post("/api/auth/microsoft/device-code", async (req, res) => {
   pruneOAuthTransactions();
   if (!MICROSOFT_CLIENT_ID)
@@ -1447,6 +1456,7 @@ app.post("/api/auth/microsoft/device-code", async (req, res) => {
       success: false,
       message: "该账号未选择 Microsoft OAuth 连接器。",
     });
+  if (oauthLinkPaused(requested)) return rejectPausedLink(res);
   const clientId = MICROSOFT_CLIENT_ID;
   const params = new URLSearchParams();
   params.append("client_id", clientId);
@@ -1467,6 +1477,7 @@ app.post("/api/auth/microsoft/device-code", async (req, res) => {
 
     const data = await resp.json();
     if (resp.ok && data.user_code && data.device_code) {
+      if (oauthLinkPaused(requested)) return rejectPausedLink(res);
       microsoftOAuthTransactions.set(data.device_code, {
         userId: req.user.id, sessionHash: crypto.createHash('sha256').update(readSessionToken(req)).digest('hex'),
         accountId: requested.id, oauthGeneration: Number(requested.oauthGeneration || 0),
@@ -1521,6 +1532,10 @@ app.post("/api/auth/microsoft/poll-device-token", async (req, res) => {
     });
   }
 
+  if (oauthLinkPaused(targetAcc)) {
+    microsoftOAuthTransactions.delete(deviceCode);
+    return rejectPausedLink(res);
+  }
   if (!transaction.clientId)
     return res
       .status(503)
@@ -1580,6 +1595,10 @@ app.post("/api/auth/microsoft/poll-device-token", async (req, res) => {
         microsoftOAuthTransactions.delete(deviceCode);
         return res.status(409).json({ success: false, status: "failed", error: "账户授权配置已变更，请重新发起授权。" });
       }
+      if (oauthLinkPaused(latestAcc)) {
+        microsoftOAuthTransactions.delete(deviceCode);
+        return rejectPausedLink(res);
+      }
       const identity = validateOAuthIdentity(latestTenant.accounts, latestAcc, userEmail);
       if (!identity.ok) {
         microsoftOAuthTransactions.delete(deviceCode);
@@ -1638,6 +1657,7 @@ app.get("/api/auth/google/url", (req, res) => {
     return res
       .status(400)
       .json({ success: false, message: "该账号未选择 Google OAuth 连接器。" });
+  if (oauthLinkPaused(account)) return rejectPausedLink(res);
   const state = crypto.randomBytes(24).toString("base64url");
   const verifier = crypto.randomBytes(48).toString("base64url");
   const challenge = crypto
@@ -1691,6 +1711,10 @@ app.get("/auth/google/callback", async (req, res) => {
   try {
     const params = new URLSearchParams();
     params.append("code", code);
+    if (!features.enabled("google")) {
+      const linked = loadTenantState(storage, transaction.userId).accounts.find(a=>a.id===transaction.accountId);
+      if (!linked || linked.provider!=="google" || oauthLinkPaused(linked)) return res.status(403).send(pausedOAuthMessage);
+    }
     params.append("client_id", transaction.clientId);
     params.append("client_secret", transaction.clientSecret);
     params.append("redirect_uri", transaction.redirectUri);
@@ -1737,6 +1761,7 @@ app.get("/auth/google/callback", async (req, res) => {
       if (!latestAcc || latestAcc.provider !== "google" || Number(latestAcc.oauthGeneration || 0) !== Number(transaction.oauthGeneration || 0)) {
         return res.status(409).send("账户授权配置已变更，请重新发起授权。");
       }
+      if (oauthLinkPaused(latestAcc)) return res.status(403).send(pausedOAuthMessage);
       const identity = validateOAuthIdentity(latestTenant.accounts, latestAcc, userEmail);
       if (!identity.ok)
         return res.status(409).send(escapeHtml(identity.reason));
@@ -1810,7 +1835,7 @@ function publicAccount(account) {
     ...safe
   } = account;
   const health=accountHealth(account);
-  return { ...safe, health, attentionRequired:attentionRequired(account,health) };
+  return { ...safe, oauthLinkPaused:oauthLinkPaused(account), health, attentionRequired:attentionRequired(account,health) };
 }
 
 app.get("/api/tg/config", (req, res) => res.status(410).json({ success: false, message: "旧 Telegram 配置接口已停用，请使用通知渠道设置。" }));
