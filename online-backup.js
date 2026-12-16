@@ -142,7 +142,7 @@ function registerBackups(app,storage,auth){
         return res.status(409).json({code:'SCHEDULE_CHANGED',message:'备份计划已变更，请重新读取后再操作。'});
       }
       const next=action==='reset'?defaults:action==='undo'?before.policy.previous:values(input);
-      if(action==='save'&&next.intervalHours===before.settings.intervalHours&&next.keep===before.settings.keep){
+      if(action!=='undo'&&next.intervalHours===before.settings.intervalHours&&next.keep===before.settings.keep){
         db.exec('ROLLBACK');
         return res.json({success:true,...before});
       }
