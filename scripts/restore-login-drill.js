@@ -93,4 +93,58 @@ async function isolated() {
   }
 }
 if (require.main === module) isolated().catch(error => { console.error(error.message); process.exit(1); });
-module.exports = {seed,advance,verify};
+
+async function roundTrip({owner,cookie}, source, backup, docker) {
+  const stage = fs.mkdtempSync(process.env.RUNNER_TEMP + '/ih-stage-');
+  const volume = 'ih-recovered-' + crypto.randomUUID();
+  const override = stage + '/volume.yaml';
+  const base = (...args) => docker('compose','-f','compose.yaml',...args);
+  const recovered = (...args) => base('-f',override,...args);
+  const start = ['up','-d','--force-recreate','--no-build','--pull','never','--wait','--wait-timeout','100'];
+  function inspect(compose, name) {
+    const cid = compose('ps','-q','inboxharbor');
+    assert.equal(docker('inspect','--format','{{.Image}}',cid),source.id);
+    assert.equal(docker('inspect','--format','{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}',cid),name);
+    assert.equal(docker('inspect','--format','{{.State.Health.Status}}',cid),'healthy');
+    return cid;
+  }
+  assert.equal(inspect(base,'inboxharbor-data'),source.cid);
+  base('stop','inboxharbor');
+  docker('run','--rm','--network=none','--read-only','--no-healthcheck','--user','0',
+    '-e','INBOXHARBOR_MASTER_KEY','--mount','type=volume,src=inboxharbor-data,dst=/archive,readonly',
+    '--mount','type=bind,src='+stage+',dst=/stage',source.id,'node','snapshot.js',
+    '/archive/online-backups/'+backup,'/stage/production-data');
+  assert.equal(docker('volume','ls','-q','--filter','name=^'+volume+'$'),'');
+  docker('volume','create',volume);
+  const copy = () => docker('run','--rm','--network','none','--user','0','--entrypoint','sh',
+    '--mount','type=volume,src='+volume+',dst=/target,volume-nocopy',
+    '--mount','type=bind,src='+stage+'/production-data,dst=/source,readonly',source.id,
+    '-ec','entries=$(ls -A /target); test -z "$entries" || exit 42; cp -a /source/. /target/; chown -R node:node /target; chmod 700 /target');
+  copy();
+  assert.throws(copy, error => error.status === 42);
+  fs.writeFileSync(override, JSON.stringify({volumes:{'inboxharbor-data':{name:volume,external:true}}}),{flag:'wx',mode:0o600});
+  recovered(...start);
+  const cid = inspect(recovered,volume);
+  for (const script of ['start-linux.sh','update-linux.sh']) {
+    const result = spawnSync('sh',['scripts/'+script],{encoding:'utf8'});
+    assert.equal(result.status,1);
+    assert.match(result.stderr,/自定义数据挂载/);
+    assert.equal(inspect(recovered,volume),cid);
+  }
+  await request(live,'/auth/me',cookie,undefined,401);
+  const fresh = await login(live,owner);
+  await check(live,fresh,owner,[before]);
+  const extra = 'recovered-only@example.invalid';
+  await request(live,'/accounts/add',fresh,{username:extra,provider:'google'});
+  recovered(...start);
+  assert.notEqual(inspect(recovered,volume),cid);
+  await check(live,fresh,owner,[before,extra]);
+  recovered('stop','inboxharbor');
+  base(...start);
+  inspect(base,'inboxharbor-data');
+  await request(live,'/auth/me',fresh,undefined,401);
+  await check(live,cookie,owner,[before,after]);
+  console.log('Independent volume restore, overwrite refusal, session isolation, recreation and original volume rollback passed');
+}
+
+module.exports = {seed,advance,verify,roundTrip};
