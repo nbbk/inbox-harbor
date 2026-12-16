@@ -1132,6 +1132,14 @@ test('browser alerts are opt-in and expose only counts, close on account switch'
   expect(after.notes).toHaveLength(1);
   expect(after.notes[0].options.body).toContain('2 封新邮件');
   expect(JSON.stringify(after.notes)).not.toMatch(/验证码|123456|example.com/);
+  await page.locator('.ih-head').getByText('English',{exact:true}).click();
+  await expect(panel.getByRole('status')).toHaveText('2 new messages');
+  await expect(panel.getByText('Disable sound alerts')).toBeVisible();
+  await expect(panel.getByText('Disable browser notifications')).toBeVisible();
+  expect(await stats()).toEqual(after);
+  await page.locator('.ih-head').getByText('简体中文',{exact:true}).click();
+  await expect(panel.getByRole('status')).toContainText('2 封新邮件');
+  expect(await stats()).toEqual(after);
   await page.evaluate(()=>window.dispatchEvent(new StorageEvent('storage',{key:'inboxharbor.active-user',newValue:'other'})));
   await expect(panel).toHaveCount(0);
   expect((await stats()).closed).toBe(2);
@@ -1620,7 +1628,8 @@ test("install entry and offline root never replay private API data",async({page,
 
 test('background alerts require opt in and allow server-side cancellation',async({page})=>{
   await page.addInitScript(()=>{
-    Object.defineProperty(window,'Notification',{value:{permission:'granted',requestPermission:async()=>'granted'}});
+    window.permissionCalls=0;
+    Object.defineProperty(window,'Notification',{value:{permission:'granted',requestPermission:async()=>{window.permissionCalls++;return 'granted';}}});
     let sub=null;
     PushManager.prototype.getSubscription=async()=>sub;
     PushManager.prototype.subscribe=async options=>sub={options,endpoint:'https://fcm.googleapis.com/fcm/send/abcdefghijklmnopqrst'};
@@ -1635,10 +1644,23 @@ test('background alerts require opt in and allow server-side cancellation',async
   const panel=page.locator('#ih-web-push');
   await expect(panel).toBeVisible();
   expect(calls).toEqual([]);
+  const language=name=>page.locator('.ih-head').getByText(name,{exact:true}).click();
+  await language('English');
+  await expect(panel.getByText('Enable background alerts')).toBeVisible();
+  await language('简体中文');
+  expect(await page.evaluate(()=>window.permissionCalls)).toBe(0);
+  expect(calls).toEqual([]);
   await panel.getByText('开启后台提醒',{exact:true}).click();
   await expect(panel.getByRole('status')).toContainText('已开启');
   await panel.getByText('检查状态',{exact:true}).click();
   await expect(panel.getByRole('status')).toContainText('已订阅');
+  await language('English');
+  await expect(panel.getByText('Check status')).toBeVisible();
+  await expect(panel.getByRole('status')).toContainText('Subscribed for this session');
+  await language('简体中文');
+  await expect(panel.getByRole('status')).toContainText('已订阅');
+  expect(calls).toEqual(['GET','PUT','GET']);
+  expect(await page.evaluate(()=>window.permissionCalls)).toBe(1);
   await panel.getByText('关闭后台提醒',{exact:true}).click();
   await expect(panel.getByRole('status')).toContainText('已取消');
   expect(calls).toEqual(['GET','PUT','GET','DELETE']);
