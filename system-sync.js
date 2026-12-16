@@ -75,8 +75,10 @@ function registerSync(app,auth){
   const metrics={running:false,active:0,last:null};
   function output(){
     const {values,source,revision,updatedAt,previous}=current;
-    return {success:true,imapIdleEnabled:idle.watch===true,idleMaxSeconds:idle.limit,defaults,values,source,revision,updatedAt,canUndo:!!previous,metrics,
-      meta:meta({source:source==="owner"?"site":source,defaults:{...defaults,imapIdleEnabled:false,idleMaxSeconds:0},
+    // Item 14: IDLE watching defaults on for eligible IMAP accounts;
+    // the owner can turn it off, and reset returns to the default (on).
+    return {success:true,imapIdleEnabled:idle.watch!==false,idleMaxSeconds:idle.limit,defaults,values,source,revision,updatedAt,canUndo:!!previous,metrics,
+      meta:meta({source:source==="owner"?"site":source,defaults:{...defaults,imapIdleEnabled:true,idleMaxSeconds:0},
         updatedAt:updatedAt||null,effect:"next-cycle",effectiveAt:updatedAt||null})};
   }
   function owner(req,res,next){
@@ -106,8 +108,8 @@ function registerSync(app,auth){
         previous:action==="undo"?null:{values:before.values,source:before.source}};
       const prior=idleFor(before.revision);
       const nextIdle={revision:saved.revision,limit:action==="undo"?prior.previous:action==="reset"?0:(idleMaxSeconds??prior.limit),previous:action==="undo"?0:prior.limit};
-      nextIdle.watch=action==="undo"?prior.previousWatch===true:action==="reset"?false:(imapIdleEnabled??prior.watch===true);
-      nextIdle.previousWatch=prior.watch===true;
+      nextIdle.watch=action==="undo"?prior.previousWatch!==false:action==="reset"?true:(imapIdleEnabled??prior.watch!==false);
+      nextIdle.previousWatch=prior.watch!==false;
       auth.setSetting(idleKey,JSON.stringify(nextIdle));
       auth.setSetting(key,JSON.stringify(saved));
       auth.audit(req.user,"sync.settings."+action,"instance",null,{revision:saved.revision,values:saved.values,imapIdleEnabled:nextIdle.watch,idleMaxSeconds:nextIdle.limit});
@@ -119,7 +121,7 @@ function registerSync(app,auth){
     }
     res.json(output());
   });
-  return {watching:()=>current.values.enabled&&idle.watch===true,settings:()=>current.values,idleLimit:()=>idle.limit,metrics};
+  return {watching:()=>current.values.enabled&&idle.watch!==false,settings:()=>current.values,idleLimit:()=>idle.limit,metrics};
 }
 
 async function poll(control,{list,sync,notify,retry,wake}){

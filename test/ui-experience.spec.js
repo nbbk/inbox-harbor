@@ -775,7 +775,7 @@ test('Owner upgrade requires trusted target and clears password after submit',as
     if(route.request().method()==='POST'){payload=route.request().postDataJSON();posts++;}
     return route.fulfill({json:route.request().method()==='POST'?{success:true}:payload?{phase:'reverted',ready:false}:{phase:'idle',ready:true}});
   });
-  await page.route('**/api/v1/system/version?check=release',route=>route.fulfill({json:{state:'newer',tag:'v2.0.0',signature:{status:'verified',compatible:true,digest,targetSchema:9}}}));
+  await page.route('**/api/v1/system/version?check=release',route=>route.fulfill({json:{state:'newer',tag:'v2.0.0',signature:{status:'verified',compatible:true,digest,targetSchema:10}}}));
   await page.route('**/api/v1/system/version?check=1',route=>route.fulfill({json:{status:'unavailable'}}));
   await unlock(page);
   await page.locator('[data-page="admin"]').first().click();
@@ -2675,7 +2675,7 @@ test('Owner checks uncertain upgrade submission and gets stage-specific guidance
     if(r.request().method()==='POST'){posts++;return r.fulfill({status:503,json:{message:'结果未确认'}});}
     return r.fulfill({json:state});
   });
-  await page.route('**/api/v1/system/version?check=release',r=>r.fulfill({json:{state:'newer',tag:'v2.0.0',signature:{status:'verified',compatible:true,digest,targetSchema:9}}}));
+  await page.route('**/api/v1/system/version?check=release',r=>r.fulfill({json:{state:'newer',tag:'v2.0.0',signature:{status:'verified',compatible:true,digest,targetSchema:10}}}));
   await page.route('**/api/v1/system/version?check=1',r=>r.fulfill({json:{status:'unavailable'}}));
   await unlock(page);
   await page.locator('[data-page="admin"]').first().click();

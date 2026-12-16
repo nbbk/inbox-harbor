@@ -2,7 +2,7 @@
 const crypto=require('node:crypto');
 const image='ghcr.io/nbbk/inbox-harbor';
 const repo='nbbk/inbox-harbor';
-const schema=9;
+const schema=10;
 const prefix='inboxharbor-release-v1:';
 function payload(version,revision,digest,dbVersion){
   if(typeof version!=='string'||!/^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/.test(version)||

@@ -36,7 +36,7 @@ test('Owner sync settings enforce access, optimistic revision, reset and undo',a
   assert.deepEqual(await call(mine),{values:defaults,revision:0,canUndo:false});
   for(const idleMaxSeconds of [-1,59,3601,"120",true])await call(mine,{...save,idleMaxSeconds},400);
   const readWatch=async()=> (await (await fetch(base+'/api/v1/system/sync',{headers:{cookie:mine}})).json()).imapIdleEnabled;
-  assert.equal(await readWatch(),false);
+  assert.equal(await readWatch(),true); // IDLE defaults on (item 14)
   await call(mine,{...save,imapIdleEnabled:'yes'},400);
   const saved=await call(mine,{...save,idleMaxSeconds:300,imapIdleEnabled:true});
   assert.equal(await readWatch(),true);
@@ -47,7 +47,7 @@ test('Owner sync settings enforce access, optimistic revision, reset and undo',a
   await call(mine,{action:'undo',revision:0},409);
   assert.deepEqual(await call(mine),saved);
   const reset=await call(mine,{action:'reset',revision:saved.revision});
-  assert.equal(await idle(),0);assert.equal(await readWatch(),false);
+  assert.equal(await idle(),0);assert.equal(await readWatch(),true); // reset returns to default-on
   assert.deepEqual(reset,{values:defaults,revision:2,canUndo:true});
   const restored=await call(mine,{action:'undo',revision:reset.revision});
   assert.equal(await idle(),300);
@@ -158,7 +158,8 @@ test("IDLE is bounded, read-only, coalesced and falls back to polling",async()=>
   const a=entries[0].account;
   const signal=()=>clients[0].emit("exists",{count:2,prevCount:1});
   signal();signal();assert.equal(pool.due(a),false);now+=5000;
-  assert.equal(pool.due({...a,syncFailures:1}),false);
+  assert.equal(pool.due({...a,syncFailures:1}),true); // few failures stay in IDLE pool
+  assert.equal(pool.due({...a,syncFailures:3}),false);
   assert.equal(pool.due({...a,syncEnabled:false}),false);
   const calls=[];
   const run=()=>poll({settings:()=>defaults,metrics:{active:0}},{

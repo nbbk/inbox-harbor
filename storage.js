@@ -91,6 +91,29 @@ class Storage {
         CREATE UNIQUE INDEX IF NOT EXISTS idx_deliveries_once ON notification_deliveries(user_id,channel_id,message_id);`);
       this.db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?,?)').run(9,new Date().toISOString()); this.db.exec('COMMIT');
     } catch(error){this.db.exec('ROLLBACK');throw error;} }
+    if (!this.db.prepare('SELECT 1 FROM schema_migrations WHERE version=10').get()) { this.db.exec('BEGIN IMMEDIATE'); try {
+      // v10 (items 33/35): list ordering/filter indexes plus a per-user mail
+      // version counter maintained by triggers, so the pager can validate
+      // its metadata cache with one lookup instead of hashing every
+      // ciphertext payload on each page.
+      this.db.exec(`CREATE INDEX IF NOT EXISTS idx_mail_messages_user_created ON mail_messages(user_id, created_at DESC);`);
+      // Very old layouts may lack account_id (pre-v4 rebuild); index it only
+      // when the column exists so migration never blocks startup.
+      if (this.db.prepare("SELECT 1 FROM pragma_table_info('mail_messages') WHERE name='account_id'").get())
+        this.db.exec('CREATE INDEX IF NOT EXISTS idx_mail_messages_user_account_created ON mail_messages(user_id, account_id, created_at DESC)');
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS mail_list_versions (user_id TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 0);
+        CREATE TRIGGER IF NOT EXISTS trg_mail_list_version_insert AFTER INSERT ON mail_messages BEGIN
+          INSERT INTO mail_list_versions(user_id,version) VALUES(NEW.user_id,1)
+          ON CONFLICT(user_id) DO UPDATE SET version=version+1; END;
+        CREATE TRIGGER IF NOT EXISTS trg_mail_list_version_update AFTER UPDATE ON mail_messages BEGIN
+          INSERT INTO mail_list_versions(user_id,version) VALUES(NEW.user_id,1)
+          ON CONFLICT(user_id) DO UPDATE SET version=version+1; END;
+        CREATE TRIGGER IF NOT EXISTS trg_mail_list_version_delete AFTER DELETE ON mail_messages BEGIN
+          INSERT INTO mail_list_versions(user_id,version) VALUES(OLD.user_id,1)
+          ON CONFLICT(user_id) DO UPDATE SET version=version+1; END;`);
+      this.db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?,?)').run(10,new Date().toISOString()); this.db.exec('COMMIT');
+    } catch(error){this.db.exec('ROLLBACK');throw error;} }
   }
   rebuildBusinessSchemaV4() {
     const dirty = this.db.prepare(`SELECT 'mail_messages.account_id' AS relation FROM mail_messages m LEFT JOIN mail_accounts a ON a.id=m.account_id AND a.user_id=m.user_id WHERE m.account_id IS NOT NULL AND a.id IS NULL
