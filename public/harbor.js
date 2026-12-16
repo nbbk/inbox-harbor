@@ -3150,17 +3150,21 @@
     if(currentUser?.role!=="owner") {
       const status=element("section","ih-card");status.id="ih-connector-status";status.setAttribute("aria-label","全站邮箱连接状态");
       status.append(element("h2","","邮箱连接状态"),element("p","ih-section-copy","连接器由站点 Owner 统一配置，你无需填写 Client ID 或密钥。添加自己的邮箱后，点击授权即可。"),element("p","ih-section-copy","正在读取连接状态…"));
+      mailLabel(status,"全站邮箱连接状态","Site connector status","aria-label");
+      mailLabel(status.children[0],"邮箱连接状态","Mail connector status");
+      mailLabel(status.children[1],status.children[1].textContent,"The site owner manages connectors. You do not need a client ID or secret. Add your account and select Authorize.");
+      mailLabel(status.children[2],"正在读取连接状态…","Loading connector status…");
       s.querySelector("#ih-accounts-list").before(status);
     }
     s.querySelector("#ih-fetch").onclick = async () => {
       const button=s.querySelector("#ih-fetch"), summary=s.querySelector("#ih-fetch-summary");
-      button.disabled=true; mailLabel(button,"取件中…","Fetching…"); summary.textContent="正在检查账户…";
+      button.disabled=true; mailLabel(button,"取件中…","Fetching…"); mailLabel(summary,"正在检查账户…","Checking accounts…");
       try {
         const result=await request("/api/accounts/fetch-mail",{method:"POST",body:JSON.stringify({})});
         const failed=Number(result.failedCount||0), succeeded=Number(result.succeededCount||0);
-        summary.textContent = `检查完成：${succeeded} 个成功，${failed} 个需处理，${Number(result.skippedCount||0)} 个已暂停；新增 ${Number(result.fetchedCount||0)} 封通知邮件。`;
+        mailLabel(summary,`检查完成：${succeeded} 个成功，${failed} 个需处理，${Number(result.skippedCount||0)} 个已暂停；新增 ${Number(result.fetchedCount||0)} 封通知邮件。`,"Checked: "+succeeded+" successful, "+failed+" need attention, "+Number(result.skippedCount||0)+" paused. New notifications: "+Number(result.fetchedCount||0)+".");
         await load();
-      } catch(error) { summary.textContent=error.message; }
+      } catch(error) { mailLabel(summary,error.message,error.message); }
       finally { button.disabled=false; mailLabel(button,"手动取件","Fetch mail"); }
     };
     s.querySelector("#ih-alias-directory").onclick=()=>aliasDirectory();
@@ -4087,12 +4091,16 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       const result=await request("/api/v1/connectors/status");
       if(epoch!==sessionEpoch||!box.isConnected)return;
       box.replaceChildren(element("h2","","邮箱连接状态"),element("p","ih-section-copy","连接器由站点 Owner 统一配置，你只需添加并授权自己的邮箱。"));
+      mailLabel(box.children[0],"邮箱连接状态","Mail connector status");
+      mailLabel(box.children[1],box.children[1].textContent,"The site owner manages connectors. Add and authorize your own mail account.");
       for(const [provider,label] of [["google","Google"],["microsoft","Microsoft"]]){
         const ready=result.providers?.[provider]?.configured===true;
         box.append(element("p","ih-section-copy",label+"："+(ready?"已配置，可以添加邮箱并授权。":"尚未配置，请联系站点 Owner。")));
+        mailLabel(box.lastChild,box.lastChild.textContent,label+(ready?": Configured. You can add and authorize your account.":": Not configured. Contact the site owner."));
       }
       box.append(element("small","ih-section-copy","已配置不代表你的邮箱已授权；请查看下方各邮箱的授权状态。"));
-    }catch(error){if(epoch===sessionEpoch&&box.isConnected){box.lastElementChild.textContent="连接状态暂时无法读取，请刷新重试或联系站点 Owner。";}}
+      mailLabel(box.lastChild,box.lastChild.textContent,"Connector setup does not authorize your account. Check each account below.");
+    }catch(error){if(epoch===sessionEpoch&&box.isConnected){mailLabel(box.lastElementChild,"连接状态暂时无法读取，请刷新重试或联系站点 Owner。","Could not load connector status. Refresh or contact the site owner.");}}
   }
   async function loadConnectors() {
     const r = await request("/api/v1/connectors");
@@ -4331,7 +4339,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       return;
     }
     if (a.provider !== "microsoft")
-      throw new Error("当前仅支持 Google 与 Microsoft OAuth");
+      throw new Error(uiText("当前仅支持 Google 与 Microsoft OAuth","Only Google and Microsoft OAuth are supported."));
     const popup = window.open("about:blank", "_blank");
     if (popup) popup.opener = null;
     try {
@@ -4340,21 +4348,21 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         body: JSON.stringify({ accountId: a.id }),
       });
       if (!popup) {
-        throw new Error("浏览器阻止了授权窗口，请允许本站弹出窗口后重试。");
+        throw new Error(uiText("浏览器阻止了授权窗口，请允许本站弹出窗口后重试。","Allow pop-ups for this site and try again."));
       }
       popup.location.replace(r.verificationUri);
       const deadline =
         Date.now() +
         Math.min(Number(r.expiresIn || 600) * 1000, 10 * 60 * 1000);
-      alert(`Microsoft 授权页面已打开。\n请在页面输入设备代码：${r.userCode}`);
+      alert(uiText(`Microsoft 授权页面已打开。\n请在页面输入设备代码：${r.userCode}`,`The Microsoft authorization page is open. Enter this device code: ${r.userCode}`));
       await new Promise((resolve, reject) => {
         const poll = async () => {
           if (popup.closed) {
-            reject(new Error("授权窗口已关闭，授权已取消。"));
+            reject(new Error(uiText("授权窗口已关闭，授权已取消。","Authorization cancelled because the window was closed.")));
             return;
           }
           if (Date.now() >= deadline) {
-            reject(new Error("Microsoft 授权已超时，请重新开始。"));
+            reject(new Error(uiText("Microsoft 授权已超时，请重新开始。","Microsoft authorization timed out. Start again.")));
             return;
           }
           try {
@@ -4367,7 +4375,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
               return;
             }
             if (p.status === "failed") {
-              reject(new Error(p.error || "Microsoft 授权失败"));
+              reject(new Error(p.error || uiText("Microsoft 授权失败","Microsoft authorization failed")));
               return;
             }
             setTimeout(poll, 5000);
@@ -4643,7 +4651,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
           account.status === "active"
         ) {
           alert(
-            "发信权限已开启，请点击“授权”重新完成 OAuth，授权平台才会授予发信范围。",
+            uiText("发信权限已开启，请点击“授权”重新完成 OAuth，授权平台才会授予发信范围。","Sending enabled. Select Authorize again to grant OAuth permission to send mail."),
           );
         }
       } catch (error) {
@@ -4734,7 +4742,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         const out=await request("/api/accounts/csv",{method:"POST",body:JSON.stringify({csv,digest,confirm:true})});
         dialog.close();
         groupFilter="";providerFilter=statusFilter="all";searchQuery="";accountPage=1;
-        document.getElementById("ih-fetch-summary").textContent=uiText("已导入 "+out.count+" 个邮箱，请逐一完成授权或连接。","Imported "+out.count+" accounts. Authorize or connect each one separately.");
+        mailLabel(document.getElementById("ih-fetch-summary"),"已导入 "+out.count+" 个邮箱，请逐一完成授权或连接。","Imported "+out.count+" accounts. Authorize or connect each one separately.");
         await load();
       }catch(error){status.textContent=error.message;file.value="";file.disabled=close.disabled=false;}
     };
@@ -4934,20 +4942,20 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
             link.href=URL.createObjectURL(new Blob([JSON.stringify(profiles,null,2)],{type:"application/json"}));
             link.download="mailbox-profiles.json";
             try{link.click();}finally{setTimeout(()=>URL.revokeObjectURL(link.href),1000);}
-            status.textContent="已请求下载 "+profiles.length+" 个邮箱的资料，包含备注和标签，请妥善保管。";
+            mailLabel(status,"已请求下载 "+profiles.length+" 个邮箱的资料，包含备注和标签，请妥善保管。","Download requested for "+profiles.length+" profiles, including notes and tags. Keep the file private.");
           }else if(action==="mute"||action==="unmute"){
             await organize(ids,{notificationsEnabled:action==="unmute"});
-            status.textContent=ids.length+" 个邮箱已"+name+"，收信设置不变";
+            mailLabel(status,ids.length+" 个邮箱已"+name+"，收信设置不变",(action==="mute"?"Notifications muted: ":"Notifications resumed: ")+ids.length+". Mail retrieval settings unchanged.");
           }else if(action==="pause"||action==="resume"){
             await organize(ids,{syncEnabled:action==="resume"});
-            status.textContent=ids.length+" 个邮箱已"+name;
+            mailLabel(status,ids.length+" 个邮箱已"+name,(action==="pause"?"Sync paused: ":"Sync resumed: ")+ids.length);
           }else{
             const fetchMail=action==="fetch";
             const out=await request("/api/accounts/"+(fetchMail?"fetch-mail":"check-status"),{method:"POST",body:JSON.stringify({ids})});
             await load();
-            status.textContent=fetchMail?"同步成功 "+out.succeededCount+" 个，失败 "+out.failedCount+" 个，跳过 "+out.skippedCount+" 个":"已检测 "+out.checkedCount+" 个邮箱，结果见账户状态。";
+            mailLabel(status,fetchMail?"同步成功 "+out.succeededCount+" 个，失败 "+out.failedCount+" 个，跳过 "+out.skippedCount+" 个":"已检测 "+out.checkedCount+" 个邮箱，结果见账户状态。",fetchMail?"Sync results: "+out.succeededCount+" succeeded, "+out.failedCount+" failed, "+out.skippedCount+" skipped.":"Accounts checked: "+out.checkedCount+". See account status for results.");
           }
-        }catch(error){status.textContent=error.message;}
+        }catch(error){mailLabel(status,error.message,error.message);}
         finally{master.disabled=false;checks.forEach(c=>c.disabled=false);update();}
       };
       bar.append(button);
@@ -5109,12 +5117,12 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       mailLabel(checked.children[0],healthLabel,healthEn[healthState]||healthLabel);
       mailLabel(checked.children[1],checked.children[1].textContent,"Last sync: "+(health.lastSyncedAt?new Date(health.lastSyncedAt).toLocaleString():"Never"));
       mailLabel(checked.children[2],checked.children[2].textContent,"Next sync: "+(health.nextSyncAt?new Date(health.nextSyncAt).toLocaleString():"Not scheduled"));
-      if(a.idleDelaySeconds>0&&healthState==="normal")checked.append(element("small","","空闲降频 · "+a.idleDelaySeconds+" 秒"));
+      if(a.idleDelaySeconds>0&&healthState==="normal")checked.append(mailLabel(element("small",""),"空闲降频 · "+a.idleDelaySeconds+" 秒","Idle interval · "+a.idleDelaySeconds+" s"));
       if ((a.provider === "imap" ? ["sync_failed","network"] : ["authorization","permission","configuration","sync_failed","network"]).includes(healthState)) {
         const recover = element("button", "ih-button ih-button-quiet", healthState === "authorization" ? "重新授权" : ["sync_failed","network"].includes(healthState) ? "重试同步" : healthState === "configuration" ? (currentUser?.role === "owner" ? "配置连接器" : "联系管理员") : "检查权限");
     bindAccountWord(recover);
         recover.type="button";
-        recover.onclick=async()=>{ if(healthState==="configuration"){if(currentUser?.role==="owner")show("connectors");else checked.append(element("small","","请联系此站点 Owner 检查连接器设置。"));return;} recover.disabled=true;try{if(["authorization","permission"].includes(healthState))await authorize(a);else await request("/api/accounts/fetch-mail",{method:"POST",body:JSON.stringify({ids:[a.id]})});await load();}catch(error){handleAuthorizationError(error);}finally{recover.disabled=false;}};
+        recover.onclick=async()=>{ if(healthState==="configuration"){if(currentUser?.role==="owner")show("connectors");else checked.append(mailLabel(element("small",""),"请联系此站点 Owner 检查连接器设置。","Ask the site owner to check connector settings."));return;} recover.disabled=true;try{if(["authorization","permission"].includes(healthState))await authorize(a);else await request("/api/accounts/fetch-mail",{method:"POST",body:JSON.stringify({ids:[a.id]})});await load();}catch(error){handleAuthorizationError(error);}finally{recover.disabled=false;}};
         checked.append(recover);
       }
       const actions = element("div", "ih-account-actions");
@@ -5149,7 +5157,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     bindAccountWord(del);
       del.type = "button";
       del.onclick = async () => {
-        if (!confirm(`删除 ${a.username} 的 InboxHarbor 连接？\n移除本站连接、授权信息及别名与网站记录，已归档邮件仍保留。不会删除 Gmail / Microsoft 等原邮箱账户、邮件，也不会更改原邮箱标签。`)) return;
+        if (!confirm(uiText(`删除 ${a.username} 的 InboxHarbor 连接？\n移除本站连接、授权信息及别名与网站记录，已归档邮件仍保留。不会删除 Gmail / Microsoft 等原邮箱账户、邮件，也不会更改原邮箱标签。`,`Remove the connection for ${a.username}?\nThis removes the local connection, credentials, aliases and website records. Archived messages remain. The original mail account, messages and labels will not change.`))) return;
         del.disabled = true;
         try {
           await request(`/api/accounts/${encodeURIComponent(a.id)}`, {
@@ -5166,7 +5174,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       revoke.type = "button";
       revoke.disabled = a.status !== "active";
       revoke.onclick = async () => {
-        if (!confirm(`撤销 ${a.username} 的 OAuth 授权？之后需要重新授权才能取件。`)) return;
+        if (!confirm(uiText(`撤销 ${a.username} 的 OAuth 授权？之后需要重新授权才能取件。`,`Revoke OAuth access for ${a.username}? You will need to authorize again to fetch mail.`))) return;
         await request(`/api/accounts/${encodeURIComponent(a.id)}/revoke`, { method: "POST" });
         await load();
       };
