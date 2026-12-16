@@ -25,6 +25,8 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 
 git pull --ff-only origin main
+# The incoming revision may change deployment files.
+. ./scripts/source-mode.sh
 INBOXHARBOR_REVISION=$(git rev-parse HEAD) docker compose up -d --build --wait --wait-timeout 120
 docker compose ps
 
