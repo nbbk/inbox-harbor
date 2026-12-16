@@ -4431,24 +4431,24 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
             <div class="ih-setup-heading"><span>2</span><div><h2>Microsoft 邮箱</h2><p>一个应用配置可供所有 Outlook、Hotmail 与 Microsoft 365 邮箱分别授权。</p></div></div>
             <label class="ih-field-label">Application (client) ID<input id="cx-ms" placeholder="00001111-aaaa-2222-bbbb-3333cccc4444" autocomplete="off"><small>格式：36 位 UUID，只填写“应用程序(客户端) ID”，不需要 Client Secret。</small></label>
             <details class="ih-tutorial" id="microsoft-long-term-guide"><summary>Microsoft 新手配置教程（展开逐步操作）</summary>
-<p><b>长期使用目标：</b>一次交互授权后，由收件港通过离线访问刷新令牌并持续同步。微软没有 Google 的 Testing / Production 发布开关，也不需要添加 Google 式测试用户。正确配置可以减少重复登录，但无法承诺永久免授权；企业登录频率与安全策略仍然有效。</p>
+<p><span lang="zh-CN"><b>长期使用目标：</b>一次交互授权后，由收件港通过离线访问刷新令牌并持续同步。微软没有 Google 的 Testing / Production 发布开关，也不需要添加 Google 式测试用户。正确配置可以减少重复登录，但无法承诺永久免授权；企业登录频率与安全策略仍然有效。</span><span lang="en">Authorize each account once to allow background token refresh. Microsoft has no Google-style Testing or Production switch. Organizational policies can still require interactive sign-in.</span></p>
 <ol>
-<li><b>准备管理应用的账号。</b>打开 <a href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noopener noreferrer">Microsoft Entra 应用注册</a>并登录。若停在首页，依次进入“Microsoft Entra ID → 应用注册”；新版导航也可能显示“Entra ID → 应用注册”。若没有目录或没有注册权限，请让有权限的目录管理员创建应用；要授权的 Outlook/Hotmail 邮箱可以与管理应用的账号不同。<a href="https://learn.microsoft.com/zh-cn/entra/identity-platform/quickstart-register-app" target="_blank" rel="noopener noreferrer">官方：注册应用与前置条件</a></li>
-<li><b>创建兼容当前收件港的应用。</b>点击“新注册”，名称填 <code>InboxHarbor</code>。支持的账户类型选择“任何组织目录中的账户和个人 Microsoft 账户”，以支持 Outlook/Hotmail/Live 与 Microsoft 365 工作或学校账号。当前收件港使用 <code>common</code> 登录端点；不要为此教程选择仅单个租户，否则需要另行适配程序端点。重定向 URI 留空，点击“注册”。已有应用先核对账户类型，无需每次更新重新创建。</li>
-<li><b>复制正确的 ID。</b>在应用“概述”复制“应用程序(客户端) ID / Application (client) ID”，这是类似 <code>00001111-aaaa-2222-bbbb-3333cccc4444</code> 的 UUID，粘贴到本页 Microsoft 输入框。不要复制对象 ID 或目录(租户) ID。</li>
-<li><b>启用设备代码所需的公共客户端流。</b>在该应用左侧进入“管理 → 身份验证 / Authentication”，找到“高级设置 → 允许公共客户端流 / Allow public client flows”，选“是 / Yes”并保存。当前收件港使用设备代码授权，不需要创建 Client Secret，也无需设置 Web、SPA 或 Google 回调地址。<a href="https://learn.microsoft.com/zh-cn/entra/identity-platform/scenario-desktop-app-registration" target="_blank" rel="noopener noreferrer">官方：公共客户端与设备代码配置</a></li>
-<li><b>添加读取邮件的委托权限。</b>进入“API 权限 → 添加权限 → Microsoft Graph → 委托的权限 / Delegated permissions”，搜索并勾选 <code>Mail.Read</code>。需要发送邮件再添加 <code>Mail.Send</code>，然后点击“添加权限”。这里选择委托权限；应用程序权限 / Application permissions 是另一种接入方式，不能代替当前逐邮箱授权。<a href="https://learn.microsoft.com/zh-cn/graph/permissions-reference#mailread" target="_blank" rel="noopener noreferrer">官方：Mail.Read 权限</a></li>
-<li><b>确认离线访问与身份范围。</b>仍在 Microsoft Graph 的委托权限中，搜索并添加 <code>offline_access</code>，以及 <code>openid</code>、<code>profile</code>、<code>email</code>（已存在则保留），点“添加权限”。<code>offline_access</code> 用于获取刷新令牌，其他范围用于登录身份信息；收件港的授权请求已包含这些范围。仅在控制台添加权限不会给已有授权自动补发令牌，配置完成后还要执行第 9 步授权。<a href="https://learn.microsoft.com/zh-cn/entra/identity-platform/scopes-oidc#the-offline_access-scope" target="_blank" rel="noopener noreferrer">官方：离线访问与身份权限</a></li>
-<li><b>企业账号按组织要求获得同意。</b>如果授权时出现“需要管理员批准”，请将应用 Client ID 和所需委托权限提供给该邮箱所属组织的管理员。管理员在 <a href="https://entra.microsoft.com/" target="_blank" rel="noopener noreferrer">Entra 管理中心</a>检查企业应用的权限与用户分配，确认用途后按组织政策授予同意；自己租户的应用也可在“应用注册 → API 权限”查看“代表组织授予管理员同意”入口。其他租户的管理员需要在各自组织处理，本项目管理员的同意不能代替全部组织。个人微软账号通常由本人同意；不要为了授权关闭 MFA 或组织安全策略。<a href="https://learn.microsoft.com/zh-cn/entra/identity/enterprise-apps/grant-admin-consent" target="_blank" rel="noopener noreferrer">官方：授予管理员同意</a></li>
-<li><b>保存到收件港。</b>回到本页点击“保存并检测配置”，检查 Microsoft 配置结果。若 Client ID 输入框被环境变量管理而不可编辑，需要部署管理员修改对应环境配置并重启服务。配置检测成功不代表邮箱已授权，也不能保证企业条件访问策略允许登录。</li>
-<li><b>逐个邮箱完成首次授权。</b>进入“邮箱账户 → 添加邮箱”，服务商选 Microsoft，填写实际登录邮箱地址。点击该行“授权”，复制本次设备代码，打开弹窗给出的微软验证链接（通常是 <a href="https://microsoft.com/devicelogin" target="_blank" rel="noopener noreferrer">微软设备登录页</a>），输入代码，选择与该行相同的账号，按提示完成 MFA 并同意权限。保留收件港页面等待显示成功；代码过期就重新发起，不要反复使用旧代码。设备代码的短有效期仅限制这次登录操作，不是邮箱长期授权期限。<a href="https://learn.microsoft.com/zh-cn/entra/identity-platform/v2-oauth2-device-code" target="_blank" rel="noopener noreferrer">官方：设备代码授权流程</a></li>
-<li><b>验证长期同步。</b>开启该邮箱的读取和自动同步，确认轮询间隔，点击“手动取件”并检查结果。服务器保持运行时，关闭浏览器也能继续后台同步；稍后查看最近同步时间，并在服务重启后再次检查。刷新令牌会用于换取新令牌，不需要自己定期打开微软登录页。开启发信权限后，请重新授权该邮箱。</li>
-<li><b>保留授权数据。</b>更新或迁移服务器时，完整保留并备份数据目录、数据库和原加密主密钥；Docker 部署保留持久化挂载。不要删除企业应用、撤销同意或反复重建 Client ID 来“续期”。正常更新无需重新创建应用；更换 Client ID 后需要重新授权已有 Microsoft 邮箱。</li>
-<li><b>企业长期运行检查。</b>若企业邮箱总在固定时间要求登录，让管理员在“Entra ID → 条件访问 → 策略”核对适用的会话控制（如登录频率），并检查是否限制设备代码流、要求合规设备或拦截高风险登录。管理员结合登录日志按组织规定评估；收件港无法绕过这些要求。浏览器的“保持登录”不会取消后台令牌的策略限制。<a href="https://learn.microsoft.com/zh-cn/entra/identity/conditional-access/concept-session-lifetime" target="_blank" rel="noopener noreferrer">官方：登录频率与会话策略</a></li>
+<li><span lang="zh-CN"><b>准备管理应用的账号。</b>打开 <a href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noopener noreferrer">Microsoft Entra 应用注册</a>并登录。若停在首页，依次进入“Microsoft Entra ID → 应用注册”；新版导航也可能显示“Entra ID → 应用注册”。若没有目录或没有注册权限，请让有权限的目录管理员创建应用；要授权的 Outlook/Hotmail 邮箱可以与管理应用的账号不同。<a href="https://learn.microsoft.com/zh-cn/entra/identity-platform/quickstart-register-app" target="_blank" rel="noopener noreferrer">官方：注册应用与前置条件</a></span><span lang="en">Open <a href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noopener noreferrer">Microsoft Entra app registrations</a> and sign in. Go to Entra ID → App registrations. Ask a directory administrator to register the app if you lack permission. <a href="https://learn.microsoft.com/zh-cn/entra/identity-platform/quickstart-register-app" target="_blank" rel="noopener noreferrer">Registration prerequisites</a></span></li>
+<li><span lang="zh-CN"><b>创建兼容当前收件港的应用。</b>点击“新注册”，名称填 <code>InboxHarbor</code>。支持的账户类型选择“任何组织目录中的账户和个人 Microsoft 账户”，以支持 Outlook/Hotmail/Live 与 Microsoft 365 工作或学校账号。当前收件港使用 <code>common</code> 登录端点；不要为此教程选择仅单个租户，否则需要另行适配程序端点。重定向 URI 留空，点击“注册”。已有应用先核对账户类型，无需每次更新重新创建。</span><span lang="en">Select New registration. Name the app InboxHarbor. Choose accounts in any organizational directory and personal Microsoft accounts to support Outlook, Hotmail, Live and Microsoft 365. This site uses the common endpoint. Leave Redirect URI blank and select Register. For an existing app, verify its account types.</span></li>
+<li><span lang="zh-CN"><b>复制正确的 ID。</b>在应用“概述”复制“应用程序(客户端) ID / Application (client) ID”，这是类似 <code>00001111-aaaa-2222-bbbb-3333cccc4444</code> 的 UUID，粘贴到本页 Microsoft 输入框。不要复制对象 ID 或目录(租户) ID。</span><span lang="en">Under Overview, copy Application (client) ID into the Microsoft field here. Use the UUID, not the object ID or tenant ID.</span></li>
+<li><span lang="zh-CN"><b>启用设备代码所需的公共客户端流。</b>在该应用左侧进入“管理 → 身份验证 / Authentication”，找到“高级设置 → 允许公共客户端流 / Allow public client flows”，选“是 / Yes”并保存。当前收件港使用设备代码授权，不需要创建 Client Secret，也无需设置 Web、SPA 或 Google 回调地址。<a href="https://learn.microsoft.com/zh-cn/entra/identity-platform/scenario-desktop-app-registration" target="_blank" rel="noopener noreferrer">官方：公共客户端与设备代码配置</a></span><span lang="en">Under Manage → Authentication → Advanced settings, set Allow public client flows to Yes and save. This device code flow does not require a client secret. <a href="https://learn.microsoft.com/zh-cn/entra/identity-platform/scenario-desktop-app-registration" target="_blank" rel="noopener noreferrer">Public client settings</a></span></li>
+<li><span lang="zh-CN"><b>添加读取邮件的委托权限。</b>进入“API 权限 → 添加权限 → Microsoft Graph → 委托的权限 / Delegated permissions”，搜索并勾选 <code>Mail.Read</code>。需要发送邮件再添加 <code>Mail.Send</code>，然后点击“添加权限”。这里选择委托权限；应用程序权限 / Application permissions 是另一种接入方式，不能代替当前逐邮箱授权。<a href="https://learn.microsoft.com/zh-cn/graph/permissions-reference#mailread" target="_blank" rel="noopener noreferrer">官方：Mail.Read 权限</a></span><span lang="en">Open API permissions → Add a permission → Microsoft Graph → Delegated permissions. Select Mail.Read and, if sending is needed, Mail.Send. Select Add permissions. <a href="https://learn.microsoft.com/zh-cn/graph/permissions-reference#mailread" target="_blank" rel="noopener noreferrer">Mail.Read reference</a></span></li>
+<li><span lang="zh-CN"><b>确认离线访问与身份范围。</b>仍在 Microsoft Graph 的委托权限中，搜索并添加 <code>offline_access</code>，以及 <code>openid</code>、<code>profile</code>、<code>email</code>（已存在则保留），点“添加权限”。<code>offline_access</code> 用于获取刷新令牌，其他范围用于登录身份信息；收件港的授权请求已包含这些范围。仅在控制台添加权限不会给已有授权自动补发令牌，配置完成后还要执行第 9 步授权。<a href="https://learn.microsoft.com/zh-cn/entra/identity-platform/scopes-oidc#the-offline_access-scope" target="_blank" rel="noopener noreferrer">官方：离线访问与身份权限</a></span><span lang="en">Under Graph delegated permissions, add offline_access, openid, profile and email if missing. The first enables token refresh. The others identify the signed-in account. <a href="https://learn.microsoft.com/zh-cn/entra/identity-platform/scopes-oidc#the-offline_access-scope" target="_blank" rel="noopener noreferrer">Identity and offline access</a></span></li>
+<li><span lang="zh-CN"><b>企业账号按组织要求获得同意。</b>如果授权时出现“需要管理员批准”，请将应用 Client ID 和所需委托权限提供给该邮箱所属组织的管理员。管理员在 <a href="https://entra.microsoft.com/" target="_blank" rel="noopener noreferrer">Entra 管理中心</a>检查企业应用的权限与用户分配，确认用途后按组织政策授予同意；自己租户的应用也可在“应用注册 → API 权限”查看“代表组织授予管理员同意”入口。其他租户的管理员需要在各自组织处理，本项目管理员的同意不能代替全部组织。个人微软账号通常由本人同意；不要为了授权关闭 MFA 或组织安全策略。<a href="https://learn.microsoft.com/zh-cn/entra/identity/enterprise-apps/grant-admin-consent" target="_blank" rel="noopener noreferrer">官方：授予管理员同意</a></span><span lang="en">If approval is required, give the app client ID and requested permissions to the mailbox organization’s administrator. In the <a href="https://entra.microsoft.com/" target="_blank" rel="noopener noreferrer">Entra admin center</a>, review enterprise app permissions and user assignments. Grant consent only as allowed by your organization. <a href="https://learn.microsoft.com/zh-cn/entra/identity/enterprise-apps/grant-admin-consent" target="_blank" rel="noopener noreferrer">Admin consent</a></span></li>
+<li><span lang="zh-CN"><b>保存到收件港。</b>回到本页点击“保存并检测配置”，检查 Microsoft 配置结果。若 Client ID 输入框被环境变量管理而不可编辑，需要部署管理员修改对应环境配置并重启服务。配置检测成功不代表邮箱已授权，也不能保证企业条件访问策略允许登录。</span><span lang="en">Select Save and check settings here. Environment-managed values require a deployment administrator to change the environment and restart the service. A successful check does not authorize a mailbox or confirm tenant policy.</span></li>
+<li><span lang="zh-CN"><b>逐个邮箱完成首次授权。</b>进入“邮箱账户 → 添加邮箱”，服务商选 Microsoft，填写实际登录邮箱地址。点击该行“授权”，复制本次设备代码，打开弹窗给出的微软验证链接（通常是 <a href="https://microsoft.com/devicelogin" target="_blank" rel="noopener noreferrer">微软设备登录页</a>），输入代码，选择与该行相同的账号，按提示完成 MFA 并同意权限。保留收件港页面等待显示成功；代码过期就重新发起，不要反复使用旧代码。设备代码的短有效期仅限制这次登录操作，不是邮箱长期授权期限。<a href="https://learn.microsoft.com/zh-cn/entra/identity-platform/v2-oauth2-device-code" target="_blank" rel="noopener noreferrer">官方：设备代码授权流程</a></span><span lang="en">In Mail accounts → Add account, select Microsoft and enter the sign-in address. Select Authorize. Enter the new device code on the Microsoft page opened by the app, usually <a href="https://microsoft.com/devicelogin" target="_blank" rel="noopener noreferrer">Microsoft device sign-in</a>. Select the same account, complete MFA and consent, and keep this site open until completion. Restart if the code expires. <a href="https://learn.microsoft.com/zh-cn/entra/identity-platform/v2-oauth2-device-code" target="_blank" rel="noopener noreferrer">Device code flow</a></span></li>
+<li><span lang="zh-CN"><b>验证长期同步。</b>开启该邮箱的读取和自动同步，确认轮询间隔，点击“手动取件”并检查结果。服务器保持运行时，关闭浏览器也能继续后台同步；稍后查看最近同步时间，并在服务重启后再次检查。刷新令牌会用于换取新令牌，不需要自己定期打开微软登录页。开启发信权限后，请重新授权该邮箱。</span><span lang="en">Enable reading and automatic sync, review the interval and fetch mail manually. Keep the server running. Check the last sync time after closing the page and again after restarting the service. Reauthorize after enabling sending.</span></li>
+<li><span lang="zh-CN"><b>保留授权数据。</b>更新或迁移服务器时，完整保留并备份数据目录、数据库和原加密主密钥；Docker 部署保留持久化挂载。不要删除企业应用、撤销同意或反复重建 Client ID 来“续期”。正常更新无需重新创建应用；更换 Client ID 后需要重新授权已有 Microsoft 邮箱。</span><span lang="en">Preserve the data directory, database, persistent mounts and original master key during upgrades and moves. Back up the key separately. Do not recreate the app or revoke consent for renewal. Changing client ID requires reauthorization.</span></li>
+<li><span lang="zh-CN"><b>企业长期运行检查。</b>若企业邮箱总在固定时间要求登录，让管理员在“Entra ID → 条件访问 → 策略”核对适用的会话控制（如登录频率），并检查是否限制设备代码流、要求合规设备或拦截高风险登录。管理员结合登录日志按组织规定评估；收件港无法绕过这些要求。浏览器的“保持登录”不会取消后台令牌的策略限制。<a href="https://learn.microsoft.com/zh-cn/entra/identity/conditional-access/concept-session-lifetime" target="_blank" rel="noopener noreferrer">官方：登录频率与会话策略</a></span><span lang="en">For repeated sign-ins, ask the administrator to check Entra ID → Conditional Access → Policies, sign-in frequency, device code restrictions, device compliance and sign-in logs. <a href="https://learn.microsoft.com/zh-cn/entra/identity/conditional-access/concept-session-lifetime" target="_blank" rel="noopener noreferrer">Session policies</a></span></li>
 </ol>
-<p><b>长期有效的含义：</b>微软文档列出多数非 SPA 场景刷新令牌默认寿命为 90 天，并会在使用时返回新的刷新令牌；这不等于每 90 天必须人工登录，也不等于永不过期。持续运行、正常刷新与保存新令牌支持长期使用；长时间停机、用户或管理员撤销授权、账号变化和组织策略仍可能要求重新登录。不要通过注册 SPA 或添加更长寿命 Client Secret 来延长本系统设备代码授权。<a href="https://learn.microsoft.com/zh-cn/entra/identity-platform/refresh-tokens" target="_blank" rel="noopener noreferrer">官方：刷新令牌寿命与撤销</a></p>
-<p><b>完成检查：</b>账户类型匹配 → 公共客户端流已启用 → Graph 委托权限及 offline_access 已配置 → 用户或管理员同意 → 逐邮箱授权成功 → 自动同步及重启后取件正常。</p>
-<p><b>常见问题：</b>提示需要 <code>client_secret</code>：检查第 4 步公共客户端设置及 Client ID；账号不支持：检查第 2 步账户类型；需要管理员批准或条件访问拒绝：按第 7、12 步处理；<code>authorization_pending</code>：本次用户确认尚未完成；设备代码过期：重新点击授权；<code>invalid_grant</code> 或要求交互登录：检查撤销、失效或组织策略后重新授权，重复保存 Client ID 不能修复失效令牌。企业账号还必须具备可用的 Exchange Online 邮箱。</p>
+<p><span lang="zh-CN"><b>长期有效的含义：</b>微软文档列出多数非 SPA 场景刷新令牌默认寿命为 90 天，并会在使用时返回新的刷新令牌；这不等于每 90 天必须人工登录，也不等于永不过期。持续运行、正常刷新与保存新令牌支持长期使用；长时间停机、用户或管理员撤销授权、账号变化和组织策略仍可能要求重新登录。不要通过注册 SPA 或添加更长寿命 Client Secret 来延长本系统设备代码授权。<a href="https://learn.microsoft.com/zh-cn/entra/identity-platform/refresh-tokens" target="_blank" rel="noopener noreferrer">官方：刷新令牌寿命与撤销</a></span><span lang="en">Most non-SPA refresh tokens have a documented default lifetime of 90 days. Refreshing can issue replacements. This is not a fixed interactive sign-in schedule. Downtime, revocation, account changes or tenant policies may require consent again. <a href="https://learn.microsoft.com/zh-cn/entra/identity-platform/refresh-tokens" target="_blank" rel="noopener noreferrer">Token lifetime and revocation</a></span></p>
+<p><span lang="zh-CN"><b>完成检查：</b>账户类型匹配 → 公共客户端流已启用 → Graph 委托权限及 offline_access 已配置 → 用户或管理员同意 → 逐邮箱授权成功 → 自动同步及重启后取件正常。</span><span lang="en">Check account types, public client flows, delegated permissions, offline_access, consent, individual authorizations and successful sync after restart.</span></p>
+<p><span lang="zh-CN"><b>常见问题：</b>提示需要 <code>client_secret</code>：检查第 4 步公共客户端设置及 Client ID；账号不支持：检查第 2 步账户类型；需要管理员批准或条件访问拒绝：按第 7、12 步处理；<code>authorization_pending</code>：本次用户确认尚未完成；设备代码过期：重新点击授权；<code>invalid_grant</code> 或要求交互登录：检查撤销、失效或组织策略后重新授权，重复保存 Client ID 不能修复失效令牌。企业账号还必须具备可用的 Exchange Online 邮箱。</span><span lang="en">If prompted for client_secret, review public client flows and client ID. For unsupported accounts, check account types. Ask the administrator about policy errors. authorization_pending means the user has not finished. Start again for expired codes.</span></p>
 </details>
           </section>
           <section class="ih-setup-block">
@@ -4457,26 +4457,26 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
             <label class="ih-field-label">Google Client Secret<input id="cx-secret" type="password" placeholder="已配置时留空可保持原值" autocomplete="new-password"><small>只在保存时提交；保存后加密存储且页面不会回显。</small></label>
             <label class="ih-clear-secret"><input id="cx-clear" type="checkbox"> 清除已保存的 Google Client Secret</label>
             <details class="ih-tutorial" id="google-long-term-guide"><summary>Google 新手配置教程（长期使用 · 展开逐步操作）</summary>
-<p><b>配置目标：</b>让收件港通过刷新令牌持续同步，避免 Testing 模式导致每 7 天重新授权。External 应用最终必须显示 <b>In production（正式版）</b>；发布与通过验证是两件事。以下按 Google 控制台现有菜单说明，中文翻译可能略有不同。<a href="https://support.google.com/cloud/answer/15549945?hl=zh-Hans" target="_blank" rel="noopener noreferrer">官方：发布状态与 7 天限制</a></p>
+<p><span lang="zh-CN"><b>配置目标：</b>让收件港通过刷新令牌持续同步，避免 Testing 模式导致每 7 天重新授权。External 应用最终必须显示 <b>In production（正式版）</b>；发布与通过验证是两件事。以下按 Google 控制台现有菜单说明，中文翻译可能略有不同。<a href="https://support.google.com/cloud/answer/15549945?hl=zh-Hans" target="_blank" rel="noopener noreferrer">官方：发布状态与 7 天限制</a></span><span lang="en">Use refresh tokens for continued sync. For External apps accessing Gmail, leave Testing to avoid its seven-day limit. Publishing and verification are separate. <a href="https://support.google.com/cloud/answer/15549945?hl=zh-Hans" target="_blank" rel="noopener noreferrer">Publishing status and testing limits</a></span></p>
 <ol>
-<li><b>先确定使用范围。</b>个人 Gmail 或需要接入组织外邮箱：选择 External。仅同一个 Google Workspace / Cloud Identity 组织使用，且项目归该组织所有：可选 Internal，由组织管理员批准所需访问；普通 @gmail.com 不能走 Internal。个人自用及少量用户符合 Google 个人使用豁免时可以不提交验证，但仍有未验证提示及用户上限；面向公众运营不要仅凭“人数少”判断豁免。<a href="https://support.google.com/cloud/answer/13464323?hl=zh-Hans" target="_blank" rel="noopener noreferrer">官方：个人使用与组织内部使用豁免</a></li>
-<li><b>准备固定的 HTTPS 访问地址。</b>确认域名已解析、证书有效，浏览器能正常打开收件港，例如 <code>https://mail.example.com</code>。在本页“外部访问地址”填写实际地址。不要填写服务器内网地址；示例域名需要换成你自己的域名。之后不要随意变更域名。</li>
-<li><b>新建或选择 Google 项目。</b>打开 <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener noreferrer">新建项目</a>，填写名称 <code>InboxHarbor</code>，个人账号选择“无组织”，点“创建”。已有 Client ID 就选择它所属的原项目，不必重复创建。每次打开以下链接都检查控制台顶部项目名称；所有步骤必须在同一项目完成。</li>
-<li><b>启用 Gmail API。</b>打开 <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noopener noreferrer">Gmail API 配置页</a>，点击“启用（Enable）”；显示“管理（Manage）”表示已启用。</li>
-<li><b>初始化 OAuth 品牌信息。</b>打开 <a href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noopener noreferrer">Branding（品牌）</a>。首次点击“Get started / 开始使用”，填写应用名称、用户支持邮箱、开发者联系邮箱；向导中的 Audience 按第 1 步选择并保存。已有配置则检查这些字段。Google 控制台的品牌 Logo 与收件港管理后台的站点 Logo 分别设置。</li>
-<li><b>准备域名与公开信息。</b>在 Branding 填写真实的应用首页、隐私政策地址，以及控制台要求的其他信息；公开服务的首页要说明收件港用途，隐私政策应说明邮件数据的访问、保存、共享与删除方式。链接必须可访问，不能填写不存在的页面。在“Authorized domains / 已获授权的网域”填自己的根域名（如 <code>example.com</code>，不带 https 或路径）。需要域名验证时，打开 <a href="https://search.google.com/search-console" target="_blank" rel="noopener noreferrer">Search Console</a>，添加“网域”资源，在域名 DNS 中添加其给出的 TXT 记录，再点“验证”；使用项目所有者或编辑者账号完成。<a href="https://developers.google.com/identity/protocols/oauth2/production-readiness/brand-verification" target="_blank" rel="noopener noreferrer">官方：品牌与域名验证要求</a></li>
-<li><b>声明收件港实际使用的权限。</b>打开 <a href="https://console.cloud.google.com/auth/scopes" target="_blank" rel="noopener noreferrer">Data Access（数据访问）</a> → “Add or remove scopes / 添加或移除范围”。搜索或手动输入 <code>https://www.googleapis.com/auth/gmail.readonly</code> 和 <code>https://www.googleapis.com/auth/userinfo.email</code>，勾选后点“Update / 更新”并保存。前者读取邮件，后者核对授权邮箱身份。需要发信时再添加 <code>https://www.googleapis.com/auth/gmail.send</code>；不必添加全邮箱 <code>https://mail.google.com/</code> 权限。<a href="https://developers.google.com/workspace/gmail/api/auth/scopes" target="_blank" rel="noopener noreferrer">官方：Gmail 权限范围</a></li>
-<li><b>创建 Web 客户端并配置回调。</b>先复制本页生成的 Google 回调地址。打开 <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener noreferrer">Clients（客户端）</a> → “Create client / 创建客户端”，类型选“Web application / Web 应用”，名称填 <code>InboxHarbor Web</code>。在“Authorized redirect URIs / 已获授权的重定向 URI”点“Add URI”，粘贴完整回调，例如 <code>https://mail.example.com/auth/google/callback</code>。协议、域名、路径、端口及末尾斜杠必须逐字一致；只填首页或填到 JavaScript origins 不能代替此项。已有 Web 客户端可直接编辑它并保存。</li>
-<li><b>将客户端配置保存到收件港。</b>创建后复制 Client ID 和 Client Secret，分别粘贴到本页对应输入框，点击“保存并检测配置”。已有客户端可从 Clients 打开详情查看；若密钥不再可见，按控制台提供的密钥管理操作处理，不要把 Client ID 当作 Secret。密钥不要发到截图、聊天或公开仓库。检测通过只说明本地配置可用，不代表 Google 已批准授权或发布。</li>
-<li><b>切换到正式版，这是避免 7 天失效的关键。</b>打开 <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noopener noreferrer">Audience（目标对象）</a>，External 应用在“Publishing status / 发布状态”点击“Publish app / 发布应用”，阅读提示后确认；回到页面核实显示 <b>In production</b>。已经显示正式版就不必再操作。Internal 按组织内部应用流程配置，不必寻找 External 的发布按钮。<b>不要把长期实例留在 Testing。</b>添加 Test users 只能解决测试期间的访问限制，不能延长测试令牌期限。</li>
-<li><b>公开服务完成相应验证。</b>若不符合第 1 步的豁免，按 <a href="https://console.cloud.google.com/auth/verification" target="_blank" rel="noopener noreferrer">Verification Center（验证中心）</a> 提示提交验证；找不到入口时从 Google Auth Platform 左侧菜单进入。先补齐 Branding、域名和隐私政策；若显示 Draft Branding，点击“Verify Branding”，成功显示“Ready to publish”后点击“Publish branding”（这与 Audience 的发布应用不同）。品牌发布后再申请数据访问验证，并核对 Data Access 中的范围，为每个范围填写使用理由，准备展示登录、授权及使用邮件功能的演示视频，按表单提交并留意开发者邮箱中的审核回复。<code>gmail.readonly</code> 属受限范围；服务器保存或传输相关数据时还可能需要按 Google 要求完成第三方安全评估。审核未通过时不能把“已发布”当作“已验证”。<a href="https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification" target="_blank" rel="noopener noreferrer">官方：受限权限验证与安全评估</a></li>
-<li><b>正式发布后重新授权每个邮箱。</b>不要依赖测试阶段取得的旧令牌。返回“邮箱账户”，对之前在 Testing 时授权的邮箱先“撤销授权”，再“授权”；新邮箱先“添加邮箱”。在 Google 页面选择与该行完全相同的邮箱，并同意所需权限。只在确认是自己创建或信任的应用、符合使用条件且 Google 提供继续入口时处理未验证提示；若只有禁止访问页面，应回查项目、受众和验证状态。收件港已请求离线访问，无需在控制台另找“永久令牌”开关。<a href="https://developers.google.com/identity/protocols/oauth2/web-server#offline" target="_blank" rel="noopener noreferrer">官方：离线访问与刷新令牌</a></li>
-<li><b>开启并验证后台同步。</b>回到邮箱账户开启读取与自动同步，检查轮询间隔，点击“手动取件”，确认同步成功。关闭网页后保持服务器和容器运行，稍后检查“最近同步”是否更新；更新或重启后也应能继续取件。超过 7 天后再检查一次，可确认没有继续依赖测试阶段令牌。开启发信权限后，要重新授权该邮箱。</li>
-<li><b>保留持久化数据和密钥。</b>服务器更新、迁移时完整保留并备份收件港的数据目录及原加密主密钥，不要删除数据库、重新生成密钥或丢弃 Docker 持久化挂载。正常更新不需要重复建立 OAuth 客户端；更换客户端或凭据后按页面提示重新授权。</li>
+<li><span lang="zh-CN"><b>先确定使用范围。</b>个人 Gmail 或需要接入组织外邮箱：选择 External。仅同一个 Google Workspace / Cloud Identity 组织使用，且项目归该组织所有：可选 Internal，由组织管理员批准所需访问；普通 @gmail.com 不能走 Internal。个人自用及少量用户符合 Google 个人使用豁免时可以不提交验证，但仍有未验证提示及用户上限；面向公众运营不要仅凭“人数少”判断豁免。<a href="https://support.google.com/cloud/answer/13464323?hl=zh-Hans" target="_blank" rel="noopener noreferrer">官方：个人使用与组织内部使用豁免</a></span><span lang="en">Use External for personal Gmail or users outside your organization. Internal requires an eligible project and users in the same Workspace or Cloud Identity organization. Personal-use exemptions may still carry warnings and user caps. A small audience alone does not establish eligibility. <a href="https://support.google.com/cloud/answer/13464323?hl=zh-Hans" target="_blank" rel="noopener noreferrer">Verification exceptions</a></span></li>
+<li><span lang="zh-CN"><b>准备固定的 HTTPS 访问地址。</b>确认域名已解析、证书有效，浏览器能正常打开收件港，例如 <code>https://mail.example.com</code>。在本页“外部访问地址”填写实际地址。不要填写服务器内网地址；示例域名需要换成你自己的域名。之后不要随意变更域名。</span><span lang="en">Set up a stable public HTTPS domain with working DNS and a valid certificate. Open your site and enter its actual URL above, such as https://mail.example.com. Avoid private addresses.</span></li>
+<li><span lang="zh-CN"><b>新建或选择 Google 项目。</b>打开 <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener noreferrer">新建项目</a>，填写名称 <code>InboxHarbor</code>，个人账号选择“无组织”，点“创建”。已有 Client ID 就选择它所属的原项目，不必重复创建。每次打开以下链接都检查控制台顶部项目名称；所有步骤必须在同一项目完成。</span><span lang="en">Open <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener noreferrer">Create project</a>, enter InboxHarbor, choose No organization for personal use and create it. For existing credentials use their original project. Check the project selector on each page.</span></li>
+<li><span lang="zh-CN"><b>启用 Gmail API。</b>打开 <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noopener noreferrer">Gmail API 配置页</a>，点击“启用（Enable）”；显示“管理（Manage）”表示已启用。</span><span lang="en">Open <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noopener noreferrer">Gmail API</a> and select Enable. Manage means the API is already enabled.</span></li>
+<li><span lang="zh-CN"><b>初始化 OAuth 品牌信息。</b>打开 <a href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noopener noreferrer">Branding（品牌）</a>。首次点击“Get started / 开始使用”，填写应用名称、用户支持邮箱、开发者联系邮箱；向导中的 Audience 按第 1 步选择并保存。已有配置则检查这些字段。Google 控制台的品牌 Logo 与收件港管理后台的站点 Logo 分别设置。</span><span lang="en">Open <a href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noopener noreferrer">Branding</a> and select Get started if needed. Set the app name, support email, audience and developer contact. Save. Google branding and this site’s logo are managed separately.</span></li>
+<li><span lang="zh-CN"><b>准备域名与公开信息。</b>在 Branding 填写真实的应用首页、隐私政策地址，以及控制台要求的其他信息；公开服务的首页要说明收件港用途，隐私政策应说明邮件数据的访问、保存、共享与删除方式。链接必须可访问，不能填写不存在的页面。在“Authorized domains / 已获授权的网域”填自己的根域名（如 <code>example.com</code>，不带 https 或路径）。需要域名验证时，打开 <a href="https://search.google.com/search-console" target="_blank" rel="noopener noreferrer">Search Console</a>，添加“网域”资源，在域名 DNS 中添加其给出的 TXT 记录，再点“验证”；使用项目所有者或编辑者账号完成。<a href="https://developers.google.com/identity/protocols/oauth2/production-readiness/brand-verification" target="_blank" rel="noopener noreferrer">官方：品牌与域名验证要求</a></span><span lang="en">Enter working homepage and privacy policy URLs in Branding. Describe the app on the homepage and explain access, storage, sharing and deletion in the policy. Add your authorized domain and verify ownership in <a href="https://search.google.com/search-console" target="_blank" rel="noopener noreferrer">Search Console</a>. <a href="https://developers.google.com/identity/protocols/oauth2/production-readiness/brand-verification" target="_blank" rel="noopener noreferrer">Brand and domain requirements</a></span></li>
+<li><span lang="zh-CN"><b>声明收件港实际使用的权限。</b>打开 <a href="https://console.cloud.google.com/auth/scopes" target="_blank" rel="noopener noreferrer">Data Access（数据访问）</a> → “Add or remove scopes / 添加或移除范围”。搜索或手动输入 <code>https://www.googleapis.com/auth/gmail.readonly</code> 和 <code>https://www.googleapis.com/auth/userinfo.email</code>，勾选后点“Update / 更新”并保存。前者读取邮件，后者核对授权邮箱身份。需要发信时再添加 <code>https://www.googleapis.com/auth/gmail.send</code>；不必添加全邮箱 <code>https://mail.google.com/</code> 权限。<a href="https://developers.google.com/workspace/gmail/api/auth/scopes" target="_blank" rel="noopener noreferrer">官方：Gmail 权限范围</a></span><span lang="en">In <a href="https://console.cloud.google.com/auth/scopes" target="_blank" rel="noopener noreferrer">Data Access</a> select Add or remove scopes. Add https://www.googleapis.com/auth/gmail.readonly for reading and https://www.googleapis.com/auth/userinfo.email for account matching. Add https://www.googleapis.com/auth/gmail.send only for sending. Update and save. Full mailbox access is unnecessary. <a href="https://developers.google.com/workspace/gmail/api/auth/scopes" target="_blank" rel="noopener noreferrer">Gmail scopes</a></span></li>
+<li><span lang="zh-CN"><b>创建 Web 客户端并配置回调。</b>先复制本页生成的 Google 回调地址。打开 <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener noreferrer">Clients（客户端）</a> → “Create client / 创建客户端”，类型选“Web application / Web 应用”，名称填 <code>InboxHarbor Web</code>。在“Authorized redirect URIs / 已获授权的重定向 URI”点“Add URI”，粘贴完整回调，例如 <code>https://mail.example.com/auth/google/callback</code>。协议、域名、路径、端口及末尾斜杠必须逐字一致；只填首页或填到 JavaScript origins 不能代替此项。已有 Web 客户端可直接编辑它并保存。</span><span lang="en">Copy the generated callback URL above. In <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener noreferrer">Clients</a>, create or edit a Web application client. Under Authorized redirect URIs select Add URI and paste the exact URL, including scheme, host, port, path and trailing slash if present. JavaScript origins do not replace this field.</span></li>
+<li><span lang="zh-CN"><b>将客户端配置保存到收件港。</b>创建后复制 Client ID 和 Client Secret，分别粘贴到本页对应输入框，点击“保存并检测配置”。已有客户端可从 Clients 打开详情查看；若密钥不再可见，按控制台提供的密钥管理操作处理，不要把 Client ID 当作 Secret。密钥不要发到截图、聊天或公开仓库。检测通过只说明本地配置可用，不代表 Google 已批准授权或发布。</span><span lang="en">Enter the Client ID and Client Secret here and select Save and check settings. Manage missing secrets in Clients. Do not substitute the client ID for the secret. A local check does not confirm publication or consent.</span></li>
+<li><span lang="zh-CN"><b>切换到正式版，这是避免 7 天失效的关键。</b>打开 <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noopener noreferrer">Audience（目标对象）</a>，External 应用在“Publishing status / 发布状态”点击“Publish app / 发布应用”，阅读提示后确认；回到页面核实显示 <b>In production</b>。已经显示正式版就不必再操作。Internal 按组织内部应用流程配置，不必寻找 External 的发布按钮。<b>不要把长期实例留在 Testing。</b>添加 Test users 只能解决测试期间的访问限制，不能延长测试令牌期限。</span><span lang="en">Open <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noopener noreferrer">Audience</a>. For External apps select Publish app under Publishing status and confirm. Verify In production. Internal apps follow organization policy. Adding test users does not extend testing tokens.</span></li>
+<li><span lang="zh-CN"><b>公开服务完成相应验证。</b>若不符合第 1 步的豁免，按 <a href="https://console.cloud.google.com/auth/verification" target="_blank" rel="noopener noreferrer">Verification Center（验证中心）</a> 提示提交验证；找不到入口时从 Google Auth Platform 左侧菜单进入。先补齐 Branding、域名和隐私政策；若显示 Draft Branding，点击“Verify Branding”，成功显示“Ready to publish”后点击“Publish branding”（这与 Audience 的发布应用不同）。品牌发布后再申请数据访问验证，并核对 Data Access 中的范围，为每个范围填写使用理由，准备展示登录、授权及使用邮件功能的演示视频，按表单提交并留意开发者邮箱中的审核回复。<code>gmail.readonly</code> 属受限范围；服务器保存或传输相关数据时还可能需要按 Google 要求完成第三方安全评估。审核未通过时不能把“已发布”当作“已验证”。<a href="https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification" target="_blank" rel="noopener noreferrer">官方：受限权限验证与安全评估</a></span><span lang="en">Unless exempt, open <a href="https://console.cloud.google.com/auth/verification" target="_blank" rel="noopener noreferrer">Verification Center</a>. Complete Branding, domain and privacy details. For Draft Branding, verify and publish branding when ready. Submit the data access review with scope justifications and a video showing sign-in, consent and mail features. Monitor developer email. Gmail read-only access is restricted and server storage or transmission may require an independent assessment. <a href="https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification" target="_blank" rel="noopener noreferrer">Restricted scope review</a></span></li>
+<li><span lang="zh-CN"><b>正式发布后重新授权每个邮箱。</b>不要依赖测试阶段取得的旧令牌。返回“邮箱账户”，对之前在 Testing 时授权的邮箱先“撤销授权”，再“授权”；新邮箱先“添加邮箱”。在 Google 页面选择与该行完全相同的邮箱，并同意所需权限。只在确认是自己创建或信任的应用、符合使用条件且 Google 提供继续入口时处理未验证提示；若只有禁止访问页面，应回查项目、受众和验证状态。收件港已请求离线访问，无需在控制台另找“永久令牌”开关。<a href="https://developers.google.com/identity/protocols/oauth2/web-server#offline" target="_blank" rel="noopener noreferrer">官方：离线访问与刷新令牌</a></span><span lang="en">After publishing, revoke the previous test authorization from Mail accounts and authorize each mailbox again. Add new addresses first. Choose the exact matching Google account and review the requested access. Only proceed with a trusted app. <a href="https://developers.google.com/identity/protocols/oauth2/web-server#offline" target="_blank" rel="noopener noreferrer">Offline access</a></span></li>
+<li><span lang="zh-CN"><b>开启并验证后台同步。</b>回到邮箱账户开启读取与自动同步，检查轮询间隔，点击“手动取件”，确认同步成功。关闭网页后保持服务器和容器运行，稍后检查“最近同步”是否更新；更新或重启后也应能继续取件。超过 7 天后再检查一次，可确认没有继续依赖测试阶段令牌。开启发信权限后，要重新授权该邮箱。</span><span lang="en">Enable reading and automatic sync, check the interval and fetch manually. Keep the server running. Check sync after closing the browser, restarting the server and again after seven days. Reauthorize after enabling sending.</span></li>
+<li><span lang="zh-CN"><b>保留持久化数据和密钥。</b>服务器更新、迁移时完整保留并备份收件港的数据目录及原加密主密钥，不要删除数据库、重新生成密钥或丢弃 Docker 持久化挂载。正常更新不需要重复建立 OAuth 客户端；更换客户端或凭据后按页面提示重新授权。</span><span lang="en">Back up the data directory and original master key separately. Keep the database and Docker volume during upgrades. Reauthorize if credentials change.</span></li>
 </ol>
-<p><b>完成检查：</b>同一个 Google 项目 → Gmail API 已启用 → 回调完全一致 → External 显示 In production（或符合条件的 Internal）→ 验证通过或符合豁免 → 发布后重新授权 → 自动同步成功。</p>
-<p><b>长期使用的边界：</b>正式版消除了 Testing 的固定 7 天限制，但任何配置都不能保证永久免授权。主动撤销、涉及 Gmail 权限的密码变更、长时间未使用刷新令牌、令牌数量上限或组织安全策略都可能使令牌失效。出现 <code>invalid_grant</code> 时应检查这些原因并重新授权；重复添加测试用户无法解决。<a href="https://developers.google.com/identity/protocols/oauth2#expiration" target="_blank" rel="noopener noreferrer">官方：刷新令牌失效原因</a></p>
-<p><b>常见错误：</b><code>403 access_denied</code> 且提示“测试中”：检查是否选错项目、是否仍为 Testing；长期使用按第 10–12 步处理。<code>redirect_uri_mismatch</code>：按第 8 步逐字核对回调。<code>org_internal</code>：当前邮箱不属于所选组织，按第 1 步检查受众。只有暂时测试时才在 Audience → Test users → Add users 添加邮箱。</p>
+<p><span lang="zh-CN"><b>完成检查：</b>同一个 Google 项目 → Gmail API 已启用 → 回调完全一致 → External 显示 In production（或符合条件的 Internal）→ 验证通过或符合豁免 → 发布后重新授权 → 自动同步成功。</span><span lang="en">Check the project, Gmail API, exact callback, production or internal status, verification or exemption, fresh authorization and successful automatic sync.</span></p>
+<p><span lang="zh-CN"><b>长期使用的边界：</b>正式版消除了 Testing 的固定 7 天限制，但任何配置都不能保证永久免授权。主动撤销、涉及 Gmail 权限的密码变更、长时间未使用刷新令牌、令牌数量上限或组织安全策略都可能使令牌失效。出现 <code>invalid_grant</code> 时应检查这些原因并重新授权；重复添加测试用户无法解决。<a href="https://developers.google.com/identity/protocols/oauth2#expiration" target="_blank" rel="noopener noreferrer">官方：刷新令牌失效原因</a></span><span lang="en">Production removes the testing limit but cannot guarantee permanent access. Revocation, password changes, inactivity, token limits and organization policies can invalidate credentials. Investigate invalid_grant and authorize again. <a href="https://developers.google.com/identity/protocols/oauth2#expiration" target="_blank" rel="noopener noreferrer">Refresh token expiry</a></span></p>
+<p><span lang="zh-CN"><b>常见错误：</b><code>403 access_denied</code> 且提示“测试中”：检查是否选错项目、是否仍为 Testing；长期使用按第 10–12 步处理。<code>redirect_uri_mismatch</code>：按第 8 步逐字核对回调。<code>org_internal</code>：当前邮箱不属于所选组织，按第 1 步检查受众。只有暂时测试时才在 Audience → Test users → Add users 添加邮箱。</span><span lang="en">For 403 access_denied mentioning testing, check the project and publishing status. For redirect_uri_mismatch compare the exact callback. org_internal means the account is outside the organization.</span></p>
 </details>
             <p class="ih-callback-note"><b>长期使用：</b>请展开上方教程完成正式发布及重新授权；仅添加测试用户仍会受到 7 天限制。正式版支持自动续期，但不保证永久免授权。</p>
           </section>
@@ -4484,6 +4484,32 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         </form>
         <aside class="ih-setup-aside"><h2>如何授权多个邮箱</h2><ol><li>Google 与 Microsoft 的应用配置各保存一次。</li><li>到“邮箱账户”批量添加地址，并选择对应平台。</li><li>在每一行点击“授权”，登录与该行完全相同的邮箱。</li><li>默认只读；开启发信后，需要为该邮箱重新授权。</li></ol><p>程序不会保存邮箱登录密码。OAuth Token 与 Client Secret 使用本机主密钥加密存储。</p><p>更换 Client ID 或 Secret 后，请重新授权该平台已有的全部邮箱。</p></aside>
       </div>`;
+    const bind=(node,en)=>mailLabel(node,node.textContent,en);
+    const q=selector=>s.querySelector(selector);
+    bind(q("h1"),"Connector settings");
+    bind(q(".ih-section-copy"),"Configure each provider once, then authorize individual mail accounts.");
+    const headings=[["Public URL","Enter the full address used to access this site. It determines the Google callback."],["Microsoft mail","One application supports separate authorization for Outlook, Hotmail and Microsoft 365 accounts."],["Google mail","One Web OAuth client supports multiple Gmail or Google Workspace accounts."]];
+    s.querySelectorAll(".ih-setup-heading").forEach((node,i)=>{bind(node.querySelector("h2"),headings[i][0]);bind(node.querySelector("p"),headings[i][1]);});
+    const hints=["Use https:// without a path or query for a public URL.","Use the 36-character Application (client) ID. No client secret required.","Usually starts with digits and ends in .apps.googleusercontent.com.","Submitted only on save. Stored encrypted and never displayed again."];
+    s.querySelectorAll(".ih-field-label small").forEach((node,i)=>bind(node,hints[i]));
+    bind(q("#cx-copy"),"Copy callback URL");
+    bind(q("#cx-save"),"Save and check settings");
+    bind(q("#cx-check"),"Check saved settings");
+    const notes=s.querySelectorAll(".ih-callback-note");
+    bind(notes[0],"Paste this URL into Authorized redirect URIs in Google Cloud. Opening it directly shows a callback notice instead of sign-in.");
+    bind(notes[1],"Follow the guide above to publish and reauthorize. Adding test users alone does not remove the seven-day limit. Production allows renewal but cannot guarantee permanent access.");
+    mailLabel(q("#cx-secret"),q("#cx-secret").placeholder,"Leave blank to keep the saved secret","placeholder");
+    mailLabel(q(".ih-clear-secret"),q(".ih-clear-secret").lastChild.nodeValue," Clear the stored Google Client Secret","last");
+    bind(q("#microsoft-long-term-guide summary"),"Microsoft setup guide for long-term access");
+    bind(q("#google-long-term-guide summary"),"Google setup guide for long-term access");
+    const aside=["Authorize multiple mailboxes","Save the Google and Microsoft settings once each.","In Mail accounts, add addresses in batches by provider.","Select Authorize on each row and sign in with the exact matching email address.","Read-only by default. Reauthorize the account after enabling sending.","OAuth connections do not store your mailbox sign-in password. Tokens and client secrets are encrypted with the site master key.","After changing a client ID or secret, reauthorize all accounts for that provider."];
+    q(".ih-setup-aside").querySelectorAll("h2,li,p").forEach((node,i)=>bind(node,aside[i]));
+    for(const node of s.querySelectorAll(".ih-tutorial span[lang]")){
+      const sync=()=>{node.hidden=node.lang!==document.documentElement.lang;};
+      mailLabels.set(node,new Map([["language",sync]]));node.dataset.mailLabel="";sync();
+    }
+    q("#cx-form").inert=true;
+    q("#cx-form").onsubmit=e=>e.preventDefault();
     return s;
   }
 
@@ -4512,6 +4538,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
   function renderConnectorCheck(result,box,prefix="") {
     box.replaceChildren();
     if(prefix)box.append(element("p","",prefix));
+    if(prefix)mailLabel(box.firstChild,prefix,"Saved.");
     let missing=false;
     for(const [provider,item] of Object.entries(result.results||{})) {
       missing ||= item.ready===false;
@@ -4520,10 +4547,12 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       for(const check of item.checks||[])row.append(element("p","",(check.ok?"✓ ":"待补充：")+check.label+(check.detail?"："+check.detail:"")));
       if(item.hint)row.append(element("p","",item.hint));
       const guide=element("button","ih-button ih-button-quiet","查看对应配置教程");guide.type="button";
+      mailLabel(guide,guide.textContent,"Open setup guide");
       guide.onclick=()=>{const target=document.getElementById(provider+"-long-term-guide");if(target){target.open=true;target.scrollIntoView({behavior:"smooth",block:"start"});}};
       row.append(guide);box.append(row);
     }
     box.append(element("p","ih-section-copy",(result.limitations||["这里只检查本站已保存的配置，不验证服务商授权或应用发布状态。"]).join(" ")));
+    if(!result.limitations)mailLabel(box.lastChild,box.lastChild.textContent,"Only saved settings are checked. Provider authorization and publication are not verified.");
     box.className=missing?"error":"success";
   }
   async function loadConnectorStatus() {
@@ -4545,12 +4574,20 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     }catch(error){if(epoch===sessionEpoch&&box.isConnected){mailLabel(box.lastElementChild,"连接状态暂时无法读取，请刷新重试或联系站点 Owner。","Could not load connector status. Refresh or contact the site owner.");}}
   }
   async function loadConnectors() {
-    const r = await request("/api/v1/connectors");
-    const c = r.configuration;
-    const ms = document.getElementById("cx-ms");
-    const google = document.getElementById("cx-google");
-    const secret = document.getElementById("cx-secret");
-    const base = document.getElementById("cx-base");
+    const form=document.getElementById("cx-form");
+    if(!form||form.dataset.initialized)return;
+    form.dataset.initialized="true";
+    const epoch=sessionEpoch;
+    const active=()=>form.isConnected&&sessionEpoch===epoch&&currentUser?.role==="owner";
+    const button=form.querySelector("#cx-save"),checkButton=form.querySelector("#cx-check"),result=form.querySelector("#cx-result");
+    const clear=form.querySelector("#cx-clear");
+    const ms=form.querySelector("#cx-ms"),google=form.querySelector("#cx-google"),secret=form.querySelector("#cx-secret"),base=form.querySelector("#cx-base");
+    const message=(zh,en,error=false)=>{
+      result.className=error?"error":"";
+      result.replaceChildren(mailLabel(element("span",""),zh,en));
+    };
+    function paint(c){
+
     ms.value = c.microsoft.clientId || "";
     google.value = c.google.clientId || "";
     base.value = c.publicBaseUrl;
@@ -4560,7 +4597,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     base.disabled = c.publicBaseUrlManagedByEnvironment;
     [ms, google, secret, base].forEach((input) => {
       if (input.disabled)
-        input.title = "该项由服务器环境变量管理，请在 .env 中修改并重建容器。";
+        mailLabel(input,"该项由服务器环境变量管理，请在 .env 中修改并重建容器。","Managed by environment variables. Edit .env and rebuild the container.","title");
     });
     document.getElementById("cx-callback").textContent = c.googleCallbackUrl;
     document.getElementById("cx-summary").innerHTML =
@@ -4577,20 +4614,53 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         c.google.clientIdConfigured && c.google.clientSecretConfigured
           ? "可授权多个 Google 邮箱"
           : "需要 Client ID 与 Client Secret",
+
       );
-    document.getElementById("cx-copy").onclick = (event) =>
-      copyText(c.googleCallbackUrl, event.currentTarget);
-    const checkButton=document.getElementById("cx-check"), checkResult=document.getElementById("cx-result");
-    if(checkButton)checkButton.onclick=async()=>{checkButton.disabled=true;checkResult.textContent="正在检查…";try{const result=await request("/api/v1/connectors/check",{method:"POST",body:"{}"});renderConnectorCheck(result,checkResult);}catch(error){checkResult.textContent=error.message;checkResult.className="error";}finally{checkButton.disabled=false;}};
-    const form = document.getElementById("cx-form");
-    form.onsubmit = async (event) => {
+      clear.disabled=secret.disabled;
+      const details=document.querySelectorAll("#cx-summary small");
+      mailLabel(details[0],details[0].textContent,c.microsoft.configured?"Ready to authorize Microsoft accounts":"Client ID required");
+      mailLabel(details[1],details[1].textContent,c.google.clientIdConfigured&&c.google.clientSecretConfigured?"Ready to authorize Google accounts":"Client ID and Client Secret required");
+      const copy=form.querySelector("#cx-copy");
+      let reset;
+      copy.onclick=async()=>{
+        const ok=await copyText(c.googleCallbackUrl,copy,false);
+        clearTimeout(reset);
+        mailLabel(copy,ok?"已复制":"请手动复制",ok?"Copied":"Copy manually");
+        reset=setTimeout(()=>mailLabel(copy,"复制回调地址","Copy callback URL"),1500);
+      };
+    }
+    const read=async()=>{
+      const {configuration}=await request("/api/v1/connectors");
+      if(active())paint(configuration);
+    };
+    try{await read();}
+    catch{
+      if(active()){
+        delete form.dataset.initialized;
+        message("连接器配置读取失败，请刷新页面重试。","Could not load connectors. Refresh the page to retry.",true);
+      }
+      return;
+    }
+    if(!active())return;
+    form.inert=false;
+    let busy=false;
+    const check=()=>request("/api/v1/connectors/check",{method:"POST",body:"{}"});
+    checkButton.onclick=async()=>{
+      if(busy)return;
+      busy=true;button.disabled=checkButton.disabled=true;
+      message("正在检查…","Checking…");
+      try{const data=await check();if(active())renderConnectorCheck(data,result);}
+      catch(error){message(error.message,error.message,true);}
+      finally{busy=false;button.disabled=checkButton.disabled=false;}
+    };
+    form.onsubmit=async event=>{
       event.preventDefault();
-      const button = document.getElementById("cx-save");
-      const result = document.getElementById("cx-result");
-      button.disabled = true;
-      button.textContent = "正在保存…";
-      result.textContent = "";
-      try {
+      if(busy||!active())return;
+      busy=true;form.inert=true;button.disabled=true;
+      mailLabel(button,"正在保存…","Saving…");
+      result.replaceChildren();
+      try{
+
         await request("/api/v1/connectors", {
           method: "PUT",
           body: JSON.stringify({
@@ -4602,22 +4672,20 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
             publicBaseUrl: base.disabled ? "" : base.value,
           }),
         });
-        const check = await request("/api/v1/connectors/check", {
-          method: "POST",
-          body: "{}",
-        });
-        renderConnectorCheck(check,result,"保存成功。");
-        secret.value = "";
-        document.getElementById("cx-clear").checked = false;
-        await loadConnectors();
-      } catch (error) {
-        result.textContent = error.message;
-        result.className = "error";
-      } finally {
-        button.disabled = false;
-        button.textContent = "保存并检测配置";
-      }
+        secret.value="";clear.checked=false;
+        if(!active())return;
+        const [reload,checked]=await Promise.allSettled([read(),check()]);
+        if(!active())return;
+        if(checked.status==="fulfilled")renderConnectorCheck(checked.value,result,"保存成功。");
+        else message("保存成功。检测失败，请仅检查当前配置。","Saved. Check failed. Use Check saved settings to retry.",true);
+        if(reload.status==="rejected"){
+          result.className="error";
+          result.append(mailLabel(element("p",""),"配置回读失败，回调地址和状态可能过时，请刷新页面。","Reload failed. Callback and status may be stale. Refresh this page."));
+        }
+      } catch(error){message(error.message,error.message,true);}
+      finally{busy=false;form.inert=false;button.disabled=false;mailLabel(button,"保存并检测配置","Save and check settings");}
     };
+
   }
   function helpContent(box,data){
     box.replaceChildren();
