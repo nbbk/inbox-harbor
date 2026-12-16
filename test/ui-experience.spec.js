@@ -2370,3 +2370,28 @@ test('Owner sees automatic backup timing independently of unsaved edits',async({
   await expect(timing).toContainText('Next automatic backup');
   expect(uploads).toBe(0);
 });
+
+test('a delayed backup list cannot overwrite a newer WebDAV change',async({page})=>{
+  await unlock(page);
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  await page.route('**/api/v1/system/backups',async route=>{
+    await gate;
+    await route.fulfill({json:{items:[],settings:{intervalHours:0,keep:7},
+      schedule:{asOf:Date.now(),nextAt:null,remote:'off'}}});
+  });
+  const pending=page.waitForRequest(r=>new URL(r.url()).pathname==='/api/v1/system/backups');
+  await page.locator('[data-page="admin"]').first().click();
+  await pending;
+  const box=page.locator('#ih-dav');
+  const timing=page.locator('[data-backup-timing]');
+  try{
+    await box.locator('input[type=url]').fill('https://dav.example.com/archive/');
+    await box.locator('input[type=text]').fill('fixture-user');
+    await box.locator('input[type=password]').fill('fixture-only');
+    await box.getByText('保存 WebDAV').click();
+    await expect(timing).toContainText('请刷新备份列表');
+  }finally{release();}
+  await expect(page.locator('#ih-backups [role=status]')).toHaveText('还没有备份');
+  await expect(timing).toContainText('请刷新备份列表');
+});
