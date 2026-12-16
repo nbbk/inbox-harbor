@@ -183,6 +183,10 @@ app.put(registrationPath,registrationOwner,(req,res)=>{
       return res.status(409).json({success:false,code:'REGISTRATION_CONFLICT',message:'公开注册设置已变化，请重新读取。'});
     }
     const enabled=action==='undo'?state.previous:action==='reset'?false:input;
+    if(action!=='undo'&&enabled===state.enabled){
+      db.exec('COMMIT');
+      return res.json(state);
+    }
     authService.setSetting('allow_public_registration',String(enabled));
     authService.setSetting('registration_history_v1',JSON.stringify({enabled,previous:action==='undo'?null:state.enabled,
       revision:crypto.randomUUID(),updatedAt:new Date().toISOString()}));
