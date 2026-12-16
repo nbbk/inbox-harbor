@@ -10,6 +10,7 @@ function registerFeatures(app,auth){
     // Keep the original v1 values shape on disk so earlier releases can boot.
     parsed.values={lookupApi:parsed.lookupApi??true,scheduledSend:parsed.scheduledSend??true,profileExport:parsed.profileExport??true,downloads:parsed.downloads??true,...parsed.values};
     if(parsed.previous)parsed.previous={lookupApi:parsed.previousLookupApi??true,scheduledSend:parsed.previousScheduledSend??true,profileExport:parsed.previousProfileExport??true,downloads:parsed.previousDownloads??true,...parsed.previous};
+    if(parsed.previous&&!valid(parsed.previous))parsed.previous=null;
     if(!valid(parsed.values)||!Number.isSafeInteger(parsed.revision))throw Error("功能开关配置异常");
     return parsed;
   };
@@ -35,7 +36,7 @@ function registerFeatures(app,auth){
     if(req.user?.role!=="owner")return res.status(403).json({success:false,message:"仅 Owner 可管理站点功能"});
     next();
   }
-  const output=()=>({success:true,values:current.values,defaults,revision:current.revision,canUndo:!!current.previous,updatedAt:current.updatedAt||null});
+  const output=()=>({success:true,values:current.values,defaults,revision:current.revision,previous:current.previous||null,canUndo:!!current.previous,updatedAt:current.updatedAt||null});
   app.get("/api/v1/system/features",owner,(req,res)=>res.json(output()));
   app.put("/api/v1/system/features",owner,(req,res)=>{
     const {action="save",values:input,revision}=req.body||{};
