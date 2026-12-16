@@ -8,7 +8,19 @@ function registerBackups(app,storage,auth){
   const url='/api/v1/system/backups',dir=path.join(storage.directory,'online-backups');
   const dav=require("./backup-dav").service(storage,auth);
   let active,timer,stopped=false,retryAt=0;
-  const settings=()=>JSON.parse(auth.setting('backup_schedule','{"intervalHours":0,"keep":7}'));
+  const defaults={intervalHours:0,keep:7};
+  const valid=v=>[0,6,12,24,168].includes(v?.intervalHours)&&Number.isInteger(v.keep)&&v.keep>=1&&v.keep<=30;
+  const values=({intervalHours,keep})=>({intervalHours,keep});
+  function readSchedule(){
+    const raw=auth.setting('backup_schedule');
+    const data=raw?JSON.parse(raw):defaults;
+    const revision=data.revision??0;
+    if(!valid(data)||!Number.isSafeInteger(revision)||revision<0)throw Error('Invalid backup schedule');
+    return {settings:values(data),policy:{revision,defaults,source:raw?'site':'default',
+      updatedAt:Number.isSafeInteger(data.updatedAt)?data.updatedAt:null,
+      previous:valid(data.previous)?values(data.previous):null}};
+  }
+  const settings=()=>readSchedule().settings;
   function ensure(){
     fs.mkdirSync(dir,{recursive:true,mode:0o700});
     const stat=fs.lstatSync(dir);
@@ -113,17 +125,39 @@ function registerBackups(app,storage,auth){
     return {lastAt,nextAt,uploadAt,remote:remote.state,verifiedAt:remote.at??null,asOf:now};
   }
   app.get(url,route((req,res)=>{
-    const items=list(),config=settings();
-    res.json({success:true,items,settings:config,busy:!!active,failures:recent(storage.db),schedule:plan(items,config,Date.now())});
+    const items=list(),{settings:config,policy}=readSchedule();
+    res.json({success:true,items,settings:config,policy,busy:!!active,failures:recent(storage.db),schedule:plan(items,config,Date.now())});
   }));
   app.put(url,route((req,res)=>{
-    const {intervalHours,keep}=req.body||{};
-    if(![0,6,12,24,168].includes(intervalHours)||!Number.isInteger(keep)||keep<1||keep>30)
-      return res.status(400).json({message:'间隔或保留份数无效'});
-    auth.setSetting('backup_schedule',JSON.stringify({intervalHours,keep}));
-    auth.audit(req.user,'backup.schedule','instance',null,{intervalHours,keep});
+    const input=req.body||{}, {action='save',revision}=input;
+    if(!['save','reset','undo'].includes(action)||(action==='save'&&!valid(input)))
+      return res.status(400).json({message:'操作、间隔或保留份数无效'});
+    const db=storage.db;
+    db.exec('BEGIN IMMEDIATE');
+    let result;
+    try{
+      const before=readSchedule();
+      if(revision!==before.policy.revision || (action==='undo'&&!before.policy.previous)){
+        db.exec('ROLLBACK');
+        return res.status(409).json({code:'SCHEDULE_CHANGED',message:'备份计划已变更，请重新读取后再操作。'});
+      }
+      const next=action==='reset'?defaults:action==='undo'?before.policy.previous:values(input);
+      if(action==='save'&&next.intervalHours===before.settings.intervalHours&&next.keep===before.settings.keep){
+        db.exec('ROLLBACK');
+        return res.json({success:true,...before});
+      }
+      const record={...next,revision:revision+1,updatedAt:Date.now(),
+        previous:action==='undo'?null:before.settings};
+      auth.setSetting('backup_schedule',JSON.stringify(record));
+      auth.audit(req.user,'backup.schedule','instance',null,{...next,action,revision:record.revision});
+      result=readSchedule();
+      db.exec('COMMIT');
+    }catch(error){
+      db.exec('ROLLBACK');
+      throw error;
+    }
     retryAt=0;
-    res.json({success:true});
+    res.json({success:true,...result});
   }));
   app.post(url,route(async(req,res)=>res.json(await job(req.user,'manual'))));
   app.post(url+'/:id/preview',route(async(req,res)=>res.json(await job(req.user,'preview',req.params.id))));
