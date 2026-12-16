@@ -41,3 +41,32 @@ test('failed health check restores exact previous image and interrupted rollback
   }});
   assert.equal(journal.at(-1).phase,'reverted');
 });
+
+test('failed preparation returns a safe reason without host diagnostics',async()=>{
+  for(const [op,reason] of [['inspect','instance'],['release','release'],['prepare','image'],['verifyBackup','backup']]){
+    const journal=[];
+    const boom=async()=>{throw Object.assign(Error('FAKE_TOKEN /private/abc'),{stderr:'FAKE_STDERR'});};
+    await upgrade(input,r=>journal.push(r),{...ops,[op]:boom});
+    assert.deepEqual(journal.at(-1),{phase:'failed',reason});
+    assert.doesNotMatch(JSON.stringify(journal),/FAKE_TOKEN|FAKE_STDERR|private/);
+  }
+  let count=0;
+  const journal=[];
+  await upgrade(input,r=>journal.push(r),{...ops,inspect:async()=>count++?{...old,cid:'other'}:old});
+  assert.deepEqual(journal.at(-1),{phase:'failed',reason:'changed'});
+});
+
+test('upgrade status filters internal fields and unknown values',async t=>{
+  const previous=process.env.INBOXHARBOR_UPDATER;
+  process.env.INBOXHARBOR_UPDATER='1';
+  t.after(()=>{if(previous===undefined)delete process.env.INBOXHARBOR_UPDATER;else process.env.INBOXHARBOR_UPDATER=previous;});
+  let read,data;
+  require('../upgrade-api').registerUpgrade({get:(url,owner,handler)=>{read=handler;},post(){}},null,null,null,null,null,async()=>data);
+  const status=async()=>{let out;await read({},{json:x=>{out=JSON.parse(JSON.stringify(x));}});return out;};
+  data={phase:'failed',reason:'backup',at:123,old,rollback:'private'};
+  assert.deepEqual(await status(),{phase:'failed',failure:'backup',at:123,ready:true});
+  data={phase:'failed',reason:'private',at:'private'};
+  assert.deepEqual(await status(),{phase:'failed',ready:true});
+  data={phase:'private'};
+  assert.deepEqual(await status(),{phase:'offline'});
+});
