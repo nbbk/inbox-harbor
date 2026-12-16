@@ -1320,6 +1320,10 @@ test("owner edits plain text announcements and dismisses a single revision",asyn
   const banner=page.locator('aside[aria-label="站内公告"]');
   const input=editor.getByLabel("公告内容");
   await input.fill("<b>维护</b>");
+  await page.locator(".ih-head").getByText("English",{exact:true}).click();
+  await expect(editor.getByLabel("Announcement text")).toHaveValue("<b>维护</b>");
+  await expect(editor.getByText("Publish announcement",{exact:true})).toBeVisible();
+  await page.locator(".ih-head").getByText("简体中文",{exact:true}).click();
   await editor.getByText("发布公告",{exact:true}).click();
   await expect(banner).toContainText("<b>维护</b>");
   await expect(banner.locator("b")).toHaveCount(0);
@@ -1403,6 +1407,22 @@ test("Owner previews, publishes and withdraws role-specific site help",async({pa
   await owner.fill("运维提示");
   await expect(box.locator("section p")).toHaveText(["<b>普通帮助</b>","运维提示"]);
   await expect(box.locator("b")).toHaveCount(0);
+  const brand=page.locator('#ih-site-name'),legal=page.locator('#ih-legal-settings');
+  const operator=legal.locator('form input').first(),email=legal.locator('input[type=email]');
+  const writes=[];
+  page.on('request',r=>{if(r.method()!=='GET'&&/branding|legal-settings|site-help/.test(r.url()))writes.push(r.url());});
+  await brand.fill('邮件中心');await operator.fill('站点品牌');await email.fill('ops@example.org');
+  for(const [lang,save,publish] of [['English','Save operator information','Publish help'],['简体中文','保存公开运营信息','发布帮助']]){
+    await page.locator('.ih-head').getByText(lang,{exact:true}).click();
+    await expect(legal.locator('button[type=submit]')).toHaveText(save);
+    await expect(box.getByRole('button',{name:publish,exact:true})).toBeVisible();
+    await expect(brand).toHaveValue('邮件中心');await expect(operator).toHaveValue('站点品牌');
+    await expect(email).toHaveValue('ops@example.org');
+    await expect(box.locator('textarea').first()).toHaveValue('<b>普通帮助</b>');
+    await expect(box.locator('textarea').last()).toHaveValue('运维提示');
+    await expect(box.locator('section p')).toHaveText(['<b>普通帮助</b>','运维提示']);
+    await expect(box.locator('b')).toHaveCount(0);expect(writes).toEqual([]);expect(data.revision).toBe(0);
+  }
   await box.getByText("发布帮助",{exact:true}).click();
   await expect(box.getByRole("status")).toContainText("帮助已发布");
   await go("guide");
@@ -2284,4 +2304,28 @@ test('custom mail server edits survive a delayed save failure',async({page})=>{
   await expect(input).toHaveValue(draft);
   await expect(box.getByRole('button',{name:'Save servers'})).toBeEnabled();
   expect(writes).toEqual([{rules:draft}]);
+});
+
+test("late logo reset does not overwrite a newer site name",async({page})=>{
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="admin"]').click();
+  let release;
+  const pending=new Promise(resolve=>release=resolve);
+  await page.route("**/api/v1/branding",async route=>{
+    if(route.request().method()!=="PUT")return route.fallback();
+    const {siteName}=route.request().postDataJSON();
+    if(!siteName)await pending;
+    await route.fulfill({json:{siteName:siteName||"Older name",logoDataUrl:""}});
+  });
+  const panel=page.locator(".ih-branding-settings");
+  await panel.getByText("恢复默认 Logo",{exact:true}).click();
+  try{
+    await expect(panel.locator("#ih-logo-upload")).toBeDisabled();
+    await panel.locator("#ih-site-name").fill("Test Harbor");
+    await panel.getByText("保存站点名称",{exact:true}).click();
+    await expect(page).toHaveTitle("Test Harbor");
+  }finally{release();}
+  await expect(panel.locator("#ih-logo-upload")).toBeEnabled();
+  await expect(page).toHaveTitle("Test Harbor");
+  await expect(panel.locator("#ih-site-name")).toHaveValue("Test Harbor");
 });
