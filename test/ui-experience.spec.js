@@ -337,6 +337,20 @@ test("organize accounts, filter and pause only the selected page",async({page})=
     await expect(row).toContainText("#订单");
     await expect(list.locator(".ih-org-bar input[type=checkbox]")).toBeChecked();
     await expect(list).not.toContainText(names[1]);
+    if(lang==="English"){
+      await row.getByRole("button",{name:"Organize",exact:true}).click();
+      await expect(dialog.getByLabel("Note",{exact:true})).toHaveValue("主账户");
+      await dialog.getByRole("button",{name:"Cancel"}).click();
+      for(const [id,heading] of [["ih-add","Add account"],["ih-csv","Import mail accounts"],["ih-add-imap","Connect an IMAP account"]]){
+        await page.locator("#"+id).click();
+        await expect(dialog.getByRole("heading")).toHaveText(heading);
+        if(id==="ih-add-imap"){
+          await expect(dialog.getByLabel("App password or authorization code")).toHaveAttribute("type","password");
+          await expect(dialog.getByText("create an app password")).toHaveAttribute("href","https://myaccount.google.com/apppasswords");
+        }
+        await dialog.getByRole("button",{name:"Close",exact:true}).click();
+      }
+    }
   }
   await page.getByRole("button",{name:"暂停同步",exact:true}).click();
   await expect(page.locator("#ih-fetch-summary")).toContainText("1 个邮箱已暂停同步");
