@@ -1001,14 +1001,6 @@ async function verifyMicrosoftAccount(acc) {
 
 // Verify Google Gmail Account with 1-hour Token Memory Cache
 async function verifyGoogleAccount(acc) {
-  if (acc.isMock) {
-    return {
-      status: "active",
-      accessToken: "mock_gmail_access_token",
-      error: null,
-    };
-  }
-
   if (
     acc._cachedToken &&
     acc._cachedExpiresAt &&
@@ -1195,35 +1187,6 @@ async function fetchMicrosoftMails(acc, accessToken) {
 }
 
 async function fetchGoogleMails(acc, accessToken, persistBootstrap) {
-  if (acc.isMock) {
-    const mockCode = Math.floor(100000 + Math.random() * 900000).toString();
-    const mockLink = `https://accounts.google.com/verify?token=${mockCode}&user=${acc.username}`;
-    const extracted = extractCodeAndLinks(
-      "【Google 安全验证】您的验证码是 " + mockCode,
-      "您的 Gmail 安全验证码为: " + mockCode + "\n请点击激活链接: " + mockLink,
-      mockLink,
-    );
-
-    return {
-      mails: [
-        {
-          id: "mail_gmail_mock_" + Date.now(),
-          account: acc.username,
-          provider: "google",
-          sender: "no-reply@accounts.google.com",
-          subject: "【Google 验证码】您的登录验证码是 " + mockCode,
-          content: `您好！正在登录 Google 账号。\n您的验证码为：${mockCode}\n请点击下方安全验证链接确认：\n${mockLink}`,
-          preview: `您的 Gmail 安全验证码为: ${mockCode}`,
-          code: extracted.code,
-          codeType: extracted.codeType,
-          links: extracted.links,
-          receivedAt: new Date().toISOString(),
-        },
-      ],
-      cursor: acc.syncCursor || null,
-    };
-  }
-
   if (accessToken) {
     const mails = [];
     try {

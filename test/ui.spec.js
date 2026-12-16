@@ -575,20 +575,17 @@ test("mail center filters, reads verification codes, and sends composed mail", a
   });
 });
 
-test("deployment guide shows corrected update and manual startup commands responsively", async ({
+test("deployment guide shows controlled upgrade and manual startup commands responsively", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 960 });
   await unlock(page);
   await page.getByRole("button", { name: "使用说明" }).click();
   await expect(page.getByText("首次 Docker 手动启动")).toBeVisible();
-  await expect(page.getByText("更新到最新版")).toBeVisible();
-  await expect(page.locator("#ih-guide")).toContainText(
-    "git config --global --add safe.directory /www/wwwroot/InboxHarbor",
-  );
-  await expect(page.locator("#ih-guide")).toContainText(
-    "git pull --ff-only origin main",
-  );
+  await expect(page.getByText("受控升级（推荐）")).toBeVisible();
+  await expect(page.locator("#ih-guide")).toContainText("/opt/inbox-harbor");
+  await expect(page.locator("#ih-guide")).not.toContainText("/www/wwwroot");
+  await expect(page.locator("#ih-guide")).not.toContainText("git pull");
   await expect(page.locator("#ih-guide")).toContainText("npm ci --omit=dev");
   await page.screenshot({
     path: "test-results/qa/inboxharbor-guide-desktop.png",

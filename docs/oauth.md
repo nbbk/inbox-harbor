@@ -9,7 +9,7 @@
 ## Microsoft Outlook / Hotmail / Microsoft 365
 
 1. 直接打开 [Microsoft Entra 应用注册](https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade)并登录。如果链接只打开首页，菜单路径是“Microsoft Entra ID → 管理 → 应用注册”。
-2. 点击“新注册”，名称填写 `InboxHarbor`（也可自定义）。若同时使用个人 Outlook/Hotmail 与组织账号，账户类型选择“任何组织目录中的账户和个人 Microsoft 账户”；只管理自己租户时可选择单租户。重定向 URI 暂时留空，点击“注册”。
+2. 点击“新注册”，名称填写 `InboxHarbor`（也可自定义）。账户类型必须选择“任何组织目录中的账户和个人 Microsoft 账户”：InboxHarbor 使用 Microsoft `common` 登录端点，不支持仅单个租户的应用，选单租户会导致授权失败。即使只管理自己租户的账号，也要按此选择。重定向 URI 暂时留空，点击“注册”。
 3. 创建完成后会进入“概述”。复制“应用程序（客户端）ID”并粘贴到 InboxHarbor 的 Microsoft Client ID。格式示例：`00001111-aaaa-2222-bbbb-3333cccc4444`；不要复制“对象 ID”或“目录（租户）ID”。
 4. 在应用左侧进入“管理 → 身份验证 → 高级设置”，启用“允许公共客户端流”。InboxHarbor 使用设备码授权，不需要 Microsoft Client Secret。
 5. 进入“管理 → API 权限 → 添加权限 → Microsoft Graph → 委托的权限”，添加 `Mail.Read`；需要发信的账户还要添加 `Mail.Send`，并在 InboxHarbor 开启发信开关后重新授权。

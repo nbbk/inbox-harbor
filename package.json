@@ -9,7 +9,7 @@
     "migrate:legacy": "node scripts/migrate-legacy.js",
     "backup": "node scripts/backup.js",
     "test": "node --test test/*.test.js",
-    "test:ui": "playwright test test/ui.spec.js --reporter=line"
+    "test:ui": "playwright test --reporter=line"
   },
   "keywords": [
     "outlook",
