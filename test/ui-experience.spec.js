@@ -1376,6 +1376,30 @@ test("password confirmation for recovery rotation is masked, cancellable and cle
   await expect(page.getByText("fixture-once")).toHaveCount(0);
 });
 
+test("profile language keeps unsaved inputs and does not change account security",async({page})=>{
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="profile"]').click();
+  const form=page.locator("#ih-password-form"),writes=[];
+  await page.route("**/api/auth/**",r=>{
+    const req=r.request();
+    if(["GET","HEAD"].includes(req.method()))return r.fallback();
+    writes.push([req.method(),new URL(req.url()).pathname]);
+    return r.fulfill({status:403,json:{success:false}});
+  });
+  const old=form.locator("[name=currentPassword]"),next=form.locator("[name=newPassword]");
+  await old.fill("fixture-current");await next.fill("fixture-new-password");
+  await page.getByLabel("列表密度",{exact:true}).selectOption("compact");
+  for(const [name,caption,density] of [["English","Update password","List density"],["简体中文","更新密码","列表密度"]]){
+    await page.locator(".ih-head").getByText(name,{exact:true}).click();
+    await expect(form.locator("[type=submit]")).toHaveText(caption);
+    await expect(old).toHaveValue("fixture-current");await expect(next).toHaveValue("fixture-new-password");
+    await expect(page.getByLabel(density,{exact:true})).toHaveValue("compact");
+    await expect(page.locator("#ih-profile-identity")).toContainText("qa-owner@example.com");
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    expect(writes).toEqual([]);
+  }
+});
+
 test("optional authenticator setup, recovery notice, login challenge and disable",async({page})=>{
   await unlock(page);
   let enabled=false;
@@ -1395,10 +1419,18 @@ test("optional authenticator setup, recovery notice, login challenge and disable
   await expect(panel).toContainText("LOCALSETUPFIXTURE");
   await pass.fill("fixture password");
   await panel.getByLabel("验证器动态码").fill("005924");
+  const language=name=>page.locator(".ih-head").getByText(name,{exact:true}).click();
+  await language("English");
+  await expect(panel.getByLabel("Authenticator code",{exact:true})).toHaveValue("005924");
+  await expect(panel).toContainText("LOCALSETUPFIXTURE");
+  await language("简体中文");
   await panel.getByText("确认启用双重验证").click();
   await expect(page.getByText("fixture-recovery")).toBeVisible();
   await page.getByText("我已安全保存",{exact:true}).click();
   await expect(panel).not.toContainText("LOCALSETUPFIXTURE");
+  await language("English");
+  await expect(panel).not.toContainText("LOCALSETUPFIXTURE");
+  await language("简体中文");
   await page.locator("#ih-recovery").click();
   await expect(page.getByLabel("恢复码轮换动态码")).toBeVisible();
   await page.getByRole("dialog",{name:"重新生成恢复码"}).getByText("取消").click();
