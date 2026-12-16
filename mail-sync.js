@@ -1,13 +1,30 @@
+const { annotateRateLimit } = require("./rate-limit");
 const GMAIL_API_BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
 const GRAPH_MESSAGES_SELECT =
-  "id,conversationId,subject,body,bodyPreview,from,replyTo,toRecipients,ccRecipients,receivedDateTime,hasAttachments,isRead,importance";
+  "id,conversationId,internetMessageId,subject,body,bodyPreview,from,replyTo,toRecipients,ccRecipients,receivedDateTime,hasAttachments,isRead,importance";
 
 async function readJson(response, serviceName) {
   if (!response || !response.ok) {
     const status = response?.status || "网络错误";
     const error = new Error(`${serviceName}邮件接口返回 HTTP ${status}`);
     error.status = response?.status;
-    throw error;
+    // Gmail signals quota exhaustion as 403 with a machine reason, Graph as
+    // 429; both may carry Retry-After. Read only known reason codes from the
+    // error body (never surface provider text) so scheduling can back off.
+    let rateLimited = response?.status === 429;
+    if (response?.status === 403 || response?.status === 429) {
+      try {
+        const data = await (response.clone ? response.clone() : response).json();
+        const codes = [...(Array.isArray(data?.error?.errors) ? data.error.errors : []),
+          ...(Array.isArray(data?.error?.details) ? data.error.details : [])]
+          .map((item) => item?.reason);
+        if (data?.error?.code) codes.push(data.error.code);
+        const quota = codes.find((code) => ["rateLimitExceeded", "userRateLimitExceeded",
+          "dailyLimitExceeded", "quotaExceeded", "ErrorThrottled", "ApplicationThrottled"].includes(code));
+        if (quota) { rateLimited = true; error.reason = quota; }
+      } catch {}
+    }
+    throw annotateRateLimit(error, { headers: response?.headers, rateLimited });
   }
   return response.json();
 }
@@ -95,13 +112,14 @@ async function fetchMicrosoftDelta({ accessToken, cursor, fetchImpl, maxPages = 
   if (cursor && !/^https:\/\/graph\.microsoft\.com\//i.test(String(cursor))) cursor = null;
   let url = cursor || `https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?changeType=created&$select=${encodeURIComponent(GRAPH_MESSAGES_SELECT)}&$top=25`;
   const messages = [];
+  const seenIds = new Set();
   let pages = 0;
   let nextCursor = cursor || null;
   try {
     while (url && pages < maxPages) {
       const data = await fetchImpl(url, requestOptions).then((response) => readJson(response, "Microsoft "));
       for (const item of data.value || []) {
-        if (item?.id && !item["@removed"]) messages.push(item);
+        if (item?.id && !item["@removed"] && !seenIds.has(item.id)) { seenIds.add(item.id); messages.push(item); }
       }
       pages += 1;
       nextCursor = data["@odata.deltaLink"] || data["@odata.nextLink"] || nextCursor;

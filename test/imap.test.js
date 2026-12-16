@@ -102,7 +102,7 @@ test("verify does not persist; credentials stay private and SMTP honors permissi
     assert.equal((await revoked.arrayBuffer()).byteLength,0);
     const parentMailId=repo.insert('messages',{account:example.username,provider:'imap',sender:'recipient@example.org',subject:'Original',content:'Original',receivedAt:new Date().toISOString()},{account_id:saved.accountId});
     const msg={parentMailId,accountId:saved.accountId,to:"recipient@example.org",subject:"test",body:"body"};
-    for(const to of ["a@example.org,b@example.org","a@example.org;hidden",["a@example.org"],"a@example.org\r\nBcc:x@example.org"])
+    for(const to of ["a@example.org;hidden",["not-an-address"],"a@example.org\r\nBcc:x@example.org"])
       assert.equal((await call("/api/mails/send",{...msg,to})).status,400);
     const draft=await (await call('/api/v1/drafts',msg)).json();
     const outgoing={...msg,draftId:draft.id,revision:draft.revision};

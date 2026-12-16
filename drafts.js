@@ -1,7 +1,8 @@
 'use strict';
 const {randomUUID}=require('node:crypto');
 const {UserRepository}=require('./repository');
-const fields=['accountId','to','subject','body'];
+const fields=['accountId','to','cc','bcc','subject','body','htmlBody'];
+const extraFields=['parentMailId','forwardOfMailId','mode','attachments'];
 function registerDrafts(app,storage){
   const db=storage.db,url='/api/v1/drafts',sending=new Set();
   db.exec('CREATE TABLE IF NOT EXISTS mail_drafts(user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,id TEXT NOT NULL,revision INTEGER NOT NULL,updated_at INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(user_id,id))');
@@ -36,12 +37,24 @@ function registerDrafts(app,storage){
   function save(req,res){
     const user=req.user.id,id=req.params.id||randomUUID(),data=req.body||{};
     const values=Object.fromEntries(fields.map(k=>[k,data[k]??'']));
-    if(data.parentMailId!==undefined){
-      if(typeof data.parentMailId!=='string'||data.parentMailId.length>200)return res.status(400).json({message:'原信标识无效'});
-      values.parentMailId=data.parentMailId;
+    for(const k of ['parentMailId','forwardOfMailId']){
+      if(data[k]!==undefined){
+        if(typeof data[k]!=='string'||data[k].length>200)return res.status(400).json({message:'原信标识无效'});
+        values[k]=data[k];
+      }
     }
-    if(fields.some(k=>typeof values[k]!=='string')||values.body.length>100000||values.subject.length>200||
-      values.to.length>320||/[\r\n\0]/.test(values.to+values.subject)||!fields.slice(1).some(k=>values[k].trim()))
+    if(data.mode!==undefined){
+      if(!['new','reply','forward'].includes(data.mode))return res.status(400).json({message:'写信模式无效'});
+      values.mode=data.mode;
+    }
+    if(data.attachments!==undefined){
+      try{values.attachments=require('./outgoing-mail').normalizeAttachments(data.attachments)
+        .map(({filename,contentType,contentBase64})=>({filename,contentType,contentBase64}));}
+      catch(e){return res.status(400).json({message:e.message});}
+    }
+    if(fields.some(k=>typeof values[k]!=='string')||values.body.length>100000||values.htmlBody.length>200000||values.subject.length>200||
+      values.to.length>2000||values.cc.length>2000||values.bcc.length>2000||/[\r\n\0]/.test(values.to+values.cc+values.bcc+values.subject)||
+      !['to','cc','bcc','subject','body','htmlBody'].some(k=>values[k].trim())&&!values.attachments?.length)
       return res.status(400).json({message:'请输入收件人、主题或正文，检查内容长度'});
     if(values.accountId&&(!new UserRepository(storage,user).get('accounts',values.accountId)))
       return res.status(400).json({message:'发件账户不可用，请重新选择'});
@@ -74,7 +87,9 @@ function registerDrafts(app,storage){
     const row=read.get(user,id);
     if(!row||revision!==row.revision)return conflict(res);
     const draft=unpack(row);
-    if(draft.parentMailId!==req.body.parentMailId||fields.some(k=>draft[k]!==req.body[k]))return conflict(res);
+    const normExtra=(src,k)=>k==='mode'?(src[k]||'new'):k==='attachments'?(src[k]||[]):(src[k]??null);
+    const sameExtra=extraFields.every(k=>JSON.stringify(normExtra(draft,k))===JSON.stringify(normExtra(req.body,k)));
+    if(!sameExtra||fields.some(k=>(draft[k]??'')!==(req.body[k]??'')))return conflict(res);
     sending.add(key(user,id));
     try{
       await handler(req,res,()=>remove.run(user,id,revision));

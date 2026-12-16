@@ -82,6 +82,9 @@ if (adminCredential.created) {
 }
 
 // InboxHarbor is deliberately local-first. Do not expose this service to a LAN.
+// Compose endpoints accept base64 attachments (10 MiB decoded cap in
+// outgoing-mail.js); everything else keeps the tight default limit.
+app.use(["/api/mails/send","/api/v1/outbox","/api/v1/drafts"],express.json({ limit: "16mb" }));
 app.use(express.json({ limit: "512kb" }));
 app.use(express.urlencoded({ extended: true, limit: "512kb" }));
 app.post('/api/auth/bootstrap', async (req,res) => { try { if ((req.get('authorization')||'').replace(/^Bearer\s+/i,'') !== ADMIN_TOKEN) return res.status(403).json({success:false,message:'需要紧急恢复口令'}); const user=await authService.bootstrapOwner(req.body.email,req.body.password);res.json({success:true,user}); } catch(e){res.status(400).json({success:false,message:e.message});} });
@@ -988,6 +991,8 @@ async function verifyMicrosoftAccount(acc) {
           data.error ||
           "Token 被撤销，请重新点击【授权】",
         accessToken: null,
+        retryAfterSeconds: require("./rate-limit").retryAfterFromHeaders(resp.headers),
+        rateLimited: resp.status === 429,
       };
     }
   } catch (err) {
@@ -1011,7 +1016,7 @@ async function verifyGoogleAccount(acc) {
   }
 
   const { clientId, clientSecret, refreshToken } = parseCredentials(acc);
-  let networkFailure = false;
+  let networkFailure = false, retryAfterSeconds = null;
 
   if (refreshToken) {
     try {
@@ -1047,6 +1052,7 @@ async function verifyGoogleAccount(acc) {
         };
       }
       if (resp.status === 429 || resp.status >= 500) networkFailure = true;
+      if (resp.status === 429) retryAfterSeconds = require("./rate-limit").retryAfterFromHeaders(resp.headers);
     } catch (err) {
       networkFailure = true;
     }
@@ -1056,6 +1062,8 @@ async function verifyGoogleAccount(acc) {
     status: "invalid",
     error: networkFailure ? "网络通信异常" : "请点击右侧【授权】连接谷歌账号",
     accessToken: null,
+    retryAfterSeconds,
+    rateLimited: retryAfterSeconds !== null,
   };
 }
 
@@ -1161,6 +1169,7 @@ async function fetchMicrosoftMails(acc, accessToken) {
       mails.push({
         id: "mail_" + item.id,
         nativeThread:item.conversationId,
+        messageId: require("./outgoing-mail").validMessageId(item.internetMessageId),
         account: acc.username,
         provider: "microsoft",
         sender: cleanSender,
@@ -1182,7 +1191,10 @@ async function fetchMicrosoftMails(acc, accessToken) {
     }
     return { mails, cursor: result.cursor, bootstrap: result.bootstrap, complete: result.complete };
   } catch (error) {
-    throw new Error(`Microsoft 取件失败：${error.message}`);
+    const wrapped = new Error(`Microsoft 取件失败：${error.message}`);
+    wrapped.status = error.status; wrapped.reason = error.reason;
+    wrapped.retryAfterSeconds = error.retryAfterSeconds; wrapped.rateLimited = error.rateLimited;
+    throw wrapped;
   }
 }
 
@@ -1211,8 +1223,12 @@ async function fetchGoogleMails(acc, accessToken, persistBootstrap) {
             },
         );
         if (detailResp?.status === 404) continue;
-        if (!detailResp || !detailResp.ok)
-          throw new Error(`Gmail 邮件详情接口返回 HTTP ${detailResp?.status || "网络错误"}`);
+        if (!detailResp || !detailResp.ok) {
+          const detailError = new Error(`Gmail 邮件详情接口返回 HTTP ${detailResp?.status || "网络错误"}`);
+          detailError.status = detailResp?.status;
+          throw require("./rate-limit").annotateRateLimit(detailError,
+            { headers: detailResp?.headers, rateLimited: detailResp?.status === 429 });
+        }
 
           if (detailResp && detailResp.ok) {
             const item = await detailResp.json();
@@ -1255,9 +1271,14 @@ async function fetchGoogleMails(acc, accessToken, persistBootstrap) {
               if (!isNaN(d.getTime())) validTime = d.toISOString();
             }
 
+            const headerValue = (name) => headers.find((h) => h.name.toLowerCase() === name)?.value || "";
+            const { validMessageId } = require("./outgoing-mail");
             mails.push({
               id: "mail_gmail_" + item.id,
               nativeThread:item.threadId,
+              messageId: validMessageId(headerValue("message-id")),
+              inReplyTo: validMessageId(headerValue("in-reply-to")),
+              references: headerValue("references").split(/\s+/).map(validMessageId).filter(Boolean).slice(-20),
               account: acc.username,
               provider: "google",
               sender: cleanSender,
@@ -1284,7 +1305,10 @@ async function fetchGoogleMails(acc, accessToken, persistBootstrap) {
         clearBootstrapPending: incremental.bootstrap === true,
       };
     } catch (error) {
-      throw new Error(`Google 取件失败：${error.message}`);
+      const wrapped = new Error(`Google 取件失败：${error.message}`);
+      wrapped.status = error.status; wrapped.reason = error.reason;
+      wrapped.retryAfterSeconds = error.retryAfterSeconds; wrapped.rateLimited = error.rateLimited;
+      throw wrapped;
     }
   }
 
@@ -1343,7 +1367,9 @@ async function mailSendFailure(response, provider) {
       if (code) reason = allowed[code];
     } catch {}
   }
-  return { reason, providerStatus, message: messages[reason] || `邮件服务返回 HTTP ${providerStatus || "未知"}` };
+  const retryAfterSeconds = require("./rate-limit").retryAfterFromHeaders(response.headers);
+  return { reason, providerStatus, ...(retryAfterSeconds !== null ? { retryAfterSeconds } : {}),
+    message: messages[reason] || `邮件服务返回 HTTP ${providerStatus || "未知"}` };
 }
 
 async function sendMicrosoftMail(accessToken, targetEmail, testCode, testLink) {
@@ -2252,7 +2278,12 @@ app.post("/api/accounts/add-outlook-tool", (req, res) =>
 const imap = require("./imap");
 const imapRules = () => imap.parseRules(authService.setting("imap_servers",""));
 function checkedImap(account) {
-  imap.validate(account,imapRules());
+  const cfg = imap.validate(account,imapRules());
+  // Fill port/security/family from the preset or owner rule so connections
+  // (and IDLE) always use the approved endpoint, including accounts saved
+  // before these fields existed.
+  account.imapPort = cfg.imap.port; account.imapSecurity = cfg.imap.security; account.imapFamily = cfg.imap.family;
+  if (cfg.smtp) { account.smtpPort = cfg.smtp.port; account.smtpSecurity = cfg.smtp.security; account.smtpFamily = cfg.smtp.family; }
   return account;
 }
 app.get("/api/v1/imap-servers",(req,res)=>{
@@ -2262,7 +2293,7 @@ app.get("/api/v1/imap-servers",(req,res)=>{
 app.put("/api/v1/imap-servers",(req,res)=>{
   if(req.user.role!=="owner") return res.status(403).json({success:false,message:"仅 Owner 可以管理服务器"});
   try { imap.parseRules(req.body.rules); }
-  catch { return res.status(400).json({success:false,message:"请按每行一个邮箱域名、IMAP 主机、可选 SMTP 主机填写。不可覆盖预设或重复域名。"}); }
+  catch { return res.status(400).json({success:false,message:"请按每行一个邮箱域名、IMAP 主机、可选 SMTP 主机填写，主机可带 :端口 与 /tls、/starttls（可加 6 表示优先 IPv6），如 imap.example.org:143/starttls。不可覆盖预设或重复域名。"}); }
   authService.setSetting("imap_servers",req.body.rules.trim().toLowerCase());
   authService.audit(req.user,"imap.servers.updated","instance",null,{});
   res.json({success:true});
@@ -2279,7 +2310,10 @@ app.post("/api/accounts/imap",async(req,res)=>{
   const sendEnabled=input.sendEnabled===true;
   if(sendEnabled&&!features.enabled("sending"))return res.status(403).json({success:false,message:"全站发信已暂停"});
   const account={username,provider:"imap",password:input.password,imapHost:input.imapHost,
-    smtpHost:sendEnabled?input.smtpHost:"",sendEnabled,readEnabled:true,syncEnabled:true,
+    imapPort:input.imapPort,imapSecurity:input.imapSecurity,imapFamily:input.imapFamily,
+    smtpHost:sendEnabled?input.smtpHost:"",smtpPort:sendEnabled?input.smtpPort:undefined,
+    smtpSecurity:sendEnabled?input.smtpSecurity:undefined,smtpFamily:sendEnabled?input.smtpFamily:undefined,
+    sendEnabled,readEnabled:true,syncEnabled:true,
     status:"active",syncStatus:"pending",syncFailures:0,pollIntervalSeconds:120,mailCount:0,
     createdAt:new Date().toISOString(),lastChecked:new Date().toISOString()};
   if(username.endsWith("@gmail.com")&&typeof account.password==="string") account.password=account.password.replace(/ /g,"");
@@ -2445,17 +2479,29 @@ function mergeFetchedMails(acc, dataStore, fetched, bootstrap) {
   const existingSourceKeys = new Set(dataStore.mails.map((mail) => mail.sourceKey || mailSourceIdentity(mail, mail.accountId).sourceKey));
   const existingFps = new Set(dataStore.mails.map((mail) => getMailFingerprint(mail)));
   const clearedSet = new Set(dataStore.clearedMailIds || []);
+  // RFC Message-ID identity, scoped to this account: catches the same mail
+  // reappearing under a new provider id (IMAP uidValidity change, Gmail
+  // history reset, Graph delta replay) without suppressing another
+  // account's copy of the same message.
+  const { messageIdKey } = require('./mail-threads');
+  const existingMessageIds = new Set(dataStore.mails
+    .filter((mail) => !mail.accountId || mail.accountId === acc.id)
+    .map((mail) => messageIdKey(mail, acc.id)).filter(Boolean));
   for (const mail of [...fetched].sort((a, b) => new Date(b.receivedAt) - new Date(a.receivedAt))) {
     const identity = mailSourceIdentity(mail, acc.id);
     mail.sourceId = identity.sourceId; mail.providerMessageId = identity.sourceId; mail.sourceKey = identity.sourceKey;
     const fingerprint = getMailFingerprint(mail);
     // Raw source ids remain read-only compatibility for old tombstones. New writes
     // use sourceKey, which includes the local account id and cannot cross-suppress.
-    if (existingSourceKeys.has(identity.sourceKey) || existingFps.has(fingerprint) || clearedSet.has(identity.sourceId) || clearedSet.has(identity.sourceKey) || clearedSet.has(fingerprint) || clearedSet.has(require('./mail-trash').digest(fingerprint))) continue;
+    const msgidKey = messageIdKey(mail, acc.id);
+    if (existingSourceKeys.has(identity.sourceKey) || existingFps.has(fingerprint) ||
+        (msgidKey && (existingMessageIds.has(msgidKey) || clearedSet.has(require('./mail-trash').digest(msgidKey)))) ||
+        clearedSet.has(identity.sourceId) || clearedSet.has(identity.sourceKey) || clearedSet.has(fingerprint) || clearedSet.has(require('./mail-trash').digest(fingerprint))) continue;
     dataStore.mails.unshift(mail);
     if (!bootstrap) newMails.push(mail);
     existingSourceKeys.add(identity.sourceKey);
     existingFps.add(fingerprint);
+    if (msgidKey) existingMessageIds.add(msgidKey);
   }
   dataStore.mails = sortMailsNewestFirst(dataStore.mails).slice(0, 200);
   return newMails;
@@ -2499,6 +2545,7 @@ async function processSingleAccountFetchCore(acc, dataStore) {
       acc.mailCount = (acc.mailCount || 0) + newMails.length;
       acc.syncStatus = "idle";
       acc.syncFailures = 0;
+      acc.rateLimitedUntil = null;
       acc.lastSyncAt = new Date().toISOString();
       acc.syncCursor = fetchResult.cursor || acc.syncCursor || null;
       acc.syncBootstrap = fetchResult.bootstrap === true && fetchResult.complete !== true;
@@ -2508,11 +2555,13 @@ async function processSingleAccountFetchCore(acc, dataStore) {
     } catch (error) {
       acc.syncStatus = "failed";
       acc.syncFailures = (acc.syncFailures || 0) + 1;
+      acc.retryAfterSeconds = require("./rate-limit").retryAfterFromError(error) ?? undefined;
       acc.lastSyncError = acc.provider === "imap" ? "IMAP 同步失败，请检查专用密码和服务器设置" : error.message || "同步失败";
     }
   } else {
     acc.syncStatus = "failed";
     acc.syncFailures = (acc.syncFailures || 0) + 1;
+    acc.retryAfterSeconds = verify.retryAfterSeconds ?? undefined;
     acc.lastSyncError = verify.error || "授权无效";
   }
   syncPolicy.schedule(acc,syncControl.settings(),syncControl.idleLimit(),completedFetch);
@@ -2906,43 +2955,73 @@ require("./compose-templates").registerTemplates(app,storage,authService);
 const withDraft=require("./drafts").registerDrafts(app,storage);
 const searchIndex=require('./global-search').register(app,storage);
 function validMail(recipient,mailSubject,mailBody){
-  return !(/[\x00-\x20\x7f,;<>:"()\\]/.test(recipient)||recipient.length>254||
-    !/^[^@\s\r\n]+@[^@\s\r\n]+\.[^@\s\r\n]+$/.test(recipient) ||
-    !mailSubject ||
-    mailSubject.length > 200 ||
-    /[\r\n]/.test(mailSubject) ||
-    !mailBody ||
-    mailBody.length > 100000
-  );
+  try{
+    const {parseRecipients}=require("./outgoing-mail");
+    return parseRecipients(recipient).length===1&&!!mailSubject&&mailSubject.length<=200&&
+      !/[\r\n]/.test(mailSubject)&&!!mailBody&&mailBody.length<=100000;
+  }catch{return false;}
 }
 async function sendOnce(url,options){
   return fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(30000)});
 }
+function addressFromHeader(value){
+  const text=String(value||"").trim();
+  const angled=/<([^<>\s]+@[^<>\s]+)>/.exec(text);
+  const candidate=angled?angled[1]:text;
+  try{return require("./outgoing-mail").parseRecipients(candidate)[0]||"";}catch{return "";}
+}
 async function deliverMail(req,res,clearDraft){
   const allowed=()=>!req.stillScheduled||req.stillScheduled();
   const tenant = loadTenantState(storage, req.user.id);
-  const { accountId, to, subject, body } = req.body || {};
-  const recipient = String(to || "").trim();
-  const mailSubject = String(subject || "").trim();
-  const mailBody = String(body || "").trim();
-  const account = tenant.accounts.find((item) => item.id === accountId);
+  const input = req.body || {};
+  const account = tenant.accounts.find((item) => item.id === input.accountId);
   if (!account || (account.provider !== "imap" && !supportsOAuth(account.provider)))
-    return res
-      .status(400)
-      .json({ success: false, message: "请选择已接入的邮箱账户" });
+    return res.status(400).json({ success: false, message: "请选择已接入的邮箱账户" });
   if (account.sendEnabled !== true)
-    return res
-      .status(403)
-      .json({ success: false, message: "请先开启发信权限并重新授权该账户" });
-  if(typeof to!=="string"||!validMail(recipient,mailSubject,mailBody))
-    return res.status(400).json({
-      success: false,
-      message: "请填写有效收件人、主题和正文（主题最多 200 字，正文最多 100000 字）",
-    });
+    return res.status(403).json({ success: false, message: "请先开启发信权限并重新授权该账户" });
+  const outgoing = require("./outgoing-mail");
+  const mode = input.mode==="reply"||input.mode==="forward" ? input.mode
+    : input.forwardOfMailId ? "forward" : input.parentMailId ? "reply" : "new";
+  const originalId = mode==="forward" ? (input.forwardOfMailId||input.parentMailId) : input.parentMailId;
+  const original = originalId ? tenant.mails.find(m=>(m.threadLocalId||m.id)===originalId&&m.accountId===account.id&&m.provider===account.provider) : null;
+  const effective = {...input,mode};
+  // Backend reply/forward defaults: callers may omit recipient (reply),
+  // subject and quoted body; the original message supplies them. The web
+  // composer sends its own quote, which is left untouched.
+  if (original && mode==="reply") {
+    if (!String(effective.to||"").trim())
+      effective.to = addressFromHeader(original.replyTo) || addressFromHeader(original.sender);
+    if (!String(effective.subject||"").trim())
+      effective.subject = (/^(re|回复)\s*[:：]/i.test(original.subject||"")?"":"Re: ")+(original.subject||"无主题");
+    if (!String(effective.body||"").trim() && !String(effective.htmlBody||effective.html||"").trim())
+      effective.body = `\n\n${original.sender||""} 于 ${original.receivedAt||""} 写道：\n> ${String(original.content||"").replace(/\r?\n/g,"\n> ")}`;
+  }
+  if (original && mode==="forward") {
+    if (!String(effective.subject||"").trim())
+      effective.subject = (/^(fw|fwd|转发)\s*[:：]/i.test(original.subject||"")?"":"Fwd: ")+(original.subject||"无主题");
+    if (!String(effective.body||"").trim() && !String(effective.htmlBody||effective.html||"").trim())
+      effective.body = `\n\n---------- 转发邮件 ----------\n发件人：${original.sender||""}\n时间：${original.receivedAt||""}\n主题：${original.subject||""}\n\n${original.content||""}`;
+  }
+  let message;
+  try { message = outgoing.normalizeOutgoing(effective); }
+  catch (error) { return res.status(400).json({ success: false, message: error.message }); }
+  const thread = mode==="reply" && original ? outgoing.threadHeaders(original) : {};
+  const messageId = outgoing.newMessageId(account.username);
   const sendAuthorization = { ...account };
   if(account.provider==="imap") {
-    try { await imap.smtp(checkedImap(account),{to:recipient,subject:mailSubject,text:mailBody},()=>allowed()&&hasCurrentSendAuthorization(req.user.id,sendAuthorization)); }
-    catch {return res.status(502).json({success:false,message:"SMTP 发信未确认，请先检查已发送邮件和账户权限。"});}
+    try {
+      await imap.smtp(checkedImap(account),
+        {to:message.to,cc:message.cc,bcc:message.bcc,subject:message.subject,
+         text:message.text,html:message.html,attachments:message.attachments,
+         inReplyTo:thread.inReplyTo,references:thread.references,messageId},
+        ()=>allowed()&&hasCurrentSendAuthorization(req.user.id,sendAuthorization));
+    } catch (error) {
+      const retryAfterSeconds = require("./rate-limit").retryAfterFromError(error);
+      if (retryAfterSeconds !== null) res.set("Retry-After",String(retryAfterSeconds));
+      return res.status(502).json({success:false,
+        ...(retryAfterSeconds !== null ? {retryAfterSeconds} : {}),
+        message:"SMTP 发信未确认，请先检查已发送邮件和账户权限。"});
+    }
   } else {
   const verified =
     account.provider === "google"
@@ -2965,10 +3044,12 @@ async function deliverMail(req,res,clearDraft){
     return res.status(403).json({ success: false, message: "账户已移除或发信授权已变更，请检查账户权限后重试。" });
   let response;
   if (account.provider === "google") {
-    const encodedSubject = Buffer.from(mailSubject).toString("base64");
-    const raw = Buffer.from(
-      `To: ${recipient}\r\nSubject: =?UTF-8?B?${encodedSubject}?=\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n${mailBody}`,
-    ).toString("base64url");
+    const raw = Buffer.from(outgoing.buildMime({
+      from: account.username, to: message.to, cc: message.cc, bcc: message.bcc,
+      subject: message.subject, text: message.text, html: message.html,
+      attachments: message.attachments, inReplyTo: thread.inReplyTo,
+      references: thread.references, messageId, includeBcc: true,
+    })).toString("base64url");
     response = await sendOnce(
       "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
       {
@@ -2977,53 +3058,83 @@ async function deliverMail(req,res,clearDraft){
           Authorization: `Bearer ${verified.accessToken}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ raw }),
+        body: JSON.stringify({ raw,
+          ...(mode==="reply"&&original?.nativeThread ? {threadId: original.nativeThread} : {}) }),
       },
     );
   } else {
-    response = await sendOnce("https://graph.microsoft.com/v1.0/me/sendMail", {
+    const recipients = (list) => list.map((address) => ({ emailAddress: { address } }));
+    const graphMessage = {
+      subject: message.subject,
+      body: { contentType: "HTML", content: message.html },
+      toRecipients: recipients(message.to),
+      ccRecipients: recipients(message.cc),
+      bccRecipients: recipients(message.bcc),
+      attachments: message.attachments.map((file) => ({
+        "@odata.type": "#microsoft.graph.fileAttachment",
+        name: file.filename, contentType: file.contentType,
+        contentBytes: file.contentBase64,
+      })),
+    };
+    // Graph cannot set In-Reply-To/References on sendMail (internetMessageHeaders
+    // is restricted to x- headers), so replies/forwards of a synced message go
+    // through the native /reply and /forward actions, which thread server-side
+    // and (for forward) carry the original attachments.
+    const nativeId = original && typeof (original.sourceId||original.providerMessageId) === "string" &&
+      (original.sourceId||original.providerMessageId).startsWith("mail_")
+      ? (original.sourceId||original.providerMessageId).slice(5) : null;
+    const url = nativeId && mode!=="new"
+      ? `https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(nativeId)}/${mode}`
+      : "https://graph.microsoft.com/v1.0/me/sendMail";
+    response = await sendOnce(url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${verified.accessToken}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        message: {
-          subject: mailSubject,
-          body: { contentType: "Text", content: mailBody },
-          toRecipients: [{ emailAddress: { address: recipient } }],
-        },
-      }),
+      body: JSON.stringify({ message: graphMessage }),
     });
   }
-  if (!response.ok)
-    return res.status(502).json({
-      success: false,
-      ...await mailSendFailure(response, account.provider),
-    });
+  if (!response.ok) {
+    const failure = await mailSendFailure(response, account.provider);
+    if (failure.retryAfterSeconds !== undefined)
+      res.set("Retry-After",String(failure.retryAfterSeconds));
+    return res.status(502).json({ success: false, ...failure });
   }
-  const parent=tenant.mails.find(m=>(m.threadLocalId||m.id)===req.body.parentMailId&&m.accountId===account.id&&m.provider===account.provider);
+  }
   const sentMail = {
-    ...(parent?{parentMailId:parent.threadLocalId||parent.id}:{}),
+    ...(mode==="reply"&&original?{parentMailId:original.threadLocalId||original.id}:{}),
+    ...(mode==="forward"&&original?{forwardOfMailId:original.threadLocalId||original.id}:{}),
+    ...(thread.inReplyTo?{inReplyTo:thread.inReplyTo,references:thread.references}:{}),
+    ...(mode==="reply"&&original?.nativeThread?{nativeThread:original.nativeThread}:{}),
     id: `sent_${crypto.randomUUID()}`,
     direction: "sent",
     account: account.username,
     provider: account.provider,
     sender: account.username,
-    recipient,
-    subject: mailSubject,
-    content: mailBody,
-    preview: mailBody.slice(0, 220),
+    recipient: message.to.join(", "),
+    cc: message.cc,
+    bcc: message.bcc,
+    subject: message.subject,
+    content: message.text,
+    htmlBody: message.html,
+    preview: message.text.slice(0, 220),
     code: "未发现验证码",
     codeType: "",
     links: [],
+    messageId,
+    attachments: message.attachments.map(({filename,contentType,size})=>({name:filename,contentType,size})),
+    hasAttachments: message.attachments.length>0,
     receivedAt: new Date().toISOString(),
   };
   try{
     storage.db.exec('BEGIN IMMEDIATE');
     try{
       sentMail.id = tenant.repo.insert('messages', sentMail, { account_id: account.id });
-      authService.audit(req.user, 'mail.sent', 'mail_account', account.id, { provider: account.provider });
+      authService.audit(req.user, 'mail.sent', 'mail_account', account.id,
+        { provider: account.provider, mode,
+          recipients: message.to.length+message.cc.length+message.bcc.length,
+          attachments: message.attachments.length });
       if(clearDraft&&clearDraft().changes!==1)throw Error('Draft changed');
       storage.db.exec('COMMIT');
     }catch(error){storage.db.exec('ROLLBACK');throw error;}

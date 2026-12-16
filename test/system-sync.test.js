@@ -128,7 +128,7 @@ test('adaptive schedule uses only complete empty fetches and preserves retry and
     assert.equal(a.emptyPolls,0);
   }
   a.emptyPolls=6;a.syncStatus='failed';a.syncFailures=3;
-  assert.equal(tick(),480);
+  const jittered=tick();assert.ok(jittered>=360&&jittered<=480,String(jittered));
   assert.equal(a.idleDelaySeconds,0);
   a.syncStatus='idle';a.syncFailures=0;a.emptyPolls=6;
   assert.equal(tick({mails:[]},0),60);

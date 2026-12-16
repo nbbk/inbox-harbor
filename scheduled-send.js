@@ -43,13 +43,27 @@ function registerOutbox(app,storage,auth,features,withDraft,deliver,valid){
   app.post(url,withDraft((req,res,clear)=>{
     const user=req.user.id,{accountId,to,subject,body,due,confirm}=req.body||{};
     const now=Date.now();
+    let normalized;
+    try{
+      // Reply/forward may omit subject/body; deliverMail fills them from the
+      // original message, so validate with placeholders in that case.
+      const effective={...req.body};
+      if(effective.forwardOfMailId||effective.parentMailId){
+        if(!String(effective.subject||'').trim())effective.subject='(转发)';
+        if(!String(effective.body||'').trim()&&!String(effective.htmlBody||'').trim())effective.body='(转发)';
+      }
+      normalized=require('./outgoing-mail').normalizeOutgoing(effective);
+    }catch{normalized=null;}
     if(!clear||confirm!==true||!Number.isSafeInteger(due)||due<now+10000||due>now+90*86400000||
-       ![accountId,to,subject,body].every(v=>typeof v==='string')||subject.length>200||body.length>100000||to.length>254||
-       !valid(to.trim(),subject.trim(),body.trim()))
+       typeof accountId!=='string'||!normalized)
       return res.status(400).json({message:'请检查邮件内容并确认 10 秒至 90 天内的发送时间'});
     const a=account(user,accountId);
     if(!a)return res.status(403).json({message:'请检查发信权限'});
-    const id=randomUUID(),values={accountId,to,subject,body,parentMailId:req.body.parentMailId};
+    const id=randomUUID(),values={accountId,...require('./outgoing-mail').outgoingToStored(normalized),
+      // Keep the caller's original subject/body so reply/forward defaults are
+      // still derived from the original message at delivery time.
+      subject:typeof subject==='string'?subject:'',body:typeof body==='string'?body:'',
+      htmlBody:typeof req.body.htmlBody==='string'?req.body.htmlBody:''};
     const saved=transaction(()=>{
       if(db.prepare('SELECT count(*) n FROM scheduled_mail WHERE user_id=?').get(user).n>=30)return false;
       db.prepare("INSERT INTO scheduled_mail VALUES(?,?,?,'pending',?)").run(id,user,due,storage.encrypt({user,id,due,values,sender:a.username,provider:a.provider}));
