@@ -356,6 +356,17 @@
       '<label><input type="checkbox"> 自动备份完成后上传并回读校验</label>'+
       '<div class="ih-org-bar"><button type="button" class="ih-button">保存 WebDAV</button><button type="button" class="ih-button ih-button-quiet">刷新远端状态</button><button type="button" class="ih-button ih-button-quiet">移除配置</button></div><p role="status" class="ih-muted"></p>';
     const [address,user,pass,automatic]=box.querySelectorAll("input"),[save,refresh,remove]=box.querySelectorAll("button"),status=box.querySelector("[role=status]");
+    mailLabel(box.firstChild,"WebDAV 异地备份","Off-site WebDAV backups");
+    mailLabel(box.children[1],box.children[1].textContent,"Use a public HTTPS domain on port 443. Create a dedicated directory and a separate read/write account. Manage remote retention yourself. Configure WebDAV again after restoring.");
+    for(const [field,en] of [[address,"Directory URL"],[user,"Username"],[pass,"App password"]]){
+      const label=field.parentElement;
+      mailLabel(label,label.firstChild.nodeValue,en,"first");
+    }
+    mailLabel(pass,pass.placeholder,"Enter again each time you save","placeholder");
+    mailLabel(automatic.parentElement,automatic.parentElement.lastChild.nodeValue," Upload and verify by reading back after each automatic backup","last");
+    mailLabel(save,save.textContent,"Save WebDAV");
+    mailLabel(refresh,refresh.textContent,"Refresh remote status");
+    mailLabel(remove,remove.textContent,"Remove configuration");
     async function run(method){
       const body=method==="PUT"?JSON.stringify({url:address.value.trim(),username:user.value,password:pass.value,automatic:automatic.checked}):undefined;
       pass.value="";
@@ -363,15 +374,18 @@
       try{
         const data=await request(url,{method,body});
         address.value=data.url||"";user.value=data.username||"";automatic.checked=!!data.automatic;
-        status.textContent=!data.configured?"未配置异地备份":data.last?
+        mailLabel(status,!data.configured?"未配置异地备份":data.last?
           (data.last.ok?"最近上传校验通过":"最近上传或校验失败")+" · "+new Date(data.last.at).toLocaleString()+" · "+data.last.id:
-          "配置已保存，尚未验证。请在备份列表选择一份上传。";
+          "配置已保存，尚未验证。请在备份列表选择一份上传。",
+          !data.configured?"Off-site backups not configured":data.last?
+            (data.last.ok?"Last upload verified":"Last upload or verification failed")+" · "+new Date(data.last.at).toLocaleString()+" · "+data.last.id:
+            "Configuration saved but unverified. Select a backup to upload from the list.");
         status.style.overflowWrap="anywhere";
-      }catch(error){status.textContent=error.message;}
+      }catch(error){mailLabel(status,error.message,error.message);}
       finally{box.querySelectorAll("button,input").forEach(x=>x.disabled=false);}
     }
     save.onclick=()=>run("PUT");refresh.onclick=()=>run("GET");
-    remove.onclick=()=>{if(confirm("移除本站 WebDAV 配置？远端已有文件会保留。"))run("DELETE");};
+    remove.onclick=()=>{if(confirm(uiText("移除本站 WebDAV 配置？远端已有文件会保留。","Remove WebDAV settings from this site? Existing remote files will be kept.")))run("DELETE");};
     run("GET");
     return box;
   }
@@ -385,6 +399,17 @@
       '<p class="ih-muted">开启后每分钟检查一次，到期执行。新自动备份校验成功后删除超出份数的旧自动备份。</p><p role="status"></p><div data-list></div>';
     const [create,refresh,save]=box.querySelectorAll("button"),interval=box.querySelector("select"),keep=box.querySelector("input"),
       status=box.querySelector("[role=status]"),list=box.querySelector("[data-list]");
+    mailLabel(box.firstChild,"加密备份","Encrypted backups");
+    const [scope,policy]=box.querySelectorAll("p.ih-muted");
+    mailLabel(scope,scope.textContent,"Only the site database is backed up. Store downloads off-site and keep the original master key separately. Recovery requires that key. Manual backups are never removed automatically.");
+    mailLabel(policy,policy.textContent,"When enabled, the schedule is checked every minute. Older automatic backups beyond the limit are deleted only after a new automatic backup passes verification.");
+    mailLabel(create,create.textContent,"Back up now");
+    mailLabel(refresh,refresh.textContent,"Refresh backups");
+    mailLabel(save,save.textContent,"Save backup schedule");
+    mailLabel(interval.parentElement,"自动备份 ","Automatic backups ","first");
+    mailLabel(keep.parentElement,"保留自动备份份数 ","Automatic backups to keep ","first");
+    const frequency={0:"Off",6:"Every 6 hours",12:"Every 12 hours",24:"Daily",168:"Weekly"};
+    for(const option of interval.options)mailLabel(option,option.textContent,frequency[option.value]);
     const report=element("section","ih-card");
     report.hidden=true;
     const history=element("details","ih-backup-history");
@@ -394,14 +419,17 @@
     function showFailures(rows=[]){
       history.hidden=!rows.length;
       history.replaceChildren(element("summary","","近期备份失败记录（"+rows.length+"）"));
+      mailLabel(history.firstChild,history.firstChild.textContent,"Recent backup failures ("+rows.length+")");
       for(const row of rows)history.append(element("p","ih-muted",new Date(row.at).toLocaleString()+" · "+row.kind+" · "+row.message));
     }
     function showPreview(data){
       const {current,summary,restored}=data;
       report.replaceChildren(element("h3","","恢复预览 · "+new Date(Number(data.id.split("-")[1])).toLocaleString()),
         element("p","","已在临时副本演练，当前实例未切换。以下为记录数量，相同数量也可能包含不同数据。"));
+      mailLabel(report.firstChild,report.firstChild.textContent,"Restore preview · "+new Date(Number(data.id.split("-")[1])).toLocaleString());
+      mailLabel(report.lastChild,report.lastChild.textContent,"Rehearsed on a temporary copy. The live instance is unchanged. Equal counts may represent different data.");
       if(!restored.owners||current.schemaVersion!==summary.schemaVersion)
-        report.append(element("strong","","请勿直接切换：快照缺少启用的 Owner 或数据库版本不一致。"));
+        report.append(mailLabel(element("strong",""),"请勿直接切换：快照缺少启用的 Owner 或数据库版本不一致。","Do not switch. The snapshot has no enabled owner or its database schema differs."));
       const access={
         missing:"缺少启用的 Owner，请勿切换。",
         invalid:"快照中的 Owner 验证器配置无法校验，请勿切换。",
@@ -411,18 +439,36 @@
         same:"Owner 验证器密钥一致，仍需在隔离环境确认密码和动态码可用。",
         none:"快照中的 Owner 未绑定验证器，恢复后建议启用双重验证。"
       };
+      const accessEn={
+        missing:"No enabled owner. Do not switch.",
+        invalid:"Cannot validate the owner authenticator in the snapshot. Do not switch.",
+        "different-owner":"Owner identity unconfirmed. Verify the snapshot account and authenticator first.",
+        changed:"The restored authenticator will differ. Do not switch until you test signing in with the snapshot authenticator in isolation.",
+        removed:"Restoring removes two-factor authentication for the current owner. Set it up again before reopening.",
+        same:"Owner authenticator keys match. Test the password and code in isolation before switching.",
+        none:"The snapshot owner has no authenticator. Enable two-factor authentication after restoring."
+      };
       report.append(element("h4","","登录与发信检查"),
         element("p","",access[data.ownerCheck]||"无法判断验证器状态，请先隔离验证。"),
         element("p","","恢复码会全部清除。核实原主密钥已独立保管，登录后重新生成恢复码。"));
+      const checks=report.querySelector("h4");
+      mailLabel(checks,checks.textContent,"Sign-in and sending checks");
+      mailLabel(checks.nextSibling,checks.nextSibling.textContent,accessEn[data.ownerCheck]||"Authenticator status unknown. Verify in isolation first.");
+      mailLabel(report.lastChild,report.lastChild.textContent,"All recovery codes will be cleared. Keep the original master key separately. Generate new recovery codes after signing in.");
       if(summary.scheduled||restored.uncertain)report.append(element("p","","本次将暂停 "+summary.scheduled+" 封待发或发送中的邮件。恢复后共 "+restored.uncertain+" 封状态不确定，请先核对服务商已发送记录，避免重复发送。"));
+      if(summary.scheduled||restored.uncertain)mailLabel(report.lastChild,report.lastChild.textContent,"Scheduled or outgoing messages to pause: "+summary.scheduled+". Uncertain after restore: "+restored.uncertain+". Check the provider’s sent mail before resending to avoid duplicates.");
       const table=element("table","");
       table.style.width="100%";
       const head=table.createTHead().insertRow();
       for(const label of ["项目","当前","快照","恢复后"])head.append(element("th","",label));
+      const headers=["Item","Current","Snapshot","After restore"];
+      Array.from(head.cells).forEach((cell,i)=>mailLabel(cell,cell.textContent,headers[i]));
+      const fields={schemaVersion:"Schema",users:"Users",owners:"Enabled owners",totp:"Authenticators",ownerTotp:"Owner authenticator",scheduled:"Scheduled or sending",uncertain:"Delivery uncertain",accounts:"Mail accounts",messages:"Messages",channels:"Notification channels",sessions:"Sessions",invitations:"Invitations",shares:"Shares",codes:"Recovery codes",schedules:"Backup schedules",dav:"Off-site settings"};
       const body=table.createTBody();
       for(const [key,label] of Object.entries({schemaVersion:"库版本",users:"用户",owners:"启用的 Owner",totp:"验证器绑定",ownerTotp:"Owner 绑定",scheduled:"待发与发送中",uncertain:"发送状态不确定",accounts:"邮箱",messages:"邮件",channels:"通知渠道",sessions:"会话",invitations:"邀请",shares:"分享",codes:"恢复码",schedules:"备份计划配置",dav:"异地备份配置"})){
         const row=body.insertRow();
         row.append(element("th","",label));
+        mailLabel(row.firstChild,label,fields[key]);
         for(const source of [current,summary,restored]){
           const cell=row.insertCell();cell.textContent=String(source[key]);cell.style.textAlign="center";
           if(source===restored&&current[key]!==source[key])cell.style.fontWeight="bold";
@@ -432,34 +478,47 @@
       const close=element("button","ih-button ih-button-quiet","关闭预览");
       close.type="button";close.onclick=()=>{report.hidden=true;};
       report.append(wrap,element("p","ih-muted","恢复会回退密码、权限、邮件及站点设置，清空全部会话、邀请、分享、恢复码、备份计划和异地配置。请先另存当前备份，保管原主密钥，在隔离环境确认 Owner 可登录。"),close);
+      mailLabel(close,close.textContent,"Close preview");
+      mailLabel(close.previousSibling,close.previousSibling.textContent,"Restore rolls back passwords, permissions, mail and settings. Sessions, invitations, shares, recovery codes, backup schedules and remote settings are cleared. Save a current backup separately, protect the original master key and test owner sign-in in isolation first.");
       report.hidden=false;report.scrollIntoView({block:"nearest"});
     }
-    let loaded=false;
+    let loaded=false,dirty=false;
+    const draft=element("p","ih-muted");
+    draft.hidden=true;
+    mailLabel(draft,"备份计划尚未保存，当前仍按已保存的计划执行。","Unsaved backup schedule. The saved schedule is still in effect.");
+    status.before(draft);
+    interval.onchange=keep.oninput=()=>{dirty=true;draft.hidden=false;};
     async function run(action,id){
       box.querySelectorAll("button,input,select").forEach(x=>x.disabled=true);
       report.hidden=true;
-      status.textContent="正在处理…";
+      mailLabel(status,"正在处理…","Working…");
       try{
         if(action==="upload"){
           await request(url+"/"+encodeURIComponent(id)+"/upload",{method:"POST",body:"{}"});
-          status.textContent="WebDAV 上传并回读校验通过";return;
+          mailLabel(status,"WebDAV 上传并回读校验通过","WebDAV upload and read-back verified");return;
         }
         if(action==="preview"){
           const result=await request(url+"/"+encodeURIComponent(id)+"/preview",{method:"POST",body:"{}"});
-          showPreview(result);status.textContent="恢复演练完成";return;
+          showPreview(result);mailLabel(status,"恢复演练完成","Restore rehearsal complete");return;
         }
-        let message="";
+        let message="",messageEn="";
         if(action==="save"){
           await request(url,{method:"PUT",body:JSON.stringify({intervalHours:Number(interval.value),keep:Number(keep.value)})});
           message="备份计划已保存";
+          messageEn="Backup schedule saved";
         }else if(action==="verify"||action==="create"){
           const {summary}=await request(id?url+"/"+encodeURIComponent(id)+"/verify":url,{method:"POST",body:"{}"});
           message=(id?"校验通过":"备份已生成并校验")+" · "+summary.users+" 位用户 · "+summary.accounts+" 个邮箱 · "+summary.messages+" 封邮件";
+          messageEn=(id?"Verified":"Backup created and verified")+" · Users: "+summary.users+" · Accounts: "+summary.accounts+" · Messages: "+summary.messages;
         }
         const data=await request(url);
         showFailures(data.failures);
-        interval.value=String(data.settings.intervalHours);
-        keep.value=data.settings.keep;
+        if(!dirty||action==="save"){
+          interval.value=String(data.settings.intervalHours);
+          keep.value=data.settings.keep;
+          dirty=false;draft.hidden=true;
+        }
+
         loaded=true;
         list.replaceChildren();
         for(const item of data.items){
@@ -468,13 +527,18 @@
           link.href=url+"/"+encodeURIComponent(item.id)+"/download";
           const preview=element("button","ih-button ih-button-quiet","恢复预览");preview.type="button";preview.onclick=()=>run("preview",item.id);
           const upload=element("button","ih-button ih-button-quiet","上传到 WebDAV");upload.type="button";
-          upload.onclick=()=>{if(confirm("将这份加密备份上传到已保存的 WebDAV 目录？"))run("upload",item.id);};
+          upload.onclick=()=>{if(confirm(uiText("将这份加密备份上传到已保存的 WebDAV 目录？","Upload this encrypted backup to the saved WebDAV directory?")))run("upload",item.id);};
           row.append(element("span","",(item.id.startsWith("auto-")?"自动":"手动")+" · "+new Date(item.created).toLocaleString()+" · "+Math.ceil(item.bytes/1024)+" KiB"),check,preview,link,upload);
+          mailLabel(row.firstChild,row.firstChild.textContent,(item.id.startsWith("auto-")?"Automatic":"Manual")+" · "+new Date(item.created).toLocaleString()+" · "+Math.ceil(item.bytes/1024)+" KiB");
+          mailLabel(check,check.textContent,"Verify");
+          mailLabel(preview,preview.textContent,"Restore preview");
+          mailLabel(link,link.textContent,"Download encrypted file");
+          mailLabel(upload,upload.textContent,"Upload to WebDAV");
           list.append(row);
         }
-        status.textContent=message||(data.busy?"任务执行中，请稍后刷新":data.items.length?"共 "+data.items.length+" 份备份":"还没有备份");
+        mailLabel(status,message||(data.busy?"任务执行中，请稍后刷新":data.items.length?"共 "+data.items.length+" 份备份":"还没有备份"),messageEn||(data.busy?"Task running. Refresh later.":data.items.length?"Backups: "+data.items.length:"No backups yet"));
       }catch(error){
-        status.textContent=error.message;
+        mailLabel(status,error.message,error.message);
         if(["verify","preview","create","upload"].includes(action)){
           try{showFailures((await request(url)).failures);}catch{}
         }
