@@ -2350,7 +2350,6 @@ test("late logo reset does not overwrite a newer site name",async({page})=>{
 });
 
 test('Owner sees automatic backup timing independently of unsaved edits',async({page})=>{
-  await unlock(page);
   let uploads=0;
   const now=Date.now();
   await page.route('**/api/v1/system/backups',async route=>{
@@ -2358,7 +2357,8 @@ test('Owner sees automatic backup timing independently of unsaved edits',async({
     await route.fulfill({json:{success:true,items:[],settings:{intervalHours:24,keep:7},
       schedule:{asOf:now,lastAt:now-1000,nextAt:now+86399000,remote:'pending',uploadAt:now+900000}}});
   });
-  await page.locator('[data-page="admin"]').first().click();
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="admin"]').click();
   const box=page.locator('#ih-backups'),timing=box.locator('[data-backup-timing]');
   await expect(timing).toContainText('最早重试时间');
   await box.locator('select').selectOption('0');
@@ -2372,7 +2372,6 @@ test('Owner sees automatic backup timing independently of unsaved edits',async({
 });
 
 test('a delayed backup list cannot overwrite a newer WebDAV change',async({page})=>{
-  await unlock(page);
   let release;
   const gate=new Promise(resolve=>{release=resolve;});
   await page.route('**/api/v1/system/backups',async route=>{
@@ -2381,7 +2380,8 @@ test('a delayed backup list cannot overwrite a newer WebDAV change',async({page}
       schedule:{asOf:Date.now(),nextAt:null,remote:'off'}}});
   });
   const pending=page.waitForRequest(r=>new URL(r.url()).pathname==='/api/v1/system/backups');
-  await page.locator('[data-page="admin"]').first().click();
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="admin"]').click();
   await pending;
   const box=page.locator('#ih-dav');
   const timing=page.locator('[data-backup-timing]');
