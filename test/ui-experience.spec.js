@@ -1379,6 +1379,9 @@ test("password confirmation for recovery rotation is masked, cancellable and cle
 test("profile language keeps unsaved inputs and does not change account security",async({page})=>{
   await unlock(page);
   await page.locator('.ih-nav [data-page="profile"]').click();
+  await page.route("**/api/auth/users/*/quota",route=>route.fulfill({status:503,json:{success:false}}));
+  await page.reload();
+  await expect(page.locator("#ih-profile-quota")).toHaveText("暂时无法读取配额");
   const form=page.locator("#ih-password-form"),writes=[];
   await page.route("**/api/auth/**",r=>{
     const req=r.request();
@@ -1392,6 +1395,7 @@ test("profile language keeps unsaved inputs and does not change account security
   for(const [name,caption,density] of [["English","Update password","List density"],["简体中文","更新密码","列表密度"]]){
     await page.locator(".ih-head").getByText(name,{exact:true}).click();
     await expect(form.locator("[type=submit]")).toHaveText(caption);
+    await expect(page.locator("#ih-profile-quota")).toHaveText(name==="English"?"Quotas unavailable":"暂时无法读取配额");
     await expect(old).toHaveValue("fixture-current");await expect(next).toHaveValue("fixture-new-password");
     await expect(page.getByLabel(density,{exact:true})).toHaveValue("compact");
     await expect(page.locator("#ih-profile-identity")).toContainText("qa-owner@example.com");
