@@ -504,6 +504,7 @@
         let message="",messageEn="";
         if(action==="save"){
           await request(url,{method:"PUT",body:JSON.stringify({intervalHours:Number(interval.value),keep:Number(keep.value)})});
+          dirty=false;draft.hidden=true;
           message="备份计划已保存";
           messageEn="Backup schedule saved";
         }else if(action==="verify"||action==="create"){
@@ -511,9 +512,15 @@
           message=(id?"校验通过":"备份已生成并校验")+" · "+summary.users+" 位用户 · "+summary.accounts+" 个邮箱 · "+summary.messages+" 封邮件";
           messageEn=(id?"Verified":"Backup created and verified")+" · Users: "+summary.users+" · Accounts: "+summary.accounts+" · Messages: "+summary.messages;
         }
-        const data=await request(url);
+        let data;
+        try{data=await request(url);}
+        catch(error){
+          if(!message)throw error;
+          mailLabel(status,message+"，但列表刷新失败，请刷新备份列表。",messageEn+". List refresh failed. Refresh the backup list.");
+          return;
+        }
         showFailures(data.failures);
-        if(!dirty||action==="save"){
+        if(!dirty){
           interval.value=String(data.settings.intervalHours);
           keep.value=data.settings.keep;
           dirty=false;draft.hidden=true;
