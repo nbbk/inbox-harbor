@@ -85,7 +85,11 @@ async function drill(){
   const digest=build['containerimage.digest'];
   assert.match(digest,/^sha256:[a-f0-9]{64}$/);
   const id=docker('image','inspect','--format','{{.Id}}','inboxharbor:candidate');
-  assert.equal(build['containerimage.config.digest'],id);
+  // Containerd image stores report the index as the ID. Classic stores
+  // expose a config ID and may instead associate the index via RepoDigests.
+  const refs=JSON.parse(docker('image','inspect','--format','{{json .RepoDigests}}','inboxharbor:candidate'))||[];
+  assert.ok(id===digest||refs.some(ref=>ref.endsWith('@'+digest))||
+    id===build['containerimage.config.digest'],'Buildx output does not match loaded candidate');
   assert.notEqual(id,old.id);
   const {privateKey,publicKey}=crypto.generateKeyPairSync('ed25519',{
     privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}
