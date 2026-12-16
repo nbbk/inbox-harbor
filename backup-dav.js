@@ -112,10 +112,15 @@ function service(storage,auth){
       auth.audit(actor,ok?'backup.dav.verified':'backup.dav.failed','instance',id);
     }
   }
-  function due(){
+  function automaticState(latestId){
     const data=read();
-    if(data?.automatic && data.pending?.after<=Date.now())return data.pending.id;
+    if(!data?.automatic)return {state:'off'};
+    if(!latestId)return {state:'waiting'};
+    if(data.pending?.id===latestId && Number.isSafeInteger(data.pending.after))
+      return {state:'pending',after:data.pending.after};
+    if(data.last?.id===latestId && data.last.ok)return {state:'verified',at:data.last.at};
+    return {state:'unknown'};
   }
-  return {view,save,upload,due};
+  return {view,save,upload,automaticState};
 }
 module.exports={service,transfer,config};

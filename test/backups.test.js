@@ -17,6 +17,7 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
   }
   const get=async()=> (await call(mine)).json();
   assert.equal((await get()).settings.intervalHours,0);
+  assert.equal((await get()).schedule.nextAt,null);
   __auth.createInvitation(owner,'unused@example.com','user');
   __auth.setSetting('backup_schedule','{"intervalHours":0,"keep":3}');
   __storage.db.prepare("INSERT INTO mail_messages(id,user_id,payload,created_at) VALUES ('m',?,?,datetime('now'))").run(owner.id,__storage.encrypt({subject:'test'}));
@@ -157,18 +158,31 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
   assert.equal(failure.stage,'upload');
   assert.equal(failure.code,'DAV');
   assert.ok(fs.existsSync(path.join(folder,failed.id)));
+  const plan=(await get()).schedule;
+  assert.equal(plan.remote,'pending');
+  assert.equal(plan.lastAt,Number(failed.id.split('-')[1]));
+  assert.equal(plan.nextAt,plan.lastAt+86400000);
+  assert.ok(plan.uploadAt>=failed.at+900000);
+  assert.ok(!JSON.stringify(plan).includes(data.username));
   const beforeRetry=requests.length;
   await __backups.tick();
   assert.equal(requests.length,beforeRetry);
-  const realNow=Date.now;
-  const clock=t.mock.method(Date,'now',()=>realNow()+16*60*1000);
+  let now=plan.uploadAt-1;
+  const clock=t.mock.method(Date,'now',()=>now);
   try{
+    await __backups.tick();
+    assert.equal(requests.length,beforeRetry);
+    now=plan.uploadAt;
     code=412;corrupt=false;
     await __backups.tick();
     assert.equal(requests.length,beforeRetry+2);
     assert.equal(requests.at(-1).path,'/archive/'+failed.id);
     assert.equal((await status()).last.ok,true);
     assert.equal((await status()).last.id,failed.id);
+    const verified=(await get()).schedule;
+    assert.equal(verified.remote,'verified');
+    assert.equal(verified.verifiedAt,now);
+    assert.equal(verified.uploadAt,null);
     assert.equal((await get()).items.length,2);
     await __backups.tick();
     assert.equal(requests.length,beforeRetry+2);

@@ -424,6 +424,7 @@
       try{
         const data=await request(url,{method,body});
         address.value=data.url||"";user.value=data.username||"";automatic.checked=!!data.automatic;
+        if(method!=="GET")box.parentElement?.querySelector("#ih-backups")?.dispatchEvent(new Event("schedule-stale"));
         mailLabel(status,!data.configured?"未配置异地备份":data.last?
           (data.last.ok?"最近上传校验通过":"最近上传或校验失败")+" · "+new Date(data.last.at).toLocaleString()+" · "+data.last.id:
           "配置已保存，尚未验证。请在备份列表选择一份上传。",
@@ -466,6 +467,34 @@
     history.hidden=true;
     box.insertBefore(history,list);
     box.insertBefore(report,list);
+    const timing=element("div","ih-muted");
+    timing.dataset.backupTiming="";
+    status.before(timing);
+    function stale(){
+      timing.replaceChildren(mailLabel(element("p",""),"请刷新备份列表以查看最新计划状态。","Refresh backups for the latest schedule status."));
+    }
+    let scheduleVersion=0;
+    box.addEventListener("schedule-stale",()=>{scheduleVersion++;stale();});
+    function showSchedule(s){
+      timing.replaceChildren();
+      if(!s)return;
+      const line=(zh,en)=>timing.append(mailLabel(element("p",""),zh,en));
+      const date=at=>new Date(at).toLocaleString();
+      line(s.lastAt?"最近自动备份 · "+date(s.lastAt):"暂无本地自动备份",
+           s.lastAt?"Latest automatic backup · "+date(s.lastAt):"No local automatic backups");
+      if(s.nextAt===null)line("已保存计划 · 自动备份关闭","Saved schedule · Automatic backups off");
+      else if(s.nextAt<=s.asOf)line("自动备份已到期，空闲时检查执行。","Automatic backup due. Runs on an idle scheduler check.");
+      else line("下次自动备份最早时间 · "+date(s.nextAt),"Next automatic backup no earlier than · "+date(s.nextAt));
+      if(s.remote==="pending"){
+        if(s.uploadAt!==null)line("最新自动备份待补传 · 最早重试时间 "+date(s.uploadAt),"Latest automatic backup pending upload · Earliest retry "+date(s.uploadAt));
+        else if(s.nextAt===null)line("自动备份已关闭，暂停补传。","Upload retries paused while automatic backups are off.");
+        else line("最新自动备份未验证，下次优先生成新备份。","Latest automatic backup unverified. A new local backup takes priority.");
+      }else if(s.remote==="verified")line("最新自动备份已通过 WebDAV 回读校验 · "+date(s.verifiedAt),"Latest automatic backup verified via WebDAV · "+date(s.verifiedAt));
+      else if(s.remote==="off")line("WebDAV 自动上传未开启。","Automatic WebDAV uploads off.");
+      else if(s.remote==="unavailable")line("无法读取 WebDAV 状态，请检查异地配置。","WebDAV status unavailable. Check off-site settings.");
+      else if(s.remote==="unknown")line("未找到最新自动备份的异地校验记录。","No remote verification record for the latest automatic backup.");
+      else line("WebDAV 自动上传已开启，等待自动备份。","Automatic WebDAV uploads enabled. Waiting for an automatic backup.");
+    }
     function showFailures(rows=[]){
       history.hidden=!rows.length;
       history.replaceChildren(element("summary","","近期备份失败记录（"+rows.length+"）"));
@@ -543,16 +572,16 @@
       report.hidden=true;
       mailLabel(status,"正在处理…","Working…");
       try{
-        if(action==="upload"){
-          await request(url+"/"+encodeURIComponent(id)+"/upload",{method:"POST",body:"{}"});
-          mailLabel(status,"WebDAV 上传并回读校验通过","WebDAV upload and read-back verified");return;
-        }
+
         if(action==="preview"){
           const result=await request(url+"/"+encodeURIComponent(id)+"/preview",{method:"POST",body:"{}"});
           showPreview(result);mailLabel(status,"恢复演练完成","Restore rehearsal complete");return;
         }
         let message="",messageEn="";
-        if(action==="save"){
+        if(action==="upload"){
+          await request(url+"/"+encodeURIComponent(id)+"/upload",{method:"POST",body:"{}"});
+          message="WebDAV 上传并回读校验通过";messageEn="WebDAV upload and read-back verified";
+        }else if(action==="save"){
           await request(url,{method:"PUT",body:JSON.stringify({intervalHours:Number(interval.value),keep:Number(keep.value)})});
           dirty=false;draft.hidden=true;
           message="备份计划已保存";
@@ -563,12 +592,15 @@
           messageEn=(id?"Verified":"Backup created and verified")+" · Users: "+summary.users+" · Accounts: "+summary.accounts+" · Messages: "+summary.messages;
         }
         let data;
+        const requestedVersion=scheduleVersion;
         try{data=await request(url);}
         catch(error){
+          stale();
           if(!message)throw error;
           mailLabel(status,message+"，但列表刷新失败，请刷新备份列表。",messageEn+". List refresh failed. Refresh the backup list.");
           return;
         }
+        if(requestedVersion===scheduleVersion)showSchedule(data.schedule);
         showFailures(data.failures);
         if(!dirty){
           interval.value=String(data.settings.intervalHours);
@@ -597,7 +629,7 @@
       }catch(error){
         mailLabel(status,error.message,error.message);
         if(["verify","preview","create","upload"].includes(action)){
-          try{showFailures((await request(url)).failures);}catch{}
+          try{const version=scheduleVersion,data=await request(url);if(version===scheduleVersion)showSchedule(data.schedule);showFailures(data.failures);}catch{stale();}
         }
       }
       finally{box.querySelectorAll("button,input,select").forEach(x=>x.disabled=false);save.disabled=!loaded;}

@@ -99,7 +99,23 @@ function registerBackups(app,storage,auth){
     try{res.json(await job(req.user,'upload',req.params.id));}
     catch(error){res.status(502).json(error.detail||describe('upload','DAV'));}
   }));
-  app.get(url,route((req,res)=>res.json({success:true,items:list(),settings:settings(),busy:!!active,failures:recent(storage.db)})));
+  // Display the same eligibility times used by the scheduler. A busy worker can delay a tick.
+  function plan(items,config,now){
+    const latest=items.find(x=>x.id.startsWith('auto-'));
+    const lastAt=latest?.created??null;
+    const nextAt=config.intervalHours
+      ? Math.max(retryAt,latest?lastAt+config.intervalHours*3600000:now) : null;
+    let remote;
+    try{remote=dav.automaticState(latest?.id);}
+    catch{remote={state:'unavailable'};}
+    const pendingAt=remote.state==='pending'?Math.max(retryAt,remote.after):null;
+    const uploadAt=pendingAt!==null && nextAt!==null && Math.max(now,pendingAt)<nextAt ? pendingAt : null;
+    return {lastAt,nextAt,uploadAt,remote:remote.state,verifiedAt:remote.at??null,asOf:now};
+  }
+  app.get(url,route((req,res)=>{
+    const items=list(),config=settings();
+    res.json({success:true,items,settings:config,busy:!!active,failures:recent(storage.db),schedule:plan(items,config,Date.now())});
+  }));
   app.put(url,route((req,res)=>{
     const {intervalHours,keep}=req.body||{};
     if(![0,6,12,24,168].includes(intervalHours)||!Number.isInteger(keep)||keep<1||keep>30)
@@ -122,15 +138,14 @@ function registerBackups(app,storage,auth){
   async function tick(){
     if(stopped||active||Date.now()<retryAt)return;
     try{
-      const {intervalHours}=settings();
-      if(!intervalHours)return;
-      const items=list();
-      const last=items.find(x=>x.id.startsWith('auto-'));
-      if(!last||Date.now()-last.created>=intervalHours*3600000)await job('system','auto');
-      else {
-        // Retry only the latest scheduled copy under the unchanged DAV configuration.
-        // Reuse the manual upload path to authenticate the archive before transfer.
-        if(dav.due()===last.id)await job('system','upload',last.id);
+      const config=settings();
+      if(!config.intervalHours)return;
+      const items=list(),now=Date.now();
+      const {nextAt,uploadAt}=plan(items,config,now);
+      if(nextAt<=now)await job('system','auto');
+      else if(uploadAt!==null && uploadAt<=now){
+        const last=items.find(x=>x.id.startsWith('auto-'));
+        await job('system','upload',last.id);
       }
     }catch(error){
       if(!error.detail)recordFailure('system','backup.auto',null,describe('schedule',classify(error,'schedule')));

@@ -2348,3 +2348,50 @@ test("late logo reset does not overwrite a newer site name",async({page})=>{
   await expect(page).toHaveTitle("Test Harbor");
   await expect(panel.locator("#ih-site-name")).toHaveValue("Test Harbor");
 });
+
+test('Owner sees automatic backup timing independently of unsaved edits',async({page})=>{
+  let uploads=0;
+  const now=Date.now();
+  await page.route('**/api/v1/system/backups',async route=>{
+    if(route.request().method()!=='GET'){uploads++;return route.abort();}
+    await route.fulfill({json:{success:true,items:[],settings:{intervalHours:24,keep:7},
+      schedule:{asOf:now,lastAt:now-1000,nextAt:now+86399000,remote:'pending',uploadAt:now+900000}}});
+  });
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="admin"]').click();
+  const box=page.locator('#ih-backups'),timing=box.locator('[data-backup-timing]');
+  await expect(timing).toContainText('最早重试时间');
+  await box.locator('select').selectOption('0');
+  await expect(timing).toContainText('下次自动备份最早时间');
+  await page.locator('.ih-head').getByText('English',{exact:true}).click();
+  await expect(timing).toContainText('Earliest retry');
+  await box.getByRole('button',{name:'Refresh backups',exact:true}).click();
+  await expect(box.locator('select')).toHaveValue('0');
+  await expect(timing).toContainText('Next automatic backup');
+  expect(uploads).toBe(0);
+});
+
+test('a delayed backup list cannot overwrite a newer WebDAV change',async({page})=>{
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  await page.route('**/api/v1/system/backups',async route=>{
+    await gate;
+    await route.fulfill({json:{items:[],settings:{intervalHours:0,keep:7},
+      schedule:{asOf:Date.now(),nextAt:null,remote:'off'}}});
+  });
+  const pending=page.waitForRequest(r=>new URL(r.url()).pathname==='/api/v1/system/backups');
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="admin"]').click();
+  await pending;
+  const box=page.locator('#ih-dav');
+  const timing=page.locator('[data-backup-timing]');
+  try{
+    await box.locator('input[type=url]').fill('https://dav.example.com/archive/');
+    await box.locator('input[type=text]').fill('fixture-user');
+    await box.locator('input[type=password]').fill('fixture-only');
+    await box.getByText('保存 WebDAV').click();
+    await expect(timing).toContainText('请刷新备份列表');
+  }finally{release();}
+  await expect(page.locator('#ih-backups [role=status]')).toHaveText('还没有备份');
+  await expect(timing).toContainText('请刷新备份列表');
+});
