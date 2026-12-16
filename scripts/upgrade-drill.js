@@ -35,6 +35,19 @@ async function drill(){
   execFileSync('sh',['scripts/start-linux.sh'],{env:{...process.env,INBOXHARBOR_REVISION:'unknown'},stdio:['ignore','ignore','inherit']});
   const initial=await operations.inspect();
   assert.equal(initial.revision,process.env.INBOXHARBOR_REVISION);
+  // Local disposable remote: exercise a fast-forward without any GitHub write.
+  const remote=fs.mkdtempSync(process.env.RUNNER_TEMP+'/ih-origin-');
+  git('clone','-q','--bare','.',remote);
+  git('remote','add','origin',remote);
+  git('-c','user.name=Drill','-c','user.email=ci@example.invalid','commit','-q','--allow-empty','-m','update fixture');
+  const newer=git('rev-parse','HEAD');
+  git('push','-q','origin','main');
+  git('switch','-q','-c','previous',initial.revision);
+  git('branch','-m','main','fixture-tip');
+  git('branch','-m','main');
+  execFileSync('sh',['scripts/update-linux.sh'],{stdio:['ignore','ignore','inherit']});
+  assert.equal((await operations.inspect()).revision,newer);
+  console.log('Source fast-forward and healthy update passed');
   compose('up','-d','--no-build','--wait','--wait-timeout','100');
   const old=await operations.inspect();
   for(const script of ['start-linux.sh','update-linux.sh']){
