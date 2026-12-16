@@ -2060,3 +2060,35 @@ test('mail language keeps query values, selection, original text and page naviga
   await expect(filter).toHaveValue(sender);
   await expect(page.locator('#ih-mail-categories .active')).toHaveText('通知 52');
 });
+
+test("authenticator key clears while a late verification is pending",async({page})=>{
+  await unlock(page);
+  await page.clock.install();
+  let release,received;
+  const pending=new Promise(resolve=>release=resolve);
+  const started=new Promise(resolve=>received=resolve);
+  await page.route("**/api/auth/totp",async route=>{
+    if(route.request().method()==="GET")return route.fulfill({json:{enabled:false}});
+    if(route.request().postDataJSON().action==="start")return route.fulfill({json:{secret:"EXPIRYFIXTURE"}});
+    received();
+    await pending;
+    await route.fulfill({status:400,json:{success:false,error:"expired"}});
+  });
+  await page.locator('.ih-nav [data-page="profile"]').click();
+  const panel=page.locator("#ih-totp");
+  await panel.getByText("查看双重验证状态").click();
+  await panel.getByLabel("双重验证当前密码").fill("fixture");
+  await panel.getByText("获取绑定密钥").click();
+  await expect(panel).toContainText("EXPIRYFIXTURE");
+  await panel.getByLabel("双重验证当前密码").fill("fixture");
+  await panel.getByLabel("验证器动态码").fill("123456");
+  await panel.getByText("确认启用双重验证").click();
+  await started;
+  try{
+    await page.clock.fastForward(300001);
+    await expect(panel).not.toContainText("EXPIRYFIXTURE");
+    await expect(panel).toContainText("正在等待验证结果");
+  }finally{release();}
+  await expect(panel).toContainText("绑定超时");
+  await expect(panel.getByText("查看双重验证状态")).toBeVisible();
+});
