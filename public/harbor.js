@@ -201,7 +201,7 @@
       }
       if (!r.ok) {
         if (r.status === 401 && (body.sessionChanged||!url.startsWith("/api/auth/"))) lock(!body.sessionChanged);
-        throw new Error([body.message || body.error?.label || "请求失败", body.error?.hint].filter(Boolean).join("："));
+        throw Object.assign(new Error([body.message || body.error?.label || "请求失败", body.error?.hint].filter(Boolean).join("：")),{responseCode:body.code});
       }
       return body;
     });
@@ -446,7 +446,7 @@
     box.innerHTML='<h2>加密备份</h2><p class="ih-muted">仅备份本站数据库。请异地保存下载文件，并单独保管原主密钥，丢失密钥无法恢复。手动备份不会自动清理。</p>'+
       '<div class="ih-org-bar"><button type="button" class="ih-button">立即备份</button><button type="button" class="ih-button ih-button-quiet">刷新备份列表</button></div>'+
       '<div class="ih-org-bar"><label>自动备份 <select><option value="0">关闭</option><option value="6">每 6 小时</option><option value="12">每 12 小时</option><option value="24">每天</option><option value="168">每周</option></select></label>'+
-      '<label>保留自动备份份数 <input type="number" min="1" max="30" style="width:6em"></label><button type="button" class="ih-button">保存备份计划</button></div>'+
+      '<label>保留自动备份份数 <input type="number" required min="1" max="30" style="width:6em"></label><button type="button" class="ih-button">保存备份计划</button></div>'+
       '<p class="ih-muted">开启后每分钟检查一次，到期执行。新自动备份校验成功后删除超出份数的旧自动备份。</p><p role="status"></p><div data-list></div>';
     const [create,refresh,save]=box.querySelectorAll("button"),interval=box.querySelector("select"),keep=box.querySelector("input"),
       status=box.querySelector("[role=status]"),list=box.querySelector("[data-list]");
@@ -561,13 +561,43 @@
       mailLabel(close.previousSibling,close.previousSibling.textContent,"Restore rolls back passwords, permissions, mail and settings. Sessions, invitations, shares, recovery codes, backup schedules and remote settings are cleared. Save a current backup separately, protect the original master key and test owner sign-in in isolation first.");
       report.hidden=false;report.scrollIntoView({block:"nearest"});
     }
-    let loaded=false,dirty=false;
+    let loaded=false,dirty=false,meta=null,currentPlan,conflict=false;
+    const reset=mailLabel(element("button","ih-button ih-button-quiet"),"恢复默认计划","Reset schedule");
+    const undo=mailLabel(element("button","ih-button ih-button-quiet"),"撤销计划更改","Undo schedule change");
+    const reload=mailLabel(element("button","ih-button ih-button-quiet"),"重新读取计划","Reload schedule");
+    for(const button of [reset,undo,reload])button.type="button";
+    save.after(reset,undo,reload);
+    const origin=element("p","ih-muted");
+    status.before(origin);
+    function acceptSchedule(data){
+      meta=data.policy;currentPlan=data.settings;
+      interval.value=String(currentPlan.intervalHours);keep.value=currentPlan.keep;
+      dirty=false;draft.hidden=true;conflict=false;
+      const when=meta?.updatedAt?" · "+new Date(meta.updatedAt).toLocaleString():"";
+      mailLabel(origin,(meta?.source==="default"?"系统默认":"站点已保存计划")+" · 版本 "+(meta?.revision??0)+when+"。默认关闭，保留 7 份。无需重启，下次调度检查生效。",
+        (meta?.source==="default"?"System defaults":"Saved site schedule")+" · Revision "+(meta?.revision??0)+when+". Defaults to off, keeping 7 copies. Applies on the next scheduler check without restart.");
+    }
+    function warnConflict(){
+      conflict=true;
+      mailLabel(origin,"计划已在其他页面更改。请先重新读取计划，再核对修改。","Schedule changed elsewhere. Reload the schedule and review your edits.");
+    }
     const draft=element("p","ih-muted");
     draft.hidden=true;
     mailLabel(draft,"备份计划尚未保存，当前仍按已保存的计划执行。","Unsaved backup schedule. The saved schedule is still in effect.");
     status.before(draft);
     interval.onchange=keep.oninput=()=>{dirty=true;draft.hidden=false;};
     async function run(action,id){
+      if(action==="reload"&&dirty&&!confirm(uiText("放弃未保存修改，读取最新备份计划？","Discard unsaved edits and reload the backup schedule?")))return;
+      if(["reset","undo","save"].includes(action)){
+        const target=action==="reset"?meta.defaults:action==="undo"?meta.previous:{intervalHours:Number(interval.value),keep:Number(keep.value)};
+        if(!target)return;
+        if(action==="save"&&!keep.checkValidity()){keep.reportValidity();return;}
+        if(action!=="save"||target.keep<currentPlan.keep||(!target.intervalHours&&currentPlan.intervalHours)){
+          const zh=target.intervalHours?"每 "+target.intervalHours+" 小时":"关闭自动备份";
+          if(!confirm(uiText((dirty&&action!=="save"?"将放弃未保存修改。":"")+"应用计划 · "+zh+"，保留 "+target.keep+" 份？撤销计划无法找回已轮换删除的文件。",
+            (dirty&&action!=="save"?"Unsaved edits will be discarded. ":"")+"Apply schedule · "+frequency[target.intervalHours]+", keep "+target.keep+"? Undo cannot restore files already removed by rotation.")))return;
+        }
+      }
       box.querySelectorAll("button,input,select").forEach(x=>x.disabled=true);
       report.hidden=true;
       mailLabel(status,"正在处理…","Working…");
@@ -581,8 +611,9 @@
         if(action==="upload"){
           await request(url+"/"+encodeURIComponent(id)+"/upload",{method:"POST",body:"{}"});
           message="WebDAV 上传并回读校验通过";messageEn="WebDAV upload and read-back verified";
-        }else if(action==="save"){
-          await request(url,{method:"PUT",body:JSON.stringify({intervalHours:Number(interval.value),keep:Number(keep.value)})});
+        }else if(["save","reset","undo"].includes(action)){
+          const result=await request(url,{method:"PUT",body:JSON.stringify({action,revision:meta?.revision??0,intervalHours:Number(interval.value),keep:Number(keep.value)})});
+          if(result.policy)acceptSchedule(result);
           dirty=false;draft.hidden=true;
           message="备份计划已保存";
           messageEn="Backup schedule saved";
@@ -602,11 +633,8 @@
         }
         if(requestedVersion===scheduleVersion)showSchedule(data.schedule);
         showFailures(data.failures);
-        if(!dirty){
-          interval.value=String(data.settings.intervalHours);
-          keep.value=data.settings.keep;
-          dirty=false;draft.hidden=true;
-        }
+        if(!dirty||action==="reload")acceptSchedule(data);
+        else if(meta?.revision!==data.policy?.revision)warnConflict();
 
         loaded=true;
         list.replaceChildren();
@@ -628,12 +656,17 @@
         mailLabel(status,message||(data.busy?"任务执行中，请稍后刷新":data.items.length?"共 "+data.items.length+" 份备份":"还没有备份"),messageEn||(data.busy?"Task running. Refresh later.":data.items.length?"Backups: "+data.items.length:"No backups yet"));
       }catch(error){
         mailLabel(status,error.message,error.message);
+        if(error.responseCode==="SCHEDULE_CHANGED"){warnConflict();mailLabel(status,"保存未完成，计划版本已变化。","Not saved. Schedule revision changed.");}
         if(["verify","preview","create","upload"].includes(action)){
           try{const version=scheduleVersion,data=await request(url);if(version===scheduleVersion)showSchedule(data.schedule);showFailures(data.failures);}catch{stale();}
         }
       }
-      finally{box.querySelectorAll("button,input,select").forEach(x=>x.disabled=false);save.disabled=!loaded;}
+      finally{box.querySelectorAll("button,input,select").forEach(x=>x.disabled=false);save.disabled=!loaded||conflict;
+        undo.disabled=conflict||!meta?.previous;
+        reset.disabled=conflict||!meta||currentPlan.intervalHours===0&&currentPlan.keep===7;
+      }
     }
+    reset.onclick=()=>run("reset");undo.onclick=()=>run("undo");reload.onclick=()=>run("reload");
     create.onclick=()=>run("create");refresh.onclick=()=>run("read");save.onclick=()=>run("save");
     run("read");
     return box;
