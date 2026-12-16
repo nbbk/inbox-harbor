@@ -157,6 +157,8 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
   const reset=await get();
   assert.deepEqual(reset.settings,{intervalHours:0,keep:7});
   assert.equal(reset.schedule.nextAt,null);
+  await put(2,'reset');
+  assert.deepEqual((await get()).policy,reset.policy);
   await put(1,'undo',{},409);
   await put(2,'undo');
   const restoredPlan=await get();
