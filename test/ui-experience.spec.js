@@ -2651,3 +2651,19 @@ test('Owner reviews public contact before undo and retains edits on conflict',as
   expect(prompt).toContain(original);
   await expect(panel.getByText('撤销运营信息修改',{exact:true})).toBeDisabled();
 });
+
+test('Owner retries initial operator settings read without submitting',async({page})=>{
+  const requests=[];
+  await page.route('**/api/v1/legal-settings',r=>{
+    requests.push(r.request().method());
+    return requests.length===1?r.fulfill({status:503,json:{message:'暂时无法读取'}}):r.continue();
+  });
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="admin"]').click();
+  const panel=page.locator('#ih-legal-settings'),email=panel.locator('input[type=email]');
+  await expect(panel).toContainText('暂时无法读取');
+  await expect(email).toBeDisabled();
+  await panel.getByText('重新读取运营信息',{exact:true}).click();
+  await expect(email).toBeEnabled();
+  expect(requests).toEqual(['GET','GET']);
+});
