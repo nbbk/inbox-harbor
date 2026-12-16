@@ -608,6 +608,18 @@ test("Owner disables CSV import and undoes without a restart",async({page})=>{
   await schedule.uncheck();
   await profiles.uncheck();
   await csv.uncheck();
+  const imap=page.locator('#ih-imap-settings'),push=page.locator('#ih-push-services');
+  const fields=[[imap.locator('textarea'),'example.org imap.example.org smtp.example.org'],[push.locator('[name=ntfy]'),'https://ntfy.example.org/team'],[push.locator('[name=gotify]'),'https://push.example.org']];
+  for(const [el,value] of fields)await el.fill(value);
+  const writes=[];
+  page.on('request',r=>{if(r.method()==='PUT'&&/\/(features|push-services|imap-servers)$/.test(r.url()))writes.push(r.url());});
+  for(const [lang,save] of [['English',/^Save/i],['简体中文',/^保存/]]){
+    await page.locator('.ih-head').getByText(lang,{exact:true}).click();
+    for(const box of [panel,imap,push])await expect(box.getByRole('button',{name:save})).toBeVisible();
+    for(const flag of [csv,profiles,schedule,lookup])await expect(flag).not.toBeChecked();
+    for(const [el,value] of fields)await expect(el).toHaveValue(value);
+    expect(writes).toEqual([]);
+  }
   page.once("dialog",d=>d.accept());
   await panel.getByText("保存功能开关").click();
   await expect(panel.getByRole("status")).toContainText("已保存");
@@ -2245,4 +2257,31 @@ test("saved backup schedule survives a failed list refresh without another write
   await box.getByText("Refresh backups",{exact:true}).click();
   await expect(box.locator("input[type=number]")).toHaveValue("10");
   expect(writes).toBe(1);
+});
+
+test('custom mail server edits survive a delayed save failure',async({page})=>{
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="admin"]').click();
+  const box=page.locator('#ih-imap-settings'),input=box.locator('textarea');
+  const draft='example.org imap.example.org smtp.example.org';
+  await input.fill(draft);
+  let release;
+  const pending=new Promise(resolve=>release=resolve),writes=[];
+  await page.route('**/api/v1/imap-servers',async route=>{
+    if(route.request().method()!=='PUT')return route.fallback();
+    writes.push(route.request().postDataJSON());
+    await pending;
+    await route.fulfill({status:503,json:{message:'fixture unavailable'}});
+  });
+  await box.getByRole('button').click();
+  try{
+    await expect(input).toBeDisabled();
+    await page.locator('.ih-head').getByText('English',{exact:true}).click();
+    await expect(box.getByRole('status')).toHaveText('Saving…');
+    await expect(input).toHaveValue(draft);
+  }finally{release();}
+  await expect(input).toBeEnabled();
+  await expect(input).toHaveValue(draft);
+  await expect(box.getByRole('button',{name:'Save servers'})).toBeEnabled();
+  expect(writes).toEqual([{rules:draft}]);
 });
