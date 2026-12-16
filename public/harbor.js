@@ -2245,6 +2245,7 @@
       text('[data-batch-state="'+id+'"]',en);
     text("#ih-mail-batch small","Changes stay on this site and do not sync to your provider.");
     text("#ih-mail-selected-count","0 selected");
+    text("#ih-mail-clear-selection","Clear selection");
     text("#ih-mail-summary","0 messages");
     text("#ih-mail-reader b","Select a message");
     text("#ih-mail-reader span","The message will appear here.");
@@ -2265,7 +2266,7 @@
         <label><span>收藏</span><select id="ih-mail-starred"><option value="">全部</option><option value="true">仅收藏</option><option value="false">未收藏</option></select></label>
         <button id="ih-mail-reset" class="ih-button ih-button-quiet" type="button">重置筛选</button>
       </div>
-      <div id="ih-state-undo" aria-live="polite"></div><div id="ih-trash-undo" aria-live="polite"></div><div class="ih-batch-toolbar" id="ih-mail-batch" aria-live="polite"><label><input id="ih-mail-select-page" type="checkbox"> 选择当前页</label><span id="ih-mail-selected-count">已选择 0 封</span><button data-batch-state="isRead:true" type="button" disabled>标记已读</button><button data-batch-state="isRead:false" type="button" disabled>标记未读</button><button data-batch-state="isStarred:true" type="button" disabled>收藏</button><button data-batch-state="isStarred:false" type="button" disabled>取消收藏</button><button data-batch-state="isPinned:true" type="button" disabled>批量置顶</button><button data-batch-state="isPinned:false" type="button" disabled>批量取消置顶</button><button type="button" id="ih-trash-selected" disabled>移入回收站</button><small>站内状态只影响本站，不会同步到邮箱服务商。</small></div>
+      <div id="ih-state-undo" aria-live="polite"></div><div id="ih-trash-undo" aria-live="polite"></div><div class="ih-batch-toolbar" id="ih-mail-batch" aria-live="polite"><label><input id="ih-mail-select-page" type="checkbox"> 选择当前页</label><span id="ih-mail-selected-count">已选择 0 封</span><button type="button" id="ih-mail-clear-selection" disabled>清空选择</button><button data-batch-state="isRead:true" type="button" disabled>标记已读</button><button data-batch-state="isRead:false" type="button" disabled>标记未读</button><button data-batch-state="isStarred:true" type="button" disabled>收藏</button><button data-batch-state="isStarred:false" type="button" disabled>取消收藏</button><button data-batch-state="isPinned:true" type="button" disabled>批量置顶</button><button data-batch-state="isPinned:false" type="button" disabled>批量取消置顶</button><button type="button" id="ih-trash-selected" disabled>移入回收站</button><small>站内状态只影响本站，不会同步到邮箱服务商。</small></div>
       <div class="ih-mail-workspace"><div class="ih-mail-list" id="ih-mail-list"></div><article class="ih-mail-reader" id="ih-mail-reader"><div class="ih-mail-empty"><b>选择一封邮件</b><span>正文会在这里清晰呈现。</span></div></article></div><div class="ih-mail-pager" id="ih-mail-pager"></div>`;
     const interval=s.querySelector("#ih-auto-refresh");
     interval.value=String(mailState.interval);
@@ -2304,8 +2305,9 @@
     s.querySelector("#ih-mail-date-to").onchange = (event) => { mailState.dateTo = event.target.value; writePreferences(); loadMailPage(1); };
     s.querySelector("#ih-mail-unread").onchange = (event) => { mailState.unread = event.target.value; loadMailPage(1); };
     s.querySelector("#ih-mail-starred").onchange = (event) => { mailState.starred = event.target.value; loadMailPage(1); };
-    s.querySelector("#ih-mail-select-page").onchange = (event) => { const ids = visibleMails().map(mail => mail.id); mailState.selectedIds = event.target.checked ? [...new Set([...mailState.selectedIds, ...ids])] : mailState.selectedIds.filter(id => !ids.includes(id)); renderMailCenter(); };
-    s.querySelectorAll("[data-batch-state]").forEach(button => button.onclick = () => { const [key,value]=button.dataset.batchState.split(":"); batchUpdateMailState({[key]:value==="true"}); });
+    s.querySelector("#ih-mail-clear-selection").onclick=()=>{mailState.selectedIds=[];renderMailCenter();};
+    s.querySelector("#ih-mail-select-page").onchange = (event) => { const ids = visibleMails().map(mail => mail.id); const next=event.target.checked ? [...new Set([...mailState.selectedIds, ...ids])] : mailState.selectedIds.filter(id => !ids.includes(id)); if(validBatchSize(next))mailState.selectedIds=next; renderMailCenter(); };
+    s.querySelectorAll("[data-batch-state]").forEach(button => button.onclick = () => { const [key,value]=button.dataset.batchState.split(":"); batchUpdateMailState({[key]:value==="true"},button.textContent); });
     s.querySelector("#ih-mail-reset").onclick = () => {
       mailState.category="全部"; mailState.account="全部"; mailState.query=""; mailState.sender=""; mailState.dateFrom=""; mailState.dateTo=""; mailState.unread=""; mailState.starred=""; mailState.page=1; mailState.selectedIds=[]; mailState.selectedId="";
       writePreferences();
@@ -2379,16 +2381,24 @@
       }
     };
   }
-  async function batchUpdateMailState(state) {
-    const ids = [...new Set(mailState.selectedIds)].filter(id => mailState.mails.some(mail => mail.id === id));
-    if (!ids.length || batchBusy) return;
-    mailState.revision=(mailState.revision||0)+1;
+  function validBatchSize(ids){
+    if(ids.length<=200)return true;
+    alert(uiText("最多选择 200 封，请分批操作。","Select up to 200 messages at a time."));return false;
+  }
+  function otherPageCount(ids){
+    const visible=new Set(visibleMails().map(m=>m.id));
+    return ids.filter(id=>!visible.has(id)).length;
+  }
+  async function batchUpdateMailState(state,action) {
+    const ids = [...new Set(mailState.selectedIds)];
+    if (!ids.length || batchBusy || !validBatchSize(ids)) return;
+    const other=otherPageCount(ids);
+    if(other&&!confirm(uiText("对 "+ids.length+" 封邮件执行“"+action+"”？其中 "+other+" 封在其他页。",action+" for "+ids.length+" messages, including "+other+" on other pages?")))return;
     batchBusy=true;
     const epoch=sessionEpoch;
-    const buttons = [...document.querySelectorAll("#ih-mail-batch [data-batch-state]")];
-    buttons.forEach(button => { button.disabled = true; });
+    renderBatchToolbar(mailState.mails);
     try {
-      const result = await request("/api/mails/batch-state", {method:"POST", body:JSON.stringify({ids,state})});
+      const result = await mailMutation("/api/mails/batch-state", {method:"POST", body:JSON.stringify({ids,state})});
       if(epoch!==sessionEpoch)return;
       offerStateUndo(result);
       const changed = new Map((result.mails || []).map(mail => [mail.id, mail]));
@@ -2401,11 +2411,15 @@
   function renderBatchToolbar(filtered) {
     const selected = new Set(mailState.selectedIds);
     const pageIds = filtered.map(mail => mail.id);
+    const other=otherPageCount([...selected]);
+    const clear=document.getElementById("ih-mail-clear-selection");
+    if(clear)clear.disabled=batchBusy||!selected.size;
+    document.querySelectorAll("#ih-mail-list .ih-mail-row-top input[type=checkbox]").forEach(c=>c.disabled=batchBusy);
     const select = document.getElementById("ih-mail-select-page");
-    if (select) { select.checked = pageIds.length > 0 && pageIds.every(id => selected.has(id)); select.indeterminate = pageIds.some(id => selected.has(id)) && !select.checked; }
+    if (select) { select.disabled=batchBusy||!pageIds.length;select.checked = pageIds.length > 0 && pageIds.every(id => selected.has(id)); select.indeterminate = pageIds.some(id => selected.has(id)) && !select.checked; }
     const trashButton=document.getElementById("ih-trash-selected");
     if(trashButton)trashButton.disabled=batchBusy||!selected.size;
-    const count = document.getElementById("ih-mail-selected-count"); if (count) mailLabel(count,`已选择 ${selected.size} 封`,selected.size+" selected");
+    const count = document.getElementById("ih-mail-selected-count"); if (count) mailLabel(count,`已选择 ${selected.size} 封`+(other?"（其他页 "+other+" 封）":""),selected.size+" selected"+(other?" ("+other+" on other pages)":""));
     document.querySelectorAll("#ih-mail-batch [data-batch-state]").forEach(button => { button.disabled = batchBusy || selected.size === 0; });
   }
 
@@ -2476,7 +2490,7 @@
       const top = element("span", "ih-mail-row-top");
       const check = document.createElement("input"); check.type="checkbox"; check.checked=mailState.selectedIds.includes(mail.id); check.setAttribute("aria-label", `选择邮件 ${mail.subject || mail.id}`);
       mailLabel(check,check.getAttribute("aria-label"),"Select message "+(mail.subject||mail.id),"aria-label");
-      check.onclick = event => { event.stopPropagation(); mailState.selectedIds = check.checked ? [...new Set([...mailState.selectedIds, mail.id])] : mailState.selectedIds.filter(id => id !== mail.id); renderBatchToolbar(filtered); }; top.append(check);
+      check.onclick = event => { event.stopPropagation(); if(check.checked&&!validBatchSize([...mailState.selectedIds,mail.id])){check.checked=false;return;} mailState.selectedIds = check.checked ? [...new Set([...mailState.selectedIds, mail.id])] : mailState.selectedIds.filter(id => id !== mail.id); renderBatchToolbar(filtered); }; top.append(check);
 
       top.append(
         element(
@@ -2523,8 +2537,8 @@
     const next = element("button", "ih-button ih-button-quiet", "下一页");
     previous.disabled = page <= 1;
     next.disabled = page >= totalPages;
-    previous.onclick = () => loadMailPage(page - 1);
-    next.onclick = () => loadMailPage(page + 1);
+    previous.onclick = () => loadMailPage(page - 1,"page");
+    next.onclick = () => loadMailPage(page + 1,"page");
     pager.append(previous, element("span", "", `第 ${page} / ${totalPages} 页 · 共 ${total} 封`), next);
     mailLabel(previous,"上一页","Previous");
     mailLabel(next,"下一页","Next");
@@ -2541,7 +2555,7 @@
     if(!keep){
       clearTimeout(mailState.searchTimer);
       mailState.searchTimer=null;
-      mailState.selectedIds=[];
+      if(mode!=="page")mailState.selectedIds=[];
       renderBatchToolbar(mailState.mails);
     }
     const sequence = ++mailRequestSequence;
@@ -2572,6 +2586,7 @@
       if (mailState.dateTo) params.set("dateTo", mailState.dateTo);
       if (mailState.category === "已发送") params.set("direction", "sent");
       else { params.set("direction", "received"); if (mailState.category !== "全部") params.set("category", mailState.category); }
+      const scope=new URLSearchParams(params);scope.delete("page");
       const result = await request(`/api/mails?${params}`,{signal:controller.signal});
       if(!current())return;
       if(!auto)refreshNotice("");
@@ -2592,7 +2607,9 @@
       const retained=pos&&next.some(m=>m.id===pos.id);
       const added=next.filter(m=>!mailState.mails.some(old=>old.id===m.id)).length;
       mailState.selectedId=retained?pos.id:"";
-      mailState.selectedIds=mailState.selectedIds.filter(id=>next.some(m=>m.id===id));
+      if(mailState.selectionScope!==scope.toString())mailState.selectedIds=[];
+      else if(mode!=="page")mailState.selectedIds=mailState.selectedIds.filter(id=>next.some(m=>m.id===id));
+      mailState.selectionScope=scope.toString();
       renderMailCenter(next);
       if(retained){
         document.getElementById("ih-mail-reader").scrollTop=pos.reader;
@@ -3093,12 +3110,17 @@
     return mailMutation(trashUrl+"/"+action,{method:"POST",body:JSON.stringify({ids,confirm:action==="purge"})});
   }
   async function moveToTrash(ids,single=false){
-    if(batchBusy||!ids.length||!confirm("将 "+ids.length+" 封邮件移至本站回收站？已有分享链接将失效，提醒将取消。仅删除 InboxHarbor 本地副本，不会删除 Gmail / Microsoft 等原邮箱中的邮件，也不会更改原邮箱标签。"))return;
+    if(batchBusy||!ids.length)return;
+    if(ids.length>100){alert(uiText("移入回收站每次最多 100 封，请分批处理。","Move up to 100 messages to trash at a time."));return;}
+    const other=otherPageCount(ids);
+    if(!confirm(uiText("将 "+ids.length+" 封邮件移至本站回收站？"+(other?"其中 "+other+" 封在其他页。":"")+"已有分享链接将失效，提醒将取消。仅删除 InboxHarbor 本地副本，不会删除 Gmail / Microsoft 等原邮箱中的邮件，也不会更改原邮箱标签。",
+      "Move "+ids.length+" messages to local trash? "+(other?other+" are on other pages. ":"")+"Share links will expire and reminders will be cancelled. Provider mail and labels are unchanged.")))return;
     const epoch=sessionEpoch;
     batchBusy=true;renderBatchToolbar(mailState.mails);
     try{
       if(single)await mailMutation("/api/mails/"+encodeURIComponent(ids[0]),{method:"DELETE"});
       else await trashAction("move",ids);
+      if(epoch!==sessionEpoch)return;
       mailState.selectedIds=[];
       const banner=document.getElementById("ih-trash-undo");
       if(!banner)return;
