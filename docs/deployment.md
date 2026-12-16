@@ -50,10 +50,83 @@ curl -fsS -o /dev/null http://127.0.0.1:5555/
 
 默认在卷内生成主密钥和管理口令。也可在**新建数据库前**通过受保护的 .env 配置 `INBOXHARBOR_MASTER_KEY`（64 个十六进制字符或 32 字节的 Base64）和 `INBOXHARBOR_ADMIN_TOKEN`。不要在已有数据库上直接更换密钥。立即按[恢复手册](recovery.md)独立保存原密钥。
 
-## 宝塔 / Nginx 反向代理
+## 用 GHCR 镜像部署（免本地构建）
 
-1. 创建域名站点并申请证书，HTTP 跳转 HTTPS。网站根目录不能指向项目、备份或数据目录。先限制访问来源，完成 Owner 初始化后再开放。
-2. 宝塔反代目标为 `http://127.0.0.1:5555`，发送域名设为原访问域名。使用 Nginx 时，在对应 HTTPS server 内配置下方规则。已有 location / 时编辑已有规则，避免重复。关闭代理缓存与缓冲，保持 SSE 提醒连接。
+正式发布后，镜像同时推到 GitHub Container Registry，三个标签指向同一镜像：
+
+| 标签 | 含义 | 适用 |
+|---|---|---|
+| `ghcr.io/nbbk/inbox-harbor:v<版本号>` | 该正式版（如 `v1.0.1`） | **推荐**：版本明确，可回退到指定版 |
+| `ghcr.io/nbbk/inbox-harbor:latest` | 最近一次正式发布 | 试用；生产不建议，升级时机不可控 |
+| `ghcr.io/nbbk/inbox-harbor:sha-<完整提交号>` | 构建提交 | 排查与对版 |
+| `ghcr.io/nbbk/inbox-harbor@sha256:<摘要>` | 不可变摘要 | 签名清单与后台受控升级固定使用这一形式 |
+
+`v<版本号>` 与 `latest` 是可变别名，方便手动部署；签名清单和后台在线升级仍按摘要（digest）拉取并验签，不受别名移动影响，口径不变。
+
+GHCR 方式不需要在服务器上构建，也不需要 npm，但仍需要本仓库的 `compose.yaml`（含卷名、端口与环境变量定义）。步骤：
+
+```sh
+git clone --branch main https://github.com/nbbk/inbox-harbor.git /opt/inbox-harbor
+cd /opt/inbox-harbor
+# .env 中除 PUBLIC_BASE_URL 外再写一行指定镜像（版本号换成实际正式版）：
+#   INBOXHARBOR_IMAGE=ghcr.io/nbbk/inbox-harbor:v1.0.1
+docker compose config --quiet
+docker compose pull
+docker compose up -d --no-build --wait
+docker compose ps
+curl -fsS -o /dev/null http://127.0.0.1:5555/
+```
+
+要点：
+
+- `INBOXHARBOR_IMAGE` 未设置时默认 `inboxharbor:local`，即下方本地构建方式；两种方式共用同一 `compose.yaml` 与同一数据卷，切换镜像来源不影响数据。
+- GHCR 方式务必带 `--no-build`，否则 Compose 会用本地源码重新构建并覆盖同名标签，拉到的就不是发布镜像。升级到新版时改 `.env` 里的版本号，再 `docker compose pull && docker compose up -d --no-build --wait`；回退改回旧版本号重复同样两步（数据库结构不兼容时先按[恢复手册](recovery.md)处理，不要直接降版启动）。
+- 首次拉取前确认该 GHCR 包为公开，或已用有 `read:packages` 权限的令牌 `docker login ghcr.io`。拉取失败先查包可见性与网络，不要改用来路不明的镜像源。
+- 用 `latest` 时，每次 `pull` 都可能换到新版本；生产环境请固定 `v<版本号>` 或摘要，并在升级前按[运维手册](operations.md#更新前检查)做备份。
+- 已启用后台受控升级（独立升级服务）的站点不要再手动改 `INBOXHARBOR_IMAGE` 混用两条升级路径，见[受控升级](operations.md#受控升级)。
+
+本地构建方式保留不变：不设 `INBOXHARBOR_IMAGE`，按上节 `sh scripts/start-linux.sh` 构建并启动；源码更新见[运维手册](operations.md#普通源码更新)。
+
+## 宝塔部署完整步骤
+
+宝塔只负责三件事：装 Docker 与 Nginx、管域名与证书、做反向代理。InboxHarbor 本体始终跑在 Docker 容器里，不要把项目文件放进宝塔网站根目录，也不要用宝塔的 PHP/静态站点方式直接托管项目目录。
+
+### 1. 准备服务器与域名
+
+1. 一台 Linux 服务器（建议 1 核 1 GiB 起，长期多邮箱适当加内存与磁盘），已装宝塔面板。安全组/防火墙只放行 80、443 与宝塔面板端口；应用端口 5555 不要对公网开放（Compose 默认只绑定 `127.0.0.1`）。
+2. 准备一个独立子域名（示例 `mail.example.com`，下文都用它占位，替换成自己的），在域名服务商处添加 A 记录指向服务器公网 IP；有 IPv6 且确认可用时再加 AAAA。等解析生效后再申请证书（可用宝塔终端 `ping mail.example.com` 或在线 DNS 查询核对）。
+3. 在宝塔「软件商店」安装 Docker 管理器与 Nginx；确认 Docker 与 Compose v2 可用（宝塔终端执行 `docker version`、`docker compose version`）。
+
+### 2. 拉代码并首次启动容器
+
+在宝塔终端（或 SSH）执行。目录选静态站点目录之外，如 `/opt/inbox-harbor`：
+
+```sh
+git clone --branch main https://github.com/nbbk/inbox-harbor.git /opt/inbox-harbor
+cd /opt/inbox-harbor
+(umask 077; set -C; printf '%s\n' 'PUBLIC_BASE_URL=https://mail.example.com' > .env)
+docker compose config --quiet
+sh scripts/start-linux.sh
+docker compose ps
+curl -fsS -o /dev/null http://127.0.0.1:5555/
+```
+
+- 不想在服务器构建时，改用上节 GHCR 镜像方式：`.env` 里加 `INBOXHARBOR_IMAGE=ghcr.io/nbbk/inbox-harbor:v<版本号>`，执行 `docker compose pull && docker compose up -d --no-build --wait`。
+- `start-linux.sh` 会构建镜像、等容器健康并在终端显示管理口令。用私人终端操作，不要录屏或把输出发到聊天/工单。管理口令之后也可在项目目录用 `docker compose exec -T inboxharbor npm run credentials` 查看配置状态（默认不打印口令原文）。
+- `PUBLIC_BASE_URL` 必须是最终对外 HTTPS 根地址（无路径、无尾部斜杠），首次登录会校验请求来源，域名定错要先改 `.env` 并重建容器再初始化 Owner。
+- 容器健康检查通过（`docker compose ps` 显示 healthy）且本机 `curl` 成功，再继续配宝塔反代；这一步失败先看 `docker compose logs --tail=100 inboxharbor`，不要清空数据卷重试。
+
+### 3. 宝塔建站、申请证书、强制 HTTPS
+
+1. 宝塔「网站 → 添加站点」：域名填 `mail.example.com`，根目录保持宝塔默认的空目录即可（它只用来放证书校验文件，不要指向 `/opt/inbox-harbor`、备份或数据目录），PHP 版本选「纯静态」。
+2. 进入该站点「SSL」页，选 Let's Encrypt（或宝塔免费证书），勾选域名申请证书。申请失败先查：DNS 是否已指到本机、80 端口是否被安全组/防火墙拦截、域名是否开了 CDN 代理导致校验落到别处。
+3. 证书部署成功后开启「强制 HTTPS」，让 HTTP 自动跳转 HTTPS。宝塔免费证书一般自动续期；在「SSL」页确认续期状态，临近到期未续上时手动续签并重新部署。自己有证书时在同一页粘贴证书与私钥部署，私钥不要发到聊天或工单。
+4. 证书到期或域名变更后，同步核对 `.env` 的 `PUBLIC_BASE_URL` 与 OAuth 回调地址（见[邮箱接入](oauth.md)），改完重建容器。
+
+### 4. 配置反向代理
+
+1. 站点「反向代理 → 添加反向代理」：代理名称任意（如 `inboxharbor`），目标 URL 填 `http://127.0.0.1:5555`，发送域名填 `$host`（即原访问域名）。
+2. 保存后打开该反代的「配置文件」，核对并补齐下面几项（已有 `location /` 时编辑已有规则，避免重复）：关闭代理缓存与缓冲（保证 SSE 实时提醒不断流）、透传真实 IP 与协议、读超时放宽。
 
 ```nginx
 location / {
@@ -69,8 +142,13 @@ location / {
 }
 ```
 
-3. 在面板测试配置并重载，或使用对应 Nginx 安装的 `nginx -t`，通过后重载。用无痕窗口访问实际 HTTPS 地址，确认首页、登录、隐私政策和服务条款都能打开。不要缓存用户接口、附件或分享链接。
-4. 限流按客户端 IP 计数。默认不信任转发头，应用看到的是反代地址，多人共用反代时会共用同一限流额度。确认应用端口 5555 只能经可信反代访问（默认 Compose 已把端口绑定回环地址）、且反代按上例设置 `X-Forwarded-For` 后，在项目 `.env` 中启用可信代理，再重建容器使配置生效（单纯 restart 不会读取新环境）：
+不用宝塔、直接用 Nginx 时，把同样规则放进对应域名的 HTTPS `server` 块，证书用 certbot 或服务商证书，`nginx -t` 通过后再 reload。
+
+3. 在宝塔面板保存并重载 Nginx（或终端 `nginx -t && nginx -s reload`，以实际安装路径为准）。不要给本站点开宝塔的「缓存」/CDN 回源缓存，用户接口、附件与分享链接都不能被缓存。
+
+### 5. 启用可信代理（TRUST_PROXY）并验收
+
+限流按客户端 IP 计数。默认不信任转发头，应用看到的是反代地址，多人共用反代时会共用同一限流额度。确认应用端口 5555 只能经可信反代访问（默认 Compose 已把端口绑定回环地址）、且反代按上例设置 `X-Forwarded-For` 后，在项目 `.env` 中启用可信代理，再重建容器使配置生效（单纯 restart 不会读取新环境）：
 
 ```sh
 printf '%s\n' 'TRUST_PROXY=true' >> .env
@@ -78,6 +156,10 @@ docker compose up -d --no-build --pull never --force-recreate --wait
 ```
 
 启用后应用信任一跳转发头，用真实客户端 IP 做限流。若应用端口可被绕过反代直接访问，不要启用：直连者可伪造 `X-Forwarded-For` 绕过限流，此时保持 `TRUST_PROXY` 为空。
+
+验收：用无痕窗口访问 `https://mail.example.com`，确认首页、登录、隐私政策和服务条款都能打开，地址栏证书无警告；HTTP 访问自动跳 HTTPS。完成下节 Owner 初始化后再把站点开放给成员；初始化前建议用宝塔「站点访问限制」或安全组先限制来源 IP。
+
+常见问题：502 多为容器没起来或反代目标端口写错，先本机 `curl http://127.0.0.1:5555/` 分段排查；登录提示来源不对多为 `PUBLIC_BASE_URL` 与实际域名不一致；证书申请失败多为 DNS/80 端口问题；实时提醒断流多为反代开了缓冲或读超时太短。更多场景见[运维手册应急处理](operations.md#应急处理多场景)。
 
 ## 初始化与验收
 

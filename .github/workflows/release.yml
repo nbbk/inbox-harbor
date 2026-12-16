@@ -73,12 +73,20 @@ jobs:
         id: image
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           image="ghcr.io/nbbk/inbox-harbor:sha-$GITHUB_SHA"
           echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io' EXIT
           docker push "$image"
+          # Convenience tags for manual GHCR deployment. The signed manifest
+          # and the in-panel updater still pin the immutable digest above;
+          # v<version>/latest are mutable aliases of this same image.
+          docker tag "$image" "ghcr.io/nbbk/inbox-harbor:v$VERSION"
+          docker tag "$image" "ghcr.io/nbbk/inbox-harbor:latest"
+          docker push "ghcr.io/nbbk/inbox-harbor:v$VERSION"
+          docker push "ghcr.io/nbbk/inbox-harbor:latest"
           ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$image")
           [[ "$ref" =~ ^ghcr.io/nbbk/inbox-harbor@sha256:[0-9a-f]{64}$ ]]
           echo "digest=${ref#*@}" >> "$GITHUB_OUTPUT"

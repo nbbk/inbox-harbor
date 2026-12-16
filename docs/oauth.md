@@ -59,6 +59,21 @@ PUBLIC_BASE_URL=https://mail.example.com
 ## IMAP 和 SMTP
 
 1. 在邮箱服务商的安全设置中启用允许的协议，申请专用凭据。Gmail 可从 [Google 账号安全](https://myaccount.google.com/security) 检查两步验证，再打开[应用专用密码](https://myaccount.google.com/apppasswords)。如果账号策略不允许，请使用 OAuth。不要提交日常登录密码。
-2. 在邮箱账户选择 IMAP，填写完整地址，检查自动匹配的服务器。自建服务先请 Owner 登记域名和服务器映射。仅收信可不开 SMTP。
+2. 在邮箱账户选择 IMAP，填写完整地址，检查自动匹配的服务器。预设含 Gmail、QQ、Foxmail、163、126、139、Yeah、188、新浪、Yahoo 等。企业/自建服务先请 Owner 登记域名和服务器映射（见下）。仅收信可不开 SMTP。
 3. 填写专用密码，按需启用 SMTP，先测试连接，再保存并同步。测试连接不会发送邮件。检查最近成功时间、列表筛选和异常提示。要验证发信，可向自己的测试地址发送无敏感内容的邮件。
 4. 授权可能被服务商撤销。失败时先检查账号安全事件、专用密码和服务商策略。移除本站连接后，另到服务商撤销不再使用的凭据。
+
+## 企业/自建邮箱：自定义端口、STARTTLS 与 IPv6
+
+Owner 在管理后台「自定义邮箱服务器」按行登记，成员添加该域名邮箱时自动套用，成员不能自行改端口或降级加密。语法：
+
+```text
+域名 imap主机[:端口][/tls|/starttls[6]] [smtp主机[:端口][/tls|/starttls[6]]]
+example.org imap.example.org:143/starttls smtp.example.org:587/starttls6
+```
+
+- 不写端口与模式时为隐式 TLS：IMAP 993、SMTP 465。`/tls` 显式表示隐式 TLS，可带自定义端口如 `imap.example.org:1993/tls`。
+- `/starttls` 为先明文连接再强制 STARTTLS 升级（默认 IMAP 143、SMTP 587），升级失败直接报错，不降级明文。不允许无 TLS 的明文连接。
+- 后缀 `6`（如 `/starttls6`、`/tls6`）表示双栈解析时优先 IPv6；服务器只有 IPv4 时不要加。连接仍校验 TLS 证书主机名，且只连公网地址（防 DNS rebinding），内网邮箱服务器不在支持范围。
+- 只写前两列表示仅收信。登记或修改后，已有成员账户按新规则校验，改错会影响现有用户；变更前先用测试邮箱验证收发。
+- 免费长期接入要点：优先 OAuth（Google 应用发布到 Production，避免 Testing 模式 7 天失效；Microsoft 用 `common` 端点）；IMAP 服务商用应用专用密码并开启 IMAP；授权失效时成员重新连接即可，不要把邮箱密码交给 Owner 代填。
