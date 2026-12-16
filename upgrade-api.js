@@ -34,8 +34,10 @@ function registerUpgrade(app,storage,auth,backups,wait,token,client=control){
   app.get(url,owner,async(req,res)=>{
     if(!enabled)return res.json({phase:'disabled'});
     try{
-      const {phase,at}=await client();
-      res.json({phase:running?'preparing':phase,at,ready:!running&&allowed(phase)});
+      const {phase,at,reason}=await client();
+      if(!['idle','checking','pulling','verifying','switching','rollback','failed','complete','reverted','emergency'].includes(phase))return res.json({phase:'offline'});
+      const failure=!running&&phase==='failed'&&['request','instance','release','image','backup','changed','interrupted'].includes(reason)?reason:undefined;
+      res.json({phase:running?'preparing':phase,at:Number.isSafeInteger(at)&&at>0&&at<=8640000000000000?at:undefined,failure,ready:!running&&allowed(phase)});
     }catch{res.json({phase:'offline'});}
   });
   app.post(url,owner,async(req,res)=>{

@@ -971,32 +971,59 @@
     }
     const phases={disabled:"未启用独立升级服务",idle:"升级服务就绪",offline:"升级服务暂不可用",preparing:"正在预检并创建备份",checking:"正在独立验签",pulling:"正在拉取镜像",verifying:"正在复核备份",switching:"正在切换并检查健康状态",rollback:"正在回滚镜像",failed:"升级前检查或准备失败，未切换镜像",complete:"升级完成，请刷新页面",reverted:"新版本未通过检查，已回滚旧镜像",emergency:"回滚未确认，请联系运维人员检查宿主机"};
     const phasesEn={disabled:"Standalone updater disabled",idle:"Updater ready",offline:"Updater unavailable",preparing:"Running preflight and creating a backup",checking:"Verifying signature independently",pulling:"Pulling image",verifying:"Rechecking backup",switching:"Switching image and checking health",rollback:"Rolling back image",failed:"Preflight or preparation failed. Image unchanged.",complete:"Upgrade complete. Refresh this page.",reverted:"New version failed checks. Previous image restored.",emergency:"Rollback unconfirmed. Ask the operator to check the host."};
+    let statusSequence=0,misses=0;
+    const advice={
+      request:["请重新检查版本，确认应用和升级服务配套。","Check for updates again and verify the updater version."],
+      instance:["请运行升级预检，核对当前容器、数据卷和数据库版本。","Run preflight and check the active container, volume and schema."],
+      release:["请重新检查正式版本、签名公钥、目标摘要和兼容性。","Recheck the release, signing key, target digest and compatibility."],
+      image:["镜像准备失败。请检查磁盘空间、镜像仓库连接和拉取权限。","Image preparation failed. Check disk space, registry access and pull permissions."],
+      backup:["备份复核失败。请在加密备份中校验本次手动备份，并核对原主密钥。","Backup verification failed. Validate the manual backup and check the original master key."],
+      changed:["切换前实例复查失败。请确认没有其他部署操作，再重新检查版本。","Instance recheck failed. Rule out concurrent deployments and check the release again."],
+      interrupted:["升级服务在切换前中断。请检查服务状态并重新预检。","Updater interrupted before switching. Check its status and rerun preflight."]
+    };
     async function readUpgrade(){
+      if(submitting||!upgrade.isConnected)return;
       clearTimeout(poll);
-      let repeat=false;
-      try{
-        const data=await request("/api/v1/system/upgrade");
-        ready=!!data.ready;
-        mailLabel(progress,(phases[data.phase]||"状态未知")+(data.at?" · "+new Date(data.at).toLocaleString():""),(phasesEn[data.phase]||"Unknown status")+(data.at?" · "+new Date(data.at).toLocaleString():""));
-        repeat=["preparing","checking","pulling","verifying","switching","rollback"].includes(data.phase);
-      }catch{ready=false;mailLabel(progress,"暂时无法连接，稍后刷新升级状态","Connection unavailable. Refresh upgrade status later.");repeat=true;}
+      const seq=++statusSequence;
+      let data;
+      try{data=await request("/api/v1/system/upgrade",{signal:AbortSignal.timeout(10000)});}
+      catch{data={phase:"offline"};}
+      if(seq!==statusSequence||!upgrade.isConnected)return;
+      const phase=data.phase;
+      ready=!!data.ready&&["idle","complete","failed","reverted"].includes(phase);
+      const active=["preparing","checking","pulling","verifying","switching","rollback"].includes(phase);
+      const offline=phase==="offline";
+      misses=offline?misses+1:0;
+      const retry=offline&&misses<=3;
+      const delay=retry?5*2**(misses-1):5;
+      let tip=["",""];
+      if(phase==="failed"&&Object.hasOwn(advice,data.failure))tip=advice[data.failure];
+      if(phase==="emergency")tip=["停止重复升级，保留原卷、备份和回滚镜像。","Stop retrying. Preserve the original volume, backup and rollback image."];
+      if(offline)tip=retry?["状态未确认，"+delay+" 秒后重新查询。","Status unconfirmed. Retrying in "+delay+" seconds."]:["状态未确认，请稍后手动刷新升级状态。","Status unconfirmed. Refresh upgrade status manually later."];
+      const time=data.at?" · "+new Date(data.at).toLocaleString():"";
+      mailLabel(progress,[phases[phase]||"状态未知",tip[0]].filter(Boolean).join(" · ")+time,
+        [phasesEn[phase]||"Unknown status",tip[1]].filter(Boolean).join(" · ")+time);
       controls();
-      if(repeat&&upgrade.isConnected)poll=setTimeout(readUpgrade,5000);
+      if(active||retry)poll=setTimeout(readUpgrade,delay*1000);
     }
-    refresh.onclick=readUpgrade;
+    refresh.onclick=()=>{misses=0;readUpgrade();};
     install.onclick=async()=>{
       if(!password.value||!target||!ready||submitting)return;
       if(!confirm(uiText("将创建加密备份并切换至 "+target.tag+"。服务会短暂中断，失败时仅回退镜像。已单独保管主密钥？","Create an encrypted backup and switch to "+target.tag+"? Expect a brief interruption. Failure rolls back only the image. Have you stored the master key separately?")))return;
       const body=JSON.stringify({digest:target.digest,password:password.value});
+      clearTimeout(poll);++statusSequence;misses=0;refresh.disabled=true;
       password.value="";submitting=true;controls();
       mailLabel(progress,"正在二次验证、检查版本并创建备份…","Verifying credentials, checking the release and creating a backup…");
       try{
-        await request("/api/v1/system/upgrade",{method:"POST",body});
-        target=null;mailLabel(progress,"已提交升级请求","Upgrade request submitted");poll=setTimeout(readUpgrade,1500);
-      }catch(error){mailLabel(progress,error.message,error.message);}
-      finally{submitting=false;controls();}
+        await request("/api/v1/system/upgrade",{method:"POST",body,signal:AbortSignal.timeout(120000)});
+        target=null;ready=false;mailLabel(progress,"已提交升级请求","Upgrade request submitted");poll=setTimeout(readUpgrade,1500);
+      }catch(error){
+        target=null;ready=false;
+        mailLabel(progress,error.message+" · 请先刷新升级状态，再重新检查版本。","Request unsuccessful or unconfirmed. Refresh upgrade status before checking releases again.");
+      }
+      finally{refresh.disabled=false;submitting=false;controls();}
     };
-    controls();readUpgrade();
+    controls();setTimeout(readUpgrade,0);
     async function loadRelease(){
       target=null;password.value="";controls();
       release.replaceChildren(mailLabel(element("p","ih-muted"),"正在查询正式版本…","Checking releases…"));
