@@ -8,12 +8,15 @@ const before = 'before@example.invalid';
 const after = 'after@example.invalid';
 
 async function request(base, path, cookie, body, status = 200) {
-  const headers = {origin: base, 'content-type': 'application/json'};
+  // Synchronous Docker operations can leave stale pooled sockets across recreations.
+  const headers = {connection:'close', origin: base, 'content-type': 'application/json'};
   if (cookie) headers.cookie = cookie;
   if (path === '/auth/bootstrap') headers.authorization = 'Bearer ' + process.env.INBOXHARBOR_ADMIN_TOKEN;
   const response = await fetch(base + '/api' + path, {
     headers, method: body ? 'POST' : 'GET', body: JSON.stringify(body),
     redirect: 'error', signal: AbortSignal.timeout(10000)
+  }).catch(error => {
+    throw new Error(path + ' transport failure: ' + (error.cause?.code || error.name));
   });
   assert.equal(response.status, status, path + ' HTTP ' + response.status);
   return response;
