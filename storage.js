@@ -142,6 +142,10 @@ class Storage {
       if (key.length !== 32) throw new Error(`主密钥文件无效：${this.keyPath}`);
       return key;
     }
+    if (fs.lstatSync(this.dbPath, {throwIfNoEntry:false})) {
+      throw Object.assign(new Error('已有数据库缺少原主密钥，请恢复原 inboxharbor.key 或配置原 INBOXHARBOR_MASTER_KEY，已停止启动。'),
+        {code:'MASTER_KEY_MISSING'});
+    }
     const key = crypto.randomBytes(32);
     fs.writeFileSync(this.keyPath, key, { mode: 0o600, flag: 'wx' });
     return key;
