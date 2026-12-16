@@ -85,6 +85,10 @@ test.describe("mail experience", () => {
     await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async value=>{window.copiedCode=value;}}}));
     await page.getByRole("button",{name:"复制验证码"}).click();
     expect(await page.evaluate(()=>window.copiedCode)).toBe("123456");
+    await page.locator(".ih-head").getByText("English",{exact:true}).click();
+    await expect(page.locator(".ih-code-box-prominent button")).toHaveText("Copy code");
+    await page.locator(".ih-head").getByText("简体中文",{exact:true}).click();
+    await expect(page.locator(".ih-code-box-prominent button")).toHaveText("复制验证码");
     await page.screenshot({path:testInfo.outputPath("mail-experience-desktop.png"),fullPage:false});
     await page.getByRole("button", { name: "通知渠道" }).first().click();
     await expect(page.locator("#ih-delivery-history")).toContainText("网络异常");
@@ -1849,4 +1853,39 @@ test('bulk pin undo restores mixed original states',async({page})=>{
   await page.getByRole('button',{name:'撤销批量操作',exact:true}).click();
   await expect(pinned).toHaveCount(1);
   expect(mails.map(m=>m.isPinned)).toEqual([true,false,false]);
+});
+
+test('mail language keeps query values, selection, original text and page navigation',async({page})=>{
+  await unlock(page);await mockMailExperience(page);
+  const sender='alerts@example.com';
+  const mails=['第一封','第二封'].map(subject=>({id:subject,subject,sender,account:'a@example.com',content:'邮箱账户',direction:'received',isRead:true,category:'通知'}));
+  await page.route('**/api/mails?*',r=>{
+    const params=new URL(r.request().url()).searchParams;
+    return r.fulfill({json:{mails,pagination:{page:Number(params.get('page')),pageSize:50,total:52,totalPages:2},facets:{全部:52,通知:52}}});
+  });
+  const filter=page.locator('#ih-mail-sender');
+  await filter.fill(sender);
+  await expect(page.locator('#ih-mail-pager')).toContainText('52');
+  await page.locator('#ih-mail-list').getByText('第二封',{exact:true}).click();
+  await page.getByLabel('选择邮件 第二封',{exact:true}).check();
+  const language=name=>page.locator('.ih-head').getByRole('button',{name,exact:true}).click();
+  await language('English');
+  await expect(page.getByLabel('Select message 第二封',{exact:true})).toBeChecked();
+  await expect(page.locator('#ih-mail-selected-count')).toHaveText('1 selected');
+  await expect(page.locator('#ih-mail-reader h2')).toHaveText('第二封');
+  await expect(page.locator('#ih-mail-reader .ih-mail-body')).toHaveText('邮箱账户');
+  await expect(page.locator('#ih-mail-reader .ih-reader-actions select')).toHaveValue('通知');
+  await expect(filter).toHaveValue(sender);
+  await expect(page.locator('#ih-mail-account')).toHaveValue('全部');
+  await expect(page.locator('#ih-mail-reset')).toHaveText('Reset filters');
+  const request=page.waitForRequest(r=>new URL(r.url()).searchParams.get('category')==='通知');
+  await page.locator('#ih-mail-categories').getByText('Notifications 52').click();
+  expect(new URL((await request).url()).searchParams.get('sender')).toBe(sender);
+  await expect(page.locator('#ih-mail-categories .active')).toHaveText('Notifications 52');
+  await page.locator('#ih-mail-pager').getByText('Next').click();
+  await expect(page.locator('#ih-mail-pager')).toContainText('Page 2 of 2');
+  await language('简体中文');
+  await expect(page.locator('#ih-mail-pager')).toContainText('第 2 / 2 页');
+  await expect(filter).toHaveValue(sender);
+  await expect(page.locator('#ih-mail-categories .active')).toHaveText('通知 52');
 });
