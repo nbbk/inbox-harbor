@@ -1231,6 +1231,14 @@
       <p role="status" class="ih-muted"></p><div id="ih-code-list"></div>`;
     const list=page.querySelector("#ih-code-list"),status=page.querySelector("[role=status]"),select=page.querySelector("select");
     const search=page.querySelector("[type=search]"),expired=page.querySelector("[type=checkbox]"),refresh=page.querySelector("button");
+    const intro=page.querySelector(".ih-section-copy");
+    mailLabel(page.querySelector("h1"),"验证码中心","Verification codes");
+    mailLabel(intro,intro.textContent,"Up to 100 results from the last 500 archived messages. Sender domains are estimates of origin. Check the original message.");
+    mailLabel(refresh,"刷新记录","Refresh");
+    mailLabel(select,"按邮箱筛选验证码","Filter codes by mailbox","aria-label");
+    mailLabel(select.options[0],"全部邮箱","All mailboxes");
+    for(const attr of ["placeholder","aria-label"])mailLabel(search,"搜索平台或邮箱","Search service or mailbox",attr);
+    mailLabel(expired.parentElement," 包含已过期"," Include expired","last");
     let items=[],generation=0,timer,tick,source,loaded="",visible=false,loading=false;
     const dead=item=>!!item.expiresAt&&Date.parse(item.expiresAt)<=Date.now();
     const copied=new Set();
@@ -1242,55 +1250,67 @@
     async function original(item){
       const dialog=element("dialog","ih-dialog");
       source=dialog;
-      const box=element("section","ih-dialog-card"),close=element("button","ih-button ih-button-quiet","关闭原文");
+      const box=element("section","ih-dialog-card"),close=element("button","ih-button ih-button-quiet",uiText("关闭原文","Close message"));
       close.onclick=()=>dialog.close();
       dialog.onclose=()=>{dialog.remove();if(source===dialog)source=null;};
-      const body=element("div","ih-code-body","正在读取原文…");
+      const body=element("div","ih-code-body",uiText("正在读取原文…","Loading message…"));
       box.append(close,body);dialog.append(box);page.append(dialog);dialog.showModal();
       try{
         const data=await request("/api/v1/codes/"+encodeURIComponent(item.id)+"/source");
         if(!dialog.isConnected)return;
-        body.replaceChildren(element("h2","",data.subject||"无主题"),element("p","",data.sender||""));
+        body.replaceChildren(element("h2","",data.subject||uiText("无主题","No subject")),element("p","",data.sender||""));
         for(const raw of data.links||[]){
           const url=new URL(raw);
           if(url.protocol!=="https:"||url.username||url.password)continue;
-          const link=element("a","","打开验证链接 · "+url.host+" ↗");
+          const link=element("a","",uiText("打开验证链接 · ","Open verification link · ")+url.host+" ↗");
           link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";
-          link.onclick=e=>{if(!confirm("将离开本站并访问 "+url.origin+"。仅在你刚刚发起操作并确认域名时继续。"))e.preventDefault();};
+          link.onclick=e=>{if(!confirm(uiText("将离开本站并访问 ","You are leaving this site to visit ")+url.origin+uiText("。仅在你刚刚发起操作并确认域名时继续。",". Continue only if you initiated the request and recognize the domain.")))e.preventDefault();};
           body.append(link,element("br",""));
         }
-        body.append(element("p","",data.content||"无正文"));
-      }catch{body.textContent="原文不可用，邮件可能已移除。";}
+        body.append(element("p","",data.content||uiText("无正文","No message body")));
+      }catch{body.textContent=uiText("原文不可用，邮件可能已移除。","Message unavailable. It may have been removed.");}
     }
     function draw(){
       const q=search.value.trim().toLowerCase();
       const rows=items.filter(item=>(expired.checked||!dead(item))&&[item.account,item.platform].some(v=>String(v).toLowerCase().includes(q)));
       list.replaceChildren();
-      status.textContent=rows.length+" 条 · "+loaded+" 更新 · 每 30 秒刷新归档";
+      mailLabel(status,rows.length+" 条 · "+loaded+" 更新 · 每 30 秒刷新归档",rows.length+" results · Updated "+loaded+" · Refreshes every 30 seconds");
       if(!rows.length)list.append(element("p","ih-card","暂无符合条件的验证码或验证链接。可切换邮箱或查看过期记录。"));
+      if(!rows.length)mailLabel(list.firstChild,list.firstChild.textContent,"No matching codes or verification links. Choose another mailbox or include expired codes.");
       for(const item of rows){
         const card=element("article","ih-card ih-code-card");
         const head=element("div","ih-code-line");
         head.append(element("strong","",item.platform),element("time","ih-muted",new Date(item.receivedAt).toLocaleString()));
         if(item.custom)head.append(element("span","ih-muted","个人规则"));
+        if(item.custom)mailLabel(head.lastChild,"个人规则","Personal rule");
         card.append(head,element("div","ih-muted",item.account));
         if(item.code){
           const row=element("div","ih-code-line"),value=element("strong","ih-code-number","••••••");
           const reveal=element("button","ih-button ih-button-quiet","显示"),copy=element("button","ih-button",copied.has(item.id)?"再次复制":"复制");
           let shown=false;
-          reveal.onclick=()=>{shown=!shown;value.textContent=shown?item.code:"••••••";reveal.textContent=shown?"隐藏":"显示";};
+          const caption=()=>mailLabel(copy,copied.has(item.id)?"再次复制":"复制",copied.has(item.id)?"Copy again":"Copy");
+          caption();mailLabel(reveal,"显示","Show");
+          reveal.onclick=()=>{shown=!shown;value.textContent=shown?item.code:"••••••";mailLabel(reveal,shown?"隐藏":"显示",shown?"Hide":"Show");};
           copy.disabled=dead(item);
           copy.onclick=async()=>{
             if(dead(item))return draw();
-            if(await copyText(item.code,copy))copied.add(item.id);
+            copy.disabled=true;
+            const ok=await copyText(item.code,copy,false);
+            if(!copy.isConnected)return;
+            if(ok)copied.add(item.id);
+            mailLabel(copy,ok?"已复制":"请手动复制",ok?"Copied":"Copy manually");
+            setTimeout(()=>{if(copy.isConnected){caption();copy.disabled=dead(item);}},1500);
           };
           row.append(value,reveal,copy);card.append(row);
           const note=element("div","ih-muted",dead(item)?"预计已过期":item.expiresAt?"预计到期 "+new Date(item.expiresAt).toLocaleString():"邮件未明确有效时长");
+          mailLabel(note,note.textContent,dead(item)?"Likely expired":item.expiresAt?"Estimated expiry "+new Date(item.expiresAt).toLocaleString():"No explicit validity period");
           if(item.expiresAt&&!dead(item))note.dataset.until=item.expiresAt;
           card.append(note);
         }
         if(item.domains?.length)card.append(element("div","ih-muted","链接域名 · "+item.domains.join("、")));
+        if(item.domains?.length)mailLabel(card.lastChild,card.lastChild.textContent,"Link domains · "+item.domains.join(", "));
         const open=element("button","ih-button ih-button-quiet","查看原文");
+        mailLabel(open,"查看原文","View message");
         open.onclick=()=>original(item);card.append(open);list.append(card);
       }
     }
@@ -1301,54 +1321,57 @@
         const result=await request("/api/v1/codes"+(select.value?"?accountId="+encodeURIComponent(select.value):""));
         if(!visible||seq!==generation)return;
         const chosen=select.value;
-        select.replaceChildren(new Option("全部邮箱",""));
+        select.replaceChildren(mailLabel(new Option("全部邮箱",""),"全部邮箱","All mailboxes"));
         for(const a of result.accounts)select.add(new Option(a.address,a.id));
         select.value=chosen;
         items=result.items;loaded=new Date().toLocaleTimeString();draw();
       }catch{
         if(seq!==generation)return;
-        items=[];list.replaceChildren();status.textContent="读取失败，请切换邮箱或重试。";
+        items=[];list.replaceChildren();mailLabel(status,"读取失败，请切换邮箱或重试。","Load failed. Change mailbox or try again.");
       }finally{if(seq===generation){loading=false;refresh.disabled=false;}}
     }
     function start(){
       stop();
       if(document.hidden)return;
-      visible=true;status.textContent="正在读取验证码…";fetchCodes();
+      visible=true;mailLabel(status,"正在读取验证码…","Loading codes…");fetchCodes();
       timer=setInterval(()=>{if(!source&&!loading)fetchCodes();},30000);
       tick=setInterval(()=>{
         for(const n of list.querySelectorAll("[data-until]")){
           const left=Math.ceil((Date.parse(n.dataset.until)-Date.now())/1000);
           if(left<=0){draw();break;}
-          n.textContent="预计剩余 "+Math.floor(left/60)+" 分 "+left%60+" 秒";
+          mailLabel(n,"预计剩余 "+Math.floor(left/60)+" 分 "+left%60+" 秒","Estimated time left: "+Math.floor(left/60)+"m "+left%60+"s");
         }
       },1000);
     }
     select.onchange=start;refresh.onclick=start;search.oninput=expired.onchange=()=>{if(visible)draw();};
     const edit=element("button","ih-button ih-button-quiet","识别规则");
-    page.querySelector(".ih-code-tools").append(edit);
+    mailLabel(edit,"识别规则","Recognition rules");page.querySelector(".ih-code-tools").append(edit);
     edit.onclick=async()=>{
       const path="/api/v1/code-rules";
       const dialog=element("dialog","ih-dialog"),form=element("form","ih-dialog-card");
       form.innerHTML='<div class="ih-dialog-head"><h2>个人识别规则</h2><button type="button" class="ih-dialog-close" aria-label="关闭规则">×</button></div>';
+      form.querySelector("h2").textContent=uiText("个人识别规则","Personal recognition rules");
+      form.querySelector("button").setAttribute("aria-label",uiText("关闭规则","Close rules"));
       form.querySelector("button").onclick=()=>dialog.close();
-      const rows=element("div"),add=element("button","ih-button ih-button-quiet","添加规则");
-      const info=element("p","ih-muted","正在读取…"),save=element("button","ih-button","保存规则");
+      const rows=element("div"),add=element("button","ih-button ih-button-quiet",uiText("添加规则","Add rule"));
+      const info=element("p","ih-muted",uiText("正在读取…","Loading…")),save=element("button","ih-button",uiText("保存规则","Save rules"));
       info.setAttribute("role","status");
       add.type="button";save.disabled=add.disabled=true;
       form.append(element("p","ih-muted","仅用于我的验证码中心，保存后重新识别近期邮件。按顺序优先匹配完整发件域名和区分大小写的关键词，未命中仍用内置规则。例如「取件号：A12B45」填取件号和 6。仅支持含数字的连续英数字。发件域名不能证明身份。"),rows,add,info,save);
+      if(english)form.querySelector("p").textContent="Rules apply only to your code center. Saving rescans recent messages. Rules match the exact sender domain and a case-sensitive keyword in order, then fall back to built-in detection. For Pickup ID: A12B45, enter Pickup ID and 6. Codes must be alphanumeric and include a digit. A domain does not verify sender identity.";
       function appendRule(rule={}){
         const row=element("div","ih-card");
         row.style.cssText="display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin-bottom:10px";
         for(const [name,label,hint] of [["domain","发件域名","alerts.example.org"],["keyword","关键词","取件号"],["length","码长","6"]]){
-          const wrap=element("label","ih-field-label",label),input=element("input");
+          const wrap=element("label","ih-field-label",uiText(label,{domain:"Sender domain",keyword:"Keyword",length:"Code length"}[name])),input=element("input");
           wrap.style.cssText="flex:1 1 "+(name==="length"?"72px":"150px")+";min-width:0";
-          input.name=name;input.required=true;input.placeholder=hint;input.autocomplete="off";
+          input.name=name;input.required=true;input.placeholder=uiText(hint,name==="keyword"?"Pickup ID":hint);input.autocomplete="off";
           if(name==="length"){input.type="number";input.min=4;input.max=10;}
           else input.maxLength=name==="domain"?253:40;
           input.value=rule[name]??(name==="length"?6:"");
           wrap.append(input);row.append(wrap);
         }
-        const remove=element("button","ih-button ih-button-quiet","移除");
+        const remove=element("button","ih-button ih-button-quiet",uiText("移除","Remove"));
         remove.type="button";remove.onclick=()=>{row.remove();add.disabled=false;};
         row.append(remove);rows.append(row);add.disabled=rows.children.length>=20;
       }
@@ -1359,7 +1382,7 @@
         if(!dialog.isConnected)return;
         save.disabled=add.disabled=false;
         if(data.rules.length)data.rules.forEach(appendRule);else appendRule();
-        info.textContent="最多 20 条。移除全部后保存可恢复内置识别。";
+        info.textContent=uiText("最多 20 条。移除全部后保存可恢复内置识别。","Up to 20 rules. Remove all rules and save to restore built-in detection.");
         form.onsubmit=async event=>{
           event.preventDefault();
           if(save.disabled)return;
@@ -1607,6 +1630,13 @@
     const refresh = element("button","ih-button ih-button-quiet","刷新统计");
     controls.append(refresh,reminderButton(),element("span","ih-muted","显示模块"));
     panel.append(element("h1","","我的工作台"),element("p","ih-muted","仅统计当前用户在本站保存的数据，不受邮件中心筛选影响。"),controls,warning,status,cards,actions);
+    const titles={"邮件统计":"Mail statistics","账户与同步":"Accounts and sync","快捷操作":"Quick actions",
+      "本地邮件":"Archived messages","含验证码的邮件（含历史）":"Messages with codes (all time)","失败的通知记录":"Failed notifications",
+      "活跃账户 / 全部":"Active / total accounts","失效账户":"Invalid accounts","同步失败账户":"Accounts with sync errors","最近成功同步":"Last successful sync"};
+    mailLabel(refresh,"刷新统计","Refresh statistics");
+    mailLabel(controls.lastChild,"显示模块","Show modules");
+    mailLabel(panel.firstChild,"我的工作台","My dashboard");
+    mailLabel(panel.children[1],panel.children[1].textContent,"Your data on this site, independent of mail center filters.");
     const modules = {};
     for (const [id,title] of [["mail","邮件统计"],["health","账户与同步"],["actions","快捷操作"]]) {
       const box = id === "actions" ? actions : element("article","ih-board-card");
@@ -1620,29 +1650,34 @@
       toggle.onchange = () => {
         box.hidden = !toggle.checked;
         prefs[id] = toggle.checked;
-        try { localStorage.setItem(key,JSON.stringify(prefs)); warning.textContent = ""; }
-        catch { warning.textContent = "浏览器无法保存偏好，本次切换仅在当前页面有效。"; }
+        try { localStorage.setItem(key,JSON.stringify(prefs)); mailLabel(warning,"",""); }
+        catch { mailLabel(warning,"浏览器无法保存偏好，本次切换仅在当前页面有效。","Preferences could not be saved. Changes apply only on this page."); }
       };
       label.append(toggle,title);
+      mailLabel(label,title,titles[title],"last");
       controls.append(label);
     }
     for (const [target,title] of [["overview","返回邮件中心"],["codes","查看验证码"],["accounts","管理邮箱"],["notifications","检查通知"]]) {
       const button = element("button",target === "overview" ? "ih-button" : "ih-button ih-button-quiet",title);
       button.onclick = () => show(target);
+      mailLabel(button,title,{overview:"Back to mail",codes:"View codes",accounts:"Manage mailboxes",notifications:"Check notifications"}[target]);
       actions.append(button);
     }
     function fill(box,title,rows) {
       box.replaceChildren(element("h2","",title));
+      mailLabel(box.firstChild,title,titles[title]);
       for (const [name,value] of rows) {
         const line = element("div","ih-board-stat");
         line.append(element("span","ih-muted",name),element("strong","",String(value)));
+        mailLabel(line.firstChild,name,titles[name]);
+        if(value==="暂无记录")mailLabel(line.lastChild,value,"No activity yet");
         box.append(line);
       }
     }
     async function update() {
       if (refresh.disabled) return;
       refresh.disabled = true;
-      status.textContent = "正在读取统计…";
+      mailLabel(status,"正在读取统计…","Loading statistics…");
       try {
         const d = await request("/api/stats",{cache:"no-store"});
         if (!panel.isConnected) return;
@@ -1650,11 +1685,12 @@
         fill(modules.mail,"邮件统计",[["本地邮件",d.totalMails],["含验证码的邮件（含历史）",d.totalCodes],["失败的通知记录",d.notificationFailures]]);
         const time = Date.parse(d.lastSuccessfulSyncAt);
         fill(modules.health,"账户与同步",[["活跃账户 / 全部",d.activeAccounts+" / "+d.totalAccounts],["失效账户",d.invalidAccounts],["同步失败账户",d.syncFailures],["最近成功同步",Number.isFinite(time)?new Date(time).toLocaleString():"暂无记录"]]);
-        status.textContent = "更新于 "+new Date().toLocaleTimeString()+(d.syncFailures||d.invalidAccounts?" · 请到邮箱账户检查连接。":"");
+        const updated=new Date().toLocaleTimeString(),issue=d.syncFailures||d.invalidAccounts;
+        mailLabel(status,"更新于 "+updated+(issue?" · 请到邮箱账户检查连接。":""),"Updated "+updated+(issue?" · Check connections in Mail accounts.":""));
       } catch {
         modules.mail.replaceChildren();
         modules.health.replaceChildren();
-        status.textContent = "统计暂不可用，请点击刷新统计重试。";
+        mailLabel(status,"统计暂不可用，请点击刷新统计重试。","Statistics unavailable. Select Refresh statistics to retry.");
       } finally { refresh.disabled = false; }
     }
     refresh.onclick = update;

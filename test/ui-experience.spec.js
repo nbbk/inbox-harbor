@@ -379,7 +379,7 @@ test('code center masks on entry, reload and exit; clipboard only on demand', as
   const code='684219', account='codes@example.com';
   await page.route('**/api/v1/codes*', route=>route.fulfill({json:{
     success:true,accounts:[{address:account,id:"box"}],items:[
-      {id:'code-test',code,platform:'Example Mail',account,receivedAt:new Date().toISOString(),expiresAt:null,domains:[]},
+      {id:'code-test',code,platform:'Example Mail',account,receivedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+120000).toISOString(),domains:['verify.example.org']},
       {id:'old',code:"999888",platform:"Expired Mail",account,receivedAt:new Date(0).toISOString(),expiresAt:new Date(5000).toISOString(),domains:[]}]
   }}));
   await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.copiedCode=value;}}}));
@@ -388,6 +388,22 @@ test('code center masks on entry, reload and exit; clipboard only on demand', as
   const button=name=>list.getByRole('button',{name,exact:true});
   await expect(list).toContainText('Example Mail');
   await expect(list).not.toContainText('Expired Mail');
+  const language=name=>page.locator('.ih-head').getByRole('button',{name,exact:true}).click();
+  const search=page.locator('#ih-codes input[type=search]');
+  await search.fill('Example');
+  await language('English');
+  await expect(search).toHaveValue('Example');
+  await expect(button('Show')).toBeVisible();
+  await expect(list).toContainText('Estimated time left');
+  await expect(list).toContainText('Link domains · verify.example.org');
+  await expect(list).not.toContainText(code);
+  await search.fill('');
+  await expect(list).not.toContainText('Expired Mail');
+  await page.getByRole('button',{name:'Recognition rules'}).click();
+  await expect(page.locator('dialog[open] [name=keyword]')).toHaveAttribute('placeholder','Pickup ID');
+  await page.getByRole('button',{name:'Close rules'}).click();
+  await language('简体中文');
+  await expect(list).toContainText('预计剩余');
   await expect(list).not.toContainText(code);
   await button('显示').click();
   await expect(list).toContainText(code);
@@ -1087,6 +1103,15 @@ test("workbench loads on demand, retries, remembers modules and returns to mail"
   const stats=panel.getByRole("checkbox",{name:"邮件统计",exact:true});
   for(const checked of [false,true]){
     await stats.setChecked(checked);
+    const prior=calls;
+    await page.locator('.ih-head').getByText('English',{exact:true}).click();
+    await expect(panel.getByRole('checkbox',{name:'Mail statistics'})).toBeChecked({checked});
+    await expect(panel.getByText('321',{exact:true})).toBeVisible({visible:checked});
+    await expect(panel.getByText('No activity yet')).toBeVisible();
+    await expect(panel.getByRole('status')).toContainText('Check connections');
+    await page.locator('.ih-head').getByText('简体中文',{exact:true}).click();
+    expect(calls).toBe(prior);
+    await expect(stats).toBeChecked({checked});
     await page.reload();
     await expect(panel).toBeVisible();
     await expect(stats).toBeChecked({checked});
