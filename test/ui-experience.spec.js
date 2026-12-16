@@ -633,8 +633,12 @@ test('Owner creates and validates a snapshot from settings',async({page})=>{
   await box.getByText('立即备份',{exact:true}).click();
   await expect(box.getByRole('status')).toContainText('备份已生成并校验',{timeout:15000});
   await expect(box.getByText('下载加密包').first()).toHaveAttribute('href',/\.ihb\/download$/);
+  await box.locator("select").selectOption("12");
+  await box.locator("input[type=number]").fill("13");
   await box.getByText('校验',{exact:true}).first().click();
   await expect(box.getByRole('status')).toContainText('校验通过',{timeout:15000});
+  await expect(box.locator("select")).toHaveValue("12");
+  await expect(box.locator("input[type=number]")).toHaveValue("13");
   await box.getByText('恢复预览',{exact:true}).first().click();
   await expect(box.getByRole('status')).toContainText('恢复演练完成',{timeout:15000});
   await expect(box.getByRole('table')).toContainText('恢复后');
@@ -643,6 +647,23 @@ test('Owner creates and validates a snapshot from settings',async({page})=>{
   await expect(box.getByRole('table')).toContainText('Owner 绑定');
   await expect(box.getByRole('row').filter({hasText:'待发与发送中'}).locator('td').last()).toHaveText('0');
   await expect(box.getByRole('row').filter({hasText:'会话'}).locator('td').last()).toHaveText('0');
+  const lang=name=>page.locator(".ih-head").getByText(name,{exact:true}).click();
+  const writes=[];
+  page.on("request",r=>{if(r.method()!=="GET"&&new URL(r.url()).pathname.startsWith("/api/v1/system/backups"))writes.push(r.method());});
+  const table=box.getByRole("table"),numbers=()=>table.locator("td").allTextContents();
+  const before=await numbers();
+  expect(before.length).toBeGreaterThan(0);
+  await lang("English");
+  await expect(table).toContainText("After restore");
+  await expect(box).toContainText("All recovery codes will be cleared");
+  await expect(box.getByText(/Unsaved backup schedule/)).toBeVisible();
+  expect(await numbers()).toEqual(before);
+  await lang("简体中文");
+  await expect(table).toContainText("恢复后");
+  expect(await numbers()).toEqual(before);
+  await expect(box.locator("select")).toHaveValue("12");
+  await expect(box.locator("input[type=number]")).toHaveValue("13");
+  expect(writes).toEqual([]);
   await box.getByText('关闭预览',{exact:true}).click();
   await expect(box.getByRole('table')).toBeHidden();
 });
@@ -655,9 +676,26 @@ test('Owner configures and clears WebDAV without echoing secrets',async({page})=
   await box.locator('input[type=text]').fill('backup-user');
   const password=box.locator('input[type=password]');
   await password.fill('fixture-only');
+  const lang=name=>page.locator(".ih-head").getByText(name,{exact:true}).click();
+  const writes=[];
+  page.on("request",r=>{if(r.method()!=="GET"&&new URL(r.url()).pathname.startsWith("/api/v1/system/backups"))writes.push(r.method());});
+  for(const [name,caption] of [["English","Save WebDAV"],["简体中文","保存 WebDAV"]]){
+    await lang(name);
+    await expect(box.getByRole("button",{name:caption,exact:true})).toBeVisible();
+    await expect(box.locator("input[type=url]")).toHaveValue("https://dav.example.com/archive/");
+    await expect(box.locator("input[type=text]")).toHaveValue("backup-user");
+    await expect(password).toHaveValue("fixture-only");
+    await expect(password).toHaveAttribute("type","password");
+    expect(writes).toEqual([]);
+  }
   await box.getByText('保存 WebDAV').click();
   await expect(box.getByRole('status')).toContainText('尚未验证');
   await expect(password).toHaveValue('');
+  await lang("English");
+  await expect(password).toHaveValue("");
+  await expect(box.getByRole("status")).toContainText("unverified");
+  await lang("简体中文");
+  expect(writes).toEqual(["PUT"]);
   page.once('dialog',d=>d.accept());
   await box.getByText('移除配置').click();
   await expect(box.getByRole('status')).toContainText('未配置异地备份');
@@ -2150,4 +2188,29 @@ for(const success of [false,true])test("authenticator key clears before late ver
   }else await expect(panel).toContainText("绑定超时");
   await expect(panel).not.toContainText("EXPIRYFIXTURE");
   await expect(panel.getByRole("button",{name:"查看双重验证状态",exact:true})).toBeVisible();
+});
+
+test("saved backup schedule survives a failed list refresh without another write",async({page})=>{
+  let writes=0,fail=false;
+  await page.route("**/api/v1/system/backups",route=>{
+    if(route.request().method()==="PUT"){
+      writes++;fail=true;
+      return route.fulfill({json:{success:true}});
+    }
+    if(fail){fail=false;return route.fulfill({status:503,json:{message:"fixture"}});}
+    return route.fulfill({json:{items:[],settings:{intervalHours:writes?12:0,keep:writes?10:7}}});
+  });
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="admin"]').click();
+  const box=page.locator("#ih-backups");
+  await box.locator("select").selectOption("12");
+  await box.locator("input[type=number]").fill("9");
+  await box.getByText("保存备份计划",{exact:true}).click();
+  await expect(box.getByRole("status")).toContainText("备份计划已保存，但列表刷新失败");
+  await expect(box.getByText(/备份计划尚未保存/)).toBeHidden();
+  await page.locator(".ih-head").getByText("English",{exact:true}).click();
+  await expect(box.getByRole("status")).toContainText("Backup schedule saved. List refresh failed");
+  await box.getByText("Refresh backups",{exact:true}).click();
+  await expect(box.locator("input[type=number]")).toHaveValue("10");
+  expect(writes).toBe(1);
 });
