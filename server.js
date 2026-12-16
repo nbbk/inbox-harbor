@@ -154,7 +154,47 @@ app.post('/api/auth/invitations/accept',async(req,res)=>{const wait=authWait(req
 app.get('/api/auth/users',(req,res)=>{if(!req.user||!['owner','admin'].includes(req.user.role))return res.status(403).json({success:false});res.json({success:true,users:authService.listUsers()});});
 app.get('/api/auth/invitations',(req,res)=>{if(!req.user||!['owner','admin'].includes(req.user.role))return res.status(403).json({success:false});res.json({success:true,invitations:authService.listInvitations()});});
 require('./audit-monitor').register(app,authService);
-app.put('/api/auth/settings/public-registration',(req,res)=>{if(!req.user||req.user.role!=='owner')return res.status(403).json({success:false});const enabled=!!req.body?.enabled;authService.setSetting('allow_public_registration',enabled?'true':'false');authService.audit(req.user,'instance.public_registration.updated','instance',null,{enabled});res.json({success:true,enabled});});
+const registrationPath='/api/auth/settings/public-registration';
+function registrationState(){
+  const raw=authService.setting('allow_public_registration');
+  const enabled=raw==='true';
+  const meta=JSON.parse(authService.setting('registration_history_v1','{}'));
+  const current=meta.enabled===enabled;
+  return {success:true,enabled,defaultEnabled:false,configured:raw!==null,
+    revision:(meta.revision||'initial')+':'+String(raw),updatedAt:current?meta.updatedAt||null:null,
+    previous:current&&typeof meta.previous==='boolean'?meta.previous:null};
+}
+function registrationOwner(req,res,next){
+  res.set('Cache-Control','no-store');
+  if(req.user?.role!=='owner')return res.status(403).json({success:false});
+  next();
+}
+app.get(registrationPath,registrationOwner,(req,res)=>res.json(registrationState()));
+app.put(registrationPath,registrationOwner,(req,res)=>{
+  const {action='save',enabled:input,revision}=req.body||{};
+  if(!['save','reset','undo'].includes(action)||(action==='save'&&typeof input!=='boolean'))
+    return res.status(400).json({success:false,message:'请检查公开注册设置。'});
+  const db=authService.db;
+  db.exec('BEGIN IMMEDIATE');
+  try{
+    const state=registrationState();
+    if(revision!==state.revision||(action==='undo'&&state.previous===null)){
+      db.exec('ROLLBACK');
+      return res.status(409).json({success:false,code:'REGISTRATION_CONFLICT',message:'公开注册设置已变化，请重新读取。'});
+    }
+    const enabled=action==='undo'?state.previous:action==='reset'?false:input;
+    authService.setSetting('allow_public_registration',String(enabled));
+    authService.setSetting('registration_history_v1',JSON.stringify({enabled,previous:action==='undo'?null:state.enabled,
+      revision:crypto.randomUUID(),updatedAt:new Date().toISOString()}));
+    authService.audit(req.user,'instance.public_registration.updated','instance',null,{enabled,action,previous:state.enabled});
+    const result=registrationState();
+    db.exec('COMMIT');
+    res.json(result);
+  }catch{
+    if(db.isTransaction)db.exec('ROLLBACK');
+    res.status(500).json({success:false,message:'公开注册设置未保存。'});
+  }
+});
 app.post('/api/auth/invitations',(req,res)=>{if(!req.user||!['owner','admin'].includes(req.user.role))return res.status(403).json({success:false});if(req.user.role!=='owner'&&req.body.role==='admin')return res.status(403).json({success:false,message:'只有 Owner 可邀请管理员'});try{const token=authService.createInvitation(req.user,req.body.email,req.body.role||'user',req.body.ttlHours);res.json({success:true,token});}catch(e){res.status(400).json({success:false,message:e.message});}});
 app.delete('/api/auth/invitations/:id',(req,res)=>{if(!req.user||!['owner','admin'].includes(req.user.role))return res.status(403).json({success:false});try{authService.revokeInvitation(req.user,req.params.id);res.json({success:true});}catch(e){res.status(400).json({success:false,message:e.message});}});
 app.patch('/api/auth/users/:id',(req,res)=>{if(!req.user||!['owner','admin'].includes(req.user.role))return res.status(403).json({success:false});try{authService.setUser(req.user,req.params.id,req.body);res.json({success:true});}catch(e){res.status(400).json({success:false,message:e.message});}});
