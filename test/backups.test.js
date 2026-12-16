@@ -93,7 +93,7 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
     const req=new Writable({
       write(chunk,encoding,done){chunks.push(chunk);done();},
       final(done){
-        if(options.method==='PUT')payload=Buffer.concat(chunks);
+        if(options.method==='PUT'&&code!==412)payload=Buffer.concat(chunks);
         const res=Readable.from(options.method==='PUT'?[]:[corrupt?Buffer.alloc(payload.length):payload]);
         res.statusCode=options.method==='PUT'?code:200;reply(res);done();
       }
@@ -112,6 +112,11 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
   assert.equal(requests[0].headers['If-None-Match'],'*');
   code=302;await assert.rejects(perform(data,filePath,id));assert.equal(requests.length,3);
   code=201;corrupt=true;await assert.rejects(perform(data,filePath,id));corrupt=false;
+  code=412;
+  await perform(data,filePath,id);
+  corrupt=true;
+  await assert.rejects(perform(data,filePath,id));
+  corrupt=false;code=201;
   const original=dav.transfer;
   t.mock.method(dav,'transfer',(settings,file,name)=>original(settings,file,name,async()=>['8.8.8.8'],request));
   await call(mine,'POST',prefix+'/upload',{});
@@ -131,6 +136,27 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
   await __backups.tick();
   assert.equal((await get()).items.length,2);
   assert.equal((await status()).last.ok,false);
+  const failed=(await status()).last;
+  const failure=(await get()).failures[0];
+  assert.equal(failure.stage,'upload');
+  assert.equal(failure.code,'DAV');
+  assert.ok(fs.existsSync(path.join(folder,failed.id)));
+  const beforeRetry=requests.length;
+  await __backups.tick();
+  assert.equal(requests.length,beforeRetry);
+  const realNow=Date.now;
+  const clock=t.mock.method(Date,'now',()=>realNow()+16*60*1000);
+  try{
+    code=412;corrupt=false;
+    await __backups.tick();
+    assert.equal(requests.length,beforeRetry+2);
+    assert.equal(requests.at(-1).path,'/archive/'+failed.id);
+    assert.equal((await status()).last.ok,true);
+    assert.equal((await status()).last.id,failed.id);
+    assert.equal((await get()).items.length,2);
+    await __backups.tick();
+    assert.equal(requests.length,beforeRetry+2);
+  }finally{clock.mock.restore();code=201;}
   await call(mine,'DELETE','/webdav');
   assert.deepEqual(await status(),{configured:false});
   const target=path.join(dir,'restore');
@@ -218,4 +244,30 @@ test('snapshot progress stops repeated or regressing copies but lets advancing j
   progress({remainingPages:1000});
   now++;
   assert.throws(()=>progress({remainingPages:700}),{code:'SQLITE_BUSY'});
+});
+
+test('multi-page online backups exclude pending transactions and preserve committed pairs', {timeout:30000}, async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ih-consistency-'));
+  const {Storage}=require('../storage');
+  const {run}=require('../snapshot');
+  const storage=new Storage(dir);
+  t.after(()=>{storage.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const db=storage.db;
+  db.exec('CREATE TABLE pair_a(v INTEGER); CREATE TABLE pad(x BLOB); INSERT INTO pad VALUES(zeroblob(2097152)); CREATE TABLE pair_b(v INTEGER); INSERT INTO pair_a VALUES(1); INSERT INTO pair_b VALUES(1)');
+  async function check(n){
+    const file=path.join(dir,n+'.ihb'),target=path.join(dir,'restore-'+n);
+    await run({dir,file,key:storage.key,source:storage.dbPath});
+    await restore(file,target,storage.key);
+    const copy=new DatabaseSync(path.join(target,'inboxharbor.db'),{readOnly:true});
+    try{
+      const row=copy.prepare('SELECT pair_a.v a,pair_b.v b FROM pair_a,pair_b').get();
+      assert.deepEqual([row.a,row.b],[n,n]);
+      assert.equal(copy.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+    }finally{copy.close();}
+  }
+  db.exec('BEGIN IMMEDIATE; UPDATE pair_a SET v=2');
+  await check(1);
+  db.exec('UPDATE pair_b SET v=2; COMMIT');
+  await check(2);
+  assert.ok(!fs.readdirSync(dir).some(name=>name.startsWith('.stage-')));
 });
