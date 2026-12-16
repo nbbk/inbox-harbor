@@ -2750,3 +2750,50 @@ test('account batches preserve exact IDs across pages and clear on filtering',as
   await expect(pause).toBeDisabled();
   expect(writes).toHaveLength(1);
 });
+
+test('mail selection spans pages with exact IDs, limits, confirmation and undo',async({page})=>{
+  await unlock(page);await mockMailExperience(page);
+  const rows=Array.from({length:201},(_,i)=>({id:'m'+i,subject:'m'+i,account:'a@example.com',sender:'alerts@example.com',isRead:true,direction:'received',content:'demo'}));
+  const writes=[];
+  let undos=0;
+  await page.route('**/api/mails?*',r=>{
+    const n=Number(new URL(r.request().url()).searchParams.get('page'));
+    return r.fulfill({json:{mails:rows.slice((n-1)*50,n*50),pagination:{page:n,pageSize:50,total:201,totalPages:5},facets:{全部:201}}});
+  });
+  await page.route('**/api/mails/batch-state',r=>{
+    const data=r.request().postDataJSON();writes.push(data);
+    return r.fulfill({json:{success:true,mails:[],changedCount:2,undoToken:'pair'}});
+  });
+  await page.route('**/api/mails/undo-state',r=>{
+    expect(r.request().postDataJSON().token).toBe('pair');undos++;
+    return r.fulfill({json:{success:true,restored:2}});
+  });
+  await page.reload();
+  const pick=i=>page.getByLabel('选择邮件 m'+i,{exact:true});
+  const turn=async(n,back=false)=>{
+    await page.locator('#ih-mail-pager').getByText(back?'上一页':'下一页',{exact:true}).click();
+    await expect(pick(n)).toBeVisible();
+  };
+  const all=page.locator('#ih-mail-select-page'),count=page.locator('#ih-mail-selected-count');
+  await pick(0).check();await turn(50);await all.check();await all.uncheck();
+  await expect(count).toContainText('其他页 1 封');
+  await pick(51).check();await turn(0,true);
+  await expect(pick(0)).toBeChecked();
+  const pin=page.locator('#ih-mail-batch').getByText('批量置顶',{exact:true});
+  page.once('dialog',d=>d.dismiss());await pin.click();expect(writes).toHaveLength(0);
+  page.once('dialog',d=>d.accept());await pin.click();
+  await expect(count).toHaveText('已选择 0 封');
+  expect(writes).toEqual([{ids:['m0','m51'],state:{isPinned:true}}]);
+  await page.getByRole('button',{name:'撤销批量操作',exact:true}).click();
+  await expect.poll(()=>undos).toBe(1);await expect(all).toBeEnabled();
+  for(let i=1;i<=4;i++){await all.check();await turn(i*50);}
+  let message;
+  page.once('dialog',async d=>{message=d.message();await d.accept();});
+  await all.click();expect(message).toContain('200');
+  await expect(pick(200)).not.toBeChecked();
+  page.once('dialog',async d=>{message=d.message();await d.accept();});
+  await page.locator('#ih-trash-selected').click();expect(message).toContain('100');
+  await page.locator('#ih-mail-clear-selection').click();await expect(pin).toBeDisabled();
+  await pick(200).check();await page.locator('#ih-mail-search').fill('different');
+  await expect(count).toHaveText('已选择 0 封');
+});
