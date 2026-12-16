@@ -112,6 +112,22 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
   assert.equal(requests[0].headers['If-None-Match'],'*');
   code=302;await assert.rejects(perform(data,filePath,id));assert.equal(requests.length,3);
   code=201;corrupt=true;await assert.rejects(perform(data,filePath,id));corrupt=false;
+  function early(options,reply){
+    if(options.method==='GET')return request(options,reply);
+    const req=new Writable({write(chunk,encoding,done){
+      const res=Readable.from([]);
+      res.statusCode=412;
+      reply(res);
+      done(Error('peer closed before upload finished'));
+    }});
+    req.setTimeout=()=>{};
+    return req;
+  }
+  const earlyRetry=()=>dav.transfer(data,filePath,id,async()=>['8.8.8.8'],early);
+  await earlyRetry();
+  corrupt=true;
+  await assert.rejects(earlyRetry());
+  corrupt=false;
   code=412;
   await perform(data,filePath,id);
   corrupt=true;
