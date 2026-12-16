@@ -16,9 +16,12 @@ async function drill(){
   process.env.INBOXHARBOR_MASTER_KEY=crypto.randomBytes(32).toString('hex');
   compose('up','-d','--build','--wait','--wait-timeout','100');
   const old=await operations.inspect();
+  const drillRestore=require('./restore-login-drill');
+  const fixture=await drillRestore.seed();
   const backup='manual-'+Date.now()+'-'+crypto.randomBytes(12).toString('hex')+'.ihb';
   docker('exec',old.cid,'node','-e',
     "const dir='/data/online-backups';require('fs').mkdirSync(dir,{recursive:true,mode:0o700});require('./snapshot').run({dir,key:Buffer.from(process.env.INBOXHARBOR_MASTER_KEY,'hex'),source:'/data/inboxharbor.db',file:dir+'/'+process.argv[1]}).catch(()=>process.exit(1))",backup);
+  await drillRestore.advance(fixture);
   const target='b'.repeat(40);
   const digest='sha256:'+'c'.repeat(64);
   const states=[];
@@ -51,6 +54,7 @@ async function drill(){
   await operations.verifyBackup(restored,backup);
   assert.ok(fs.existsSync('compose.active.yaml'));
   console.log('Docker switch, rollback and encrypted snapshot recheck passed');
+  await drillRestore.verify(fixture,restored.cid,old.id,backup);
   // Reuse the exact image built from the checked-out revision, never its data volume.
   console.log(docker('run','--rm','--network=none','--read-only','--no-healthcheck',
     '--tmpfs','/tmp:rw,nosuid,nodev,size=128m,mode=1777','--cpus=1','--memory=512m','--memory-swap=512m',
