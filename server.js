@@ -2161,59 +2161,31 @@ app.post("/api/v1/notifications/:type/test", async (req, res) => {
   }
 });
 
-// Single Account & Verification Code Fast Lookup API
-app.get("/api/accounts/lookup", (req, res) => {
-  const tenant = loadTenantState(storage, req.user.id);
-  const query = (req.query.username || req.query.email || "")
-    .toLowerCase()
-    .trim();
-  if (!query)
-    return res
-      .status(400)
-      .json({ success: false, message: "缺失 username 参数" });
-
-  let acc = tenant.accounts.find(
-    (a) =>
-      a.username.toLowerCase().trim() === query ||
-      a.username.toLowerCase().split("@")[0] === query,
-  );
-
-  if (!acc) {
-    return res.json({
-      success: true,
-      found: false,
-      message: "数据库中未找到该账号",
-    });
-  }
-
-  const clearedSet = new Set(tenant.tombstones || []);
-  const latestMail = tenant.mails.find((m) => {
-    if (!m || !m.code || m.code === "未发现验证码" || m.code === "707070")
-      return false;
-    if (clearedSet.has(m.id) || clearedSet.has(m.code)) return false;
-
-    const accName = (m.account || "").toLowerCase().trim();
-    return accName === acc.username.toLowerCase().trim() || accName === query;
-  });
-
-  res.json({
-    success: true,
-    found: true,
-    account: {
-      id: acc.id,
-      username: acc.username,
-      provider: acc.provider,
-      status: acc.status,
-    },
-    latestCode: latestMail
-      ? {
-          code: latestMail.code,
-          codeType: latestMail.codeType,
-          receivedAt: latestMail.receivedAt,
-          links: latestMail.links || [],
-        }
-      : null,
-  });
+// Session-only compatibility endpoint. Do not expose message links or raw payloads.
+const lookupLimiter=new BoundedAuthRateLimiter({limit:30,globalLimit:600});
+app.get("/api/accounts/lookup",(req,res)=>{
+  res.set("Cache-Control","private, no-store");
+  if(!features.enabled("lookupApi"))return res.status(403).json({success:false,message:"站点已关闭快捷查询 API"});
+  const user=req.user.id;
+  const {retryAfter}=lookupLimiter.consume("lookup","site",user);
+  if(retryAfter)return res.set("Retry-After",String(retryAfter)).status(429).json({success:false,message:"查询过于频繁，请稍后重试"});
+  const raw=req.query.username??req.query.email;
+  if(typeof raw!=="string"||!raw.trim()||raw.length>254||req.query.username!==undefined&&req.query.email!==undefined)
+    return res.status(400).json({success:false,message:"请填写一个邮箱地址"});
+  const query=raw.trim().toLowerCase();
+  const matches=storage.db.prepare("SELECT id,address,provider FROM mail_accounts WHERE user_id=?").all(user)
+    .filter(row=>(query.includes("@")?row.address:row.address.split("@")[0]).toLowerCase()===query);
+  if(!matches.length)return res.json({success:true,found:false,message:"未找到邮箱"});
+  if(matches.length>1)return res.status(400).json({success:false,message:"匹配到多个邮箱，请填写完整地址"});
+  const {id,address:username,provider}=matches[0];
+  const {status}=new UserRepository(storage,user).get("accounts",id).payload;
+  const cleared=new Set(loadTenantState(storage,user).tombstones);
+  const latest=require("./code-center").recentCodes(storage,user,{id})
+    .find(item=>item.code&&item.code!=="707070"&&!cleared.has(item.id)&&!cleared.has(item.code));
+  const valid=latest&&(!latest.expiresAt||Date.parse(latest.expiresAt)>Date.now());
+  res.json({success:true,found:true,account:{id,username,provider,status},latestCode:valid?{
+    code:latest.code,codeType:/^\d+$/.test(latest.code)?latest.code.length+"位数字码":"字母数字混合码",receivedAt:latest.receivedAt,expiresAt:latest.expiresAt,links:[],domains:latest.domains
+  }:null});
 });
 
 app.get("/api/export-ms-txt", (req, res) => {
