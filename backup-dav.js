@@ -45,7 +45,9 @@ async function transfer(settings,file,id,lookup,request=https.request){
   }
   const put=await send('PUT');
   put.destroy();
-  if(![200,201,204].includes(put.statusCode))throw Error();
+  // A previous conditional PUT may have succeeded before its verification failed.
+  // Never replace the remote object. Accept a conflict only after exact readback.
+  if(![200,201,204,412].includes(put.statusCode))throw Error();
   const get=await send('GET');
   let size=0;
   try{
@@ -85,10 +87,18 @@ function service(storage,auth){
       ok=true;
     }finally{
       data.last={ok,id,at:Date.now()};
+      if(auto || data.pending?.id===id){
+        if(ok)delete data.pending;
+        else data.pending={id,after:Date.now()+15*60*1000};
+      }
       auth.setSetting('backup_dav',storage.encrypt(data));
       auth.audit(actor,ok?'backup.dav.verified':'backup.dav.failed','instance',id);
     }
   }
-  return {view,save,upload};
+  function due(){
+    const data=read();
+    if(data?.automatic && data.pending?.after<=Date.now())return data.pending.id;
+  }
+  return {view,save,upload,due};
 }
 module.exports={service,transfer,config};
