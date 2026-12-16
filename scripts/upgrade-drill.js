@@ -65,31 +65,85 @@ async function drill(){
     assert.equal((await operations.inspect()).cid,old.cid);
   }
   console.log('Source deployment health, revision and managed container guards passed');
-  const target='b'.repeat(40);
-  const digest='sha256:'+'c'.repeat(64);
-  const states=[];
-  let changed=false;
-  await upgrade({digest,backup},r=>states.push(r.phase),{
-    ...operations,
-    release:async()=>({state:'newer',tag:'v9.0.0',sha:target,signature:{status:'verified',compatible:true,digest}}),
-    prepare:async(ref,previous,rollback)=>{
-      docker('tag',previous.id,rollback);
-      docker('build','--build-arg','INBOXHARBOR_REVISION='+target,'-t','inboxharbor:candidate','.');
-      return docker('image','inspect','--format','{{.Id}}','inboxharbor:candidate');
-    },
-    activate:async(ref,expected)=>{
-      if(ref.startsWith('ghcr.io/')){
-        const candidate='inboxharbor:rollback-'+expected.id.slice(7);
-        docker('tag',expected.id,candidate);
-        await operations.activate(candidate,{...expected,version:old.version});
-        changed=true;
-        throw Error('simulated failure after healthy switch');
-      }
-      await operations.activate(ref,expected);
-    }
+  // Only this temporary checkout gets the candidate version and signing key.
+  const {checkRelease}=require('../version-check');
+  const {prefix,image}=require('../release-manifest');
+  const version=(Number(old.version.split('.')[0])+1)+'.0.0';
+  for(const path of ['package.json','package-lock.json']){
+    const pkg=JSON.parse(fs.readFileSync(path,'utf8'));
+    pkg.version=version;
+    if(pkg.packages)pkg.packages[''].version=version;
+    fs.writeFileSync(path,JSON.stringify(pkg,null,2)+'\n');
+  }
+  git('add','package.json','package-lock.json');
+  git('-c','user.name=Drill','-c','user.email=ci@example.invalid','commit','-qm','signed candidate');
+  const target=git('rev-parse','HEAD');
+  const metadata=fs.mkdtempSync(process.env.RUNNER_TEMP+'/ih-build-')+'/metadata.json';
+  docker('buildx','build','--load','--metadata-file',metadata,'--build-arg',
+    'INBOXHARBOR_REVISION='+target,'-t','inboxharbor:candidate','.');
+  const build=JSON.parse(fs.readFileSync(metadata,'utf8'));
+  const digest=build['containerimage.digest'];
+  assert.match(digest,/^sha256:[a-f0-9]{64}$/);
+  const id=docker('image','inspect','--format','{{.Id}}','inboxharbor:candidate');
+  assert.equal(build['containerimage.config.digest'],id);
+  assert.notEqual(id,old.id);
+  const {privateKey,publicKey}=crypto.generateKeyPairSync('ed25519',{
+    privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}
   });
-  assert.equal(changed,true,JSON.stringify(states));
-  assert.equal(states.at(-1),'reverted');
+  const signed=execFileSync(process.execPath,['release-manifest.js',target,digest],{
+    encoding:'utf8',env:{RELEASE_SIGNING_KEY:privateKey,RELEASE_PUBLIC_KEY:publicKey}
+  }).trim();
+  const release=(body,sha=target)=>running=>checkRelease({...running,publicKey,fetchImpl:async url=>{
+    const api='https://api.github.com/repos/nbbk/inbox-harbor/';
+    if(url===api+'releases?per_page=100')return Response.json([{draft:false,prerelease:false,tag_name:'v'+version,body}]);
+    if(url===api+'commits/refs%2Ftags%2Fv'+version)return Response.json({sha});
+    throw Error('Unexpected release query');
+  }});
+  const [encoded,sig]=signed.slice(prefix.length).split('.');
+  const other='sha256:'+crypto.randomBytes(32).toString('hex');
+  const tampered=prefix+Buffer.from(Buffer.from(encoded,'base64url').toString().replace(digest,other)).toString('base64url')+'.'+sig;
+  for(const [read,requested,status] of [
+    [release(tampered),other,'invalid'],[release(signed,initial.revision),digest,'invalid'],
+    [release('No signed manifest'),digest,'unsigned'],[release(signed),other,'verified']
+  ]){
+    const phases=[];
+    assert.equal((await read(old)).signature.status,status);
+    await upgrade({digest:requested,backup},r=>phases.push(r.phase),{inspect:async()=>old,release:read});
+    assert.deepEqual(phases,['checking','failed']);
+  }
+  assert.equal((await operations.inspect()).cid,old.cid);
+  console.log('Signed manifest tampering, wrong tag revision, unsigned release and digest mismatch refused before pull');
+  const rollback='inboxharbor:rollback-'+old.id.slice(7);
+  async function exercise(fail){
+    const phases=[];
+    let switched=false;
+    await upgrade({digest,backup},r=>phases.push(r.phase),{
+      ...operations,release:release('CI candidate\n'+signed),
+      prepare:async(ref,previous,tag)=>{
+        assert.equal(ref,image+'@'+digest);
+        assert.equal(previous.id,old.id);
+        assert.equal(tag,rollback);
+        docker('tag',previous.id,tag);
+        return id;
+      },
+      activate:async(ref,expected)=>{
+        if(ref===image+'@'+digest){
+          const local='inboxharbor:rollback-'+id.slice(7);
+          docker('tag',id,local);
+          await operations.activate(local,expected);
+          switched=true;
+          if(fail)throw Error('simulated failure after healthy switch');
+        }else await operations.activate(ref,expected);
+      }
+    });
+    assert.equal(switched,true,JSON.stringify(phases));
+    assert.deepEqual(phases,['checking','pulling','verifying','switching',...(fail?['rollback','reverted']:['complete'])]);
+  }
+  await exercise(false);
+  assert.equal((await operations.inspect()).version,version);
+  await operations.activate(rollback,old);
+  console.log('Signed candidate version, revision, schema, health and explicit rollback passed');
+  await exercise(true);
   const restored=await operations.inspect();
   assert.equal(restored.id,old.id);
   assert.equal(restored.revision,old.revision);
