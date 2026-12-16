@@ -10,7 +10,7 @@ test('pausing new OAuth links guards start, exchange and persistence while prese
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ih-oauth-controls-'));
   Object.assign(process.env,{
     DATA_DIR:dir,INBOXHARBOR_ADMIN_TOKEN:'temporary-token-for-test',
-    GOOGLE_CLIENT_ID:'mock.apps.googleusercontent.com',GOOGLE_CLIENT_SECRET:'fixture',
+    GOOGLE_CLIENT_ID:'1234-mock.apps.googleusercontent.com',GOOGLE_CLIENT_SECRET:'fixture-only',
     MICROSOFT_CLIENT_ID:'00000000-0000-4000-8000-000000000001'
   });
   const api=require('../server');
