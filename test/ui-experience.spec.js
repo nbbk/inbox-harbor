@@ -2432,3 +2432,45 @@ test('English composer and scheduled mail preserve draft text across languages',
   }
   expect(outbound).toEqual([]);
 });
+
+test('backup schedule conflicts retain the draft until explicit reload and support one undo',async({page})=>{
+  let revision=0,settings={intervalHours:24,keep:10},previous=null;
+  const defaults={intervalHours:0,keep:7},actions=[];
+  await page.route('**/api/v1/system/backups',r=>{
+    if(r.request().method()==='PUT'){
+      const data=r.request().postDataJSON();
+      actions.push(data.action);
+      if(data.revision!==revision)return r.fulfill({status:409,json:{code:'SCHEDULE_CHANGED',message:'Conflict'}});
+      const old=settings;
+      settings=data.action==='undo'?previous:defaults;
+      previous=data.action==='undo'?null:old;
+      revision++;
+    }
+    return r.fulfill({json:{items:[],settings,policy:{revision,defaults,previous,source:'site'}}});
+  });
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="admin"]').click();
+  const box=page.locator('#ih-backups'),keep=box.locator('input[type=number]');
+  const button=name=>box.getByRole('button',{name,exact:true});
+  await expect(keep).toHaveValue('10');
+  await keep.fill('12');
+  settings={intervalHours:6,keep:8};revision++;
+  await button('保存备份计划').click();
+  await expect(box).toContainText('计划已在其他页面更改');
+  await button('刷新备份列表').click();
+  await expect(keep).toHaveValue('12');
+  await expect(button('保存备份计划')).toBeDisabled();
+  page.once('dialog',d=>d.dismiss());
+  await button('重新读取计划').click();
+  await expect(keep).toHaveValue('12');
+  page.on('dialog',d=>d.accept());
+  await button('重新读取计划').click();
+  await expect(keep).toHaveValue('8');
+  await button('恢复默认计划').click();
+  await expect(keep).toHaveValue('7');
+  await button('撤销计划更改').click();
+  await expect(keep).toHaveValue('8');
+  await expect(box.locator('select')).toHaveValue('6');
+  await expect(button('撤销计划更改')).toBeDisabled();
+  expect(actions).toEqual(['save','reset','undo']);
+});
