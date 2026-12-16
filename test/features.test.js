@@ -28,6 +28,8 @@ test('Owner features protect direct requests, notifications and existing share U
   const disabled=await updateRegistration({action:'reset',revision:legacyReg.revision});
   assert.equal(disabled.enabled,false);
   assert.equal((await call(mine,'GET','/api/auth/config')).allowPublicRegistration,false);
+  assert.deepEqual(await updateRegistration({action:'reset',revision:disabled.revision}),disabled);
+  assert.deepEqual(await updateRegistration({enabled:false,revision:disabled.revision}),disabled);
   const reopened=await updateRegistration({action:'undo',revision:disabled.revision});
   assert.equal(reopened.enabled,true);
   assert.equal(reopened.previous,null);
