@@ -557,6 +557,11 @@ test('Owner loads diagnostics on demand and exports a JSON report in memory',asy
   expect(res.ok()).toBe(true);
   for(const label of ['数据库','可用空间','邮箱账户'])await expect(panel).toContainText(label);
   expect(reads).toBe(1);
+  await page.locator('.ih-head').getByText('English',{exact:true}).click();
+  await expect(panel).toContainText('Free space');
+  await expect(panel.getByText('Download diagnostics')).toBeEnabled();
+  await page.locator('.ih-head').getByText('简体中文',{exact:true}).click();
+  expect(reads).toBe(1);
   await page.evaluate(()=>{
     const create=URL.createObjectURL.bind(URL),blobs=new Map();
     URL.createObjectURL=blob=>{const url=create(blob);blobs.set(url,blob);return url;};
@@ -669,17 +674,22 @@ test('Owner runs local upgrade preflight on demand',async({page})=>{
   await panel.getByRole('button',{name:'升级前预检'}).click();
   await expect(panel).toContainText('数据卷可用空间');
   await expect(panel).toContainText('数据库结构版本');
+  await page.locator('.ih-head').getByText('English',{exact:true}).click();
+  await expect(panel).toContainText('Data volume free');
+  await expect(panel).toContainText('store the master key separately');
+  await page.locator('.ih-head').getByText('简体中文',{exact:true}).click();
   await panel.getByText('前往加密备份').click();
   await expect(page.locator('#ih-backups')).toBeInViewport();
   expect(reads).toEqual(['GET?check=preflight']);
 });
 
 test('Owner upgrade requires trusted target and clears password after submit',async({page})=>{
-  let payload;
+  let payload,posts=0,checks=0;
+  page.on('request',req=>{if(req.url().includes('/system/version?check='))checks++;});
   const digest='sha256:'+'b'.repeat(64);
   await page.route('**/api/v1/system/upgrade',route=>{
-    if(route.request().method()==='POST')payload=route.request().postDataJSON();
-    return route.fulfill({json:payload?{success:true}:{phase:'idle',ready:true}});
+    if(route.request().method()==='POST'){payload=route.request().postDataJSON();posts++;}
+    return route.fulfill({json:route.request().method()==='POST'?{success:true}:payload?{phase:'reverted',ready:false}:{phase:'idle',ready:true}});
   });
   await page.route('**/api/v1/system/version?check=release',route=>route.fulfill({json:{state:'newer',tag:'v2.0.0',signature:{status:'verified',compatible:true,digest,targetSchema:9}}}));
   await page.route('**/api/v1/system/version?check=1',route=>route.fulfill({json:{status:'unavailable'}}));
@@ -689,12 +699,29 @@ test('Owner upgrade requires trusted target and clears password after submit',as
   await expect(box).toContainText('升级服务就绪');
   await expect(install).toBeHidden();
   await box.getByText('检查更新',{exact:true}).click();
-  const pass=box.getByPlaceholder('确认 Owner 当前密码');
-  await pass.fill('test-only');page.once('dialog',d=>d.accept());
+  const pass=box.locator('input[autocomplete="current-password"]');
+  const language=name=>page.locator('.ih-head').getByText(name,{exact:true}).click();
+  await pass.fill('test-only');
+  await language('English');
+  await expect(box.getByText('Back up and upgrade',{exact:true})).toBeVisible();
+  await expect(box).toContainText('Release v2.0.0');
+  await expect(box).toContainText('Valid release signature');
+  await expect(pass).toHaveValue('test-only');
+  await language('简体中文');
+  expect(posts).toBe(0);
+  expect(checks).toBe(2);
+  page.once('dialog',d=>d.accept());
   await install.click();
   await expect(install).toBeHidden();
   expect(payload).toEqual({digest,password:'test-only'});
   await expect(pass).toHaveValue('');
+  await language('English');
+  await expect(box).toContainText('Previous image restored',{timeout:7000});
+  await language('简体中文');
+  await expect(box).toContainText('已回滚旧镜像');
+  await expect(install).toBeHidden();
+  expect(posts).toBe(1);
+  expect(checks).toBe(2);
 });
 
 test('mail refresh preserves reader and scroll, suspends for batch and other views',async({page})=>{

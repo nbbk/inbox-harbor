@@ -496,6 +496,12 @@
     const [read,download]=box.querySelectorAll("button");
     const output=box.querySelector("[data-output]"),status=box.querySelector("[role=status]");
     let report;
+    mailLabel(box.firstChild,box.firstChild.textContent,"System monitoring and diagnostics");
+    mailLabel(box.children[1],box.children[1].textContent,"Samples are taken on demand and reused for 10 seconds. Reports include resource usage, versions, counts and task states. They exclude mail, user addresses, secrets and server paths.");
+    mailLabel(read,read.textContent,"Read system status");
+    mailLabel(download,download.textContent,"Download diagnostics");
+    const metrics={"进程 CPU":"Process CPU","常驻内存":"Resident memory","运行时长":"Uptime","数据库":"Database","可用空间":"Free space","数据分区容量":"Data volume capacity","启用用户":"Enabled users","近 15 分钟活跃用户":"Active users in 15 minutes","有效会话":"Active sessions","邮箱账户":"Mail accounts","归档邮件":"Archived messages","当前后台取件":"Active background fetches","通知已投递":"Notifications delivered","通知待处理 / 发送中":"Notifications pending / sending","通知失败":"Notifications failed","通知跳过 / 未知":"Notifications skipped / unknown","测试投递":"Test deliveries","卷内快照目录":"Snapshot directories on volume"};
+    const messagesEn={disk_low:"Less than 512 MiB or 5% free on the data volume. Review capacity and plan expansion.",storage_unknown:"Some disk metrics are unavailable. Check data mounts and permissions.",paused:"Automatic fetching paused. Resume in sync settings.",sync:"Recent sync activity includes failures or status changes. Check sync settings and mail connections.",delivery:"Failed deliveries recorded. Affected users should review channels and retries."};
     const bytes=n=>n==null?"未知":n>=1073741824?(n/1073741824).toFixed(2)+" GiB":(n/1048576).toFixed(1)+" MiB";
     const messages={
       disk_low:"数据分区可用空间低于 512 MiB 或 5%，请检查容量并安排扩容。",
@@ -506,14 +512,14 @@
     };
     read.onclick=async()=>{
       read.disabled=download.disabled=true;
-      status.textContent="正在采样…";output.replaceChildren();report=null;
+      mailLabel(status,"正在采样…","Sampling…");output.replaceChildren();report=null;
       try{
         const result=await request("/api/v1/system/diagnostics");
         if(!box.isConnected)return;
         const {runtime,disk,data,sync,generatedAt,warnings}=result.report;
         const d=data.deliveries;
-        status.textContent="采样时间 "+new Date(generatedAt).toLocaleString()+" · v"+result.report.version+" · 数据库结构版本 "+data.schema;
-        for(const key of warnings)output.append(element("p","",messages[key]));
+        mailLabel(status,"采样时间 "+new Date(generatedAt).toLocaleString()+" · v"+result.report.version+" · 数据库结构版本 "+data.schema,"Sampled "+new Date(generatedAt).toLocaleString()+" · v"+result.report.version+" · Schema "+data.schema);
+        for(const key of warnings)output.append(mailLabel(element("p",""),messages[key]||key,messagesEn[key]||key));
         const grid=element("div","");
         grid.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:12px";
         const seconds=runtime.uptimeSeconds;
@@ -529,10 +535,14 @@
           const tile=element("div","");
           tile.style.cssText="padding:12px;border:1px solid #dae6ec;border-radius:10px;display:grid;gap:6px";
           tile.append(element("span","ih-muted",title),element("strong","",String(value)));grid.append(tile);
+          mailLabel(tile.firstChild,title,metrics[title]||title);
+          if(title==="运行时长")mailLabel(tile.lastChild,value,Math.floor(seconds/3600)+" h "+Math.floor(seconds%3600/60)+" min");
+          else if(value==="未知")mailLabel(tile.lastChild,value,"Unknown");
         }
         output.append(grid,element("p","ih-muted","CPU 按单核 100% 计，多核可超过 100%。数据库主文件另有 WAL "+bytes(disk.wal)+"、共享内存 "+bytes(disk.shared)+"。快照目录数不代表备份完整或可恢复。通知统计为现存记录，失败项可能仍会重试。"));
+        mailLabel(output.lastChild,output.lastChild.textContent,"CPU is measured per core and can exceed 100%. Additional database files: WAL "+(disk.wal==null?"Unknown":bytes(disk.wal))+", shared memory "+(disk.shared==null?"Unknown":bytes(disk.shared))+". Snapshot counts do not guarantee recovery. Delivery totals reflect retained records. Failed deliveries may retry.");
         report=result.report;download.disabled=false;
-      }catch{status.textContent="读取失败，请稍后重试。";}
+      }catch{mailLabel(status,"读取失败，请稍后重试。","Unable to load diagnostics. Try again later.");}
       finally{read.disabled=false;}
     };
     download.onclick=()=>{
@@ -662,19 +672,26 @@
     actions.append(button,history);
     box.append(element("h2","","系统版本"),current,
       element("p","ih-muted","检查更新会查询 GitHub 主分支和最近 100 条发布中的最高稳定版本号，缓存 1 分钟。预检仅在本机运行，两项操作均不会安装更新。"),actions,result);
+    mailLabel(box.firstChild,"系统版本","System version");
+    mailLabel(current,current.textContent,"Loading running version…");
+    mailLabel(box.children[2],box.children[2].textContent,"Check GitHub main and the highest stable version among the latest 100 releases. Results are cached for one minute. Preflight runs locally. Neither action installs updates.");
+    mailLabel(button,"检查更新","Check for updates");
+    mailLabel(history,history.textContent,"Commit history ↗");
     async function load(check) {
       button.disabled = true;
-      if (check) result.textContent = "正在查询 GitHub…";
+      if (check) mailLabel(result,"正在查询 GitHub…","Checking GitHub…");
       try {
         const data = await request("/api/v1/system/version" + (check ? "?check=1" : ""));
-        current.textContent = "运行版本 v" + data.version + " · " + (data.revision ? data.revision.slice(0,12) : "未记录构建提交");
+        mailLabel(current,"运行版本 v" + data.version + " · " + (data.revision ? data.revision.slice(0,12) : "未记录构建提交"),"Running v"+data.version+" · "+(data.revision?data.revision.slice(0,12):"No build commit recorded"));
         if (check) {
           const labels = {current:"与主分支一致",available:"与主分支不同，请核对变更后再升级",unknown:"无法比较，请使用新版部署脚本重新构建",unavailable:"无法获取版本，请检查服务器网络或稍后重试"};
           result.textContent = (data.latest ? "main " + data.latest.slice(0,12) + " · " : "") + labels[data.status] + " · " + new Date(data.checkedAt).toLocaleString();
+          const states={current:"Matches main",available:"Differs from main. Review changes before upgrading.",unknown:"Cannot compare. Rebuild with the latest deployment script.",unavailable:"Cannot retrieve version. Check server connectivity or try later."};
+          mailLabel(result,result.textContent,(data.latest?"main "+data.latest.slice(0,12)+" · ":"")+(states[data.status]||"Unknown")+" · "+new Date(data.checkedAt).toLocaleString());
         }
       } catch {
-        if (!check) current.textContent = "运行版本未知";
-        result.textContent = "版本信息读取失败，请稍后重试。";
+        if (!check) mailLabel(current,"运行版本未知","Running version unknown");
+        mailLabel(result,"版本信息读取失败，请稍后重试。","Version unavailable. Try again later.");
       } finally { if(!check) button.disabled = false; }
     }
     const pre=element("button","ih-button ih-button-quiet","升级前预检");
@@ -691,6 +708,11 @@
     const refresh=element("button","ih-button ih-button-quiet","刷新升级状态");
     install.type=refresh.type="button";
     password.type="password";password.autocomplete="current-password";password.placeholder="确认 Owner 当前密码";
+    mailLabel(pre,pre.textContent,"Run upgrade preflight");
+    mailLabel(releases,releases.textContent,"Releases ↗");
+    mailLabel(install,install.textContent,"Back up and upgrade");
+    mailLabel(refresh,refresh.textContent,"Refresh upgrade status");
+    mailLabel(password,password.placeholder,"Confirm current owner password","placeholder");
     progress.setAttribute("role","status");
     upgrade.append(progress,password,install,refresh);
     box.append(upgrade);
@@ -700,39 +722,43 @@
       install.disabled=submitting;
     }
     const phases={disabled:"未启用独立升级服务",idle:"升级服务就绪",offline:"升级服务暂不可用",preparing:"正在预检并创建备份",checking:"正在独立验签",pulling:"正在拉取镜像",verifying:"正在复核备份",switching:"正在切换并检查健康状态",rollback:"正在回滚镜像",failed:"升级前检查或准备失败，未切换镜像",complete:"升级完成，请刷新页面",reverted:"新版本未通过检查，已回滚旧镜像",emergency:"回滚未确认，请联系运维人员检查宿主机"};
+    const phasesEn={disabled:"Standalone updater disabled",idle:"Updater ready",offline:"Updater unavailable",preparing:"Running preflight and creating a backup",checking:"Verifying signature independently",pulling:"Pulling image",verifying:"Rechecking backup",switching:"Switching image and checking health",rollback:"Rolling back image",failed:"Preflight or preparation failed. Image unchanged.",complete:"Upgrade complete. Refresh this page.",reverted:"New version failed checks. Previous image restored.",emergency:"Rollback unconfirmed. Ask the operator to check the host."};
     async function readUpgrade(){
       clearTimeout(poll);
       let repeat=false;
       try{
         const data=await request("/api/v1/system/upgrade");
         ready=!!data.ready;
-        progress.textContent=(phases[data.phase]||"状态未知")+(data.at?" · "+new Date(data.at).toLocaleString():"");
+        mailLabel(progress,(phases[data.phase]||"状态未知")+(data.at?" · "+new Date(data.at).toLocaleString():""),(phasesEn[data.phase]||"Unknown status")+(data.at?" · "+new Date(data.at).toLocaleString():""));
         repeat=["preparing","checking","pulling","verifying","switching","rollback"].includes(data.phase);
-      }catch{ready=false;progress.textContent="暂时无法连接，稍后刷新升级状态";repeat=true;}
+      }catch{ready=false;mailLabel(progress,"暂时无法连接，稍后刷新升级状态","Connection unavailable. Refresh upgrade status later.");repeat=true;}
       controls();
       if(repeat&&upgrade.isConnected)poll=setTimeout(readUpgrade,5000);
     }
     refresh.onclick=readUpgrade;
     install.onclick=async()=>{
       if(!password.value||!target||!ready||submitting)return;
-      if(!confirm("将创建加密备份并切换至 "+target.tag+"。服务会短暂中断，失败时仅回退镜像。已单独保管主密钥？"))return;
+      if(!confirm(uiText("将创建加密备份并切换至 "+target.tag+"。服务会短暂中断，失败时仅回退镜像。已单独保管主密钥？","Create an encrypted backup and switch to "+target.tag+"? Expect a brief interruption. Failure rolls back only the image. Have you stored the master key separately?")))return;
       const body=JSON.stringify({digest:target.digest,password:password.value});
       password.value="";submitting=true;controls();
-      progress.textContent="正在二次验证、检查版本并创建备份…";
+      mailLabel(progress,"正在二次验证、检查版本并创建备份…","Verifying credentials, checking the release and creating a backup…");
       try{
         await request("/api/v1/system/upgrade",{method:"POST",body});
-        target=null;progress.textContent="已提交升级请求";poll=setTimeout(readUpgrade,1500);
-      }catch(error){progress.textContent=error.message;}
+        target=null;mailLabel(progress,"已提交升级请求","Upgrade request submitted");poll=setTimeout(readUpgrade,1500);
+      }catch(error){mailLabel(progress,error.message,error.message);}
       finally{submitting=false;controls();}
     };
     controls();readUpgrade();
     async function loadRelease(){
       target=null;password.value="";controls();
-      release.replaceChildren(element("p","ih-muted","正在查询正式版本…"));
+      release.replaceChildren(mailLabel(element("p","ih-muted"),"正在查询正式版本…","Checking releases…"));
       try{
         const data=await request("/api/v1/system/version?check=release");
         const labels={empty:"暂无正式发布",unknown:"无法确定正式版本，请查看发布列表",current:"运行提交与发布标签一致",newer:"发现更高版本号，请核对提交和兼容性",older:"发布版本号低于当前版本",different:"版本号相同或无法比较，尚未确认运行提交一致",unresolved:"发布标签对应的提交尚未确认",unavailable:"正式版本查询失败，稍后可重试"};
         release.replaceChildren(element("h3","","正式版 "+(data.tag||"")),element("p","",labels[data.state]||"未知"));
+        const states={empty:"No stable releases",unknown:"Cannot determine version. Check the release list.",current:"Running commit matches the release tag",newer:"Higher version found. Review commits and compatibility.",older:"Release version is lower than the running version",different:"Version numbers match or cannot be compared. Commit match unconfirmed.",unresolved:"Release tag commit unconfirmed",unavailable:"Release check failed. Try again later."};
+        mailLabel(release.firstChild,release.firstChild.textContent,"Release "+(data.tag||""));
+        mailLabel(release.lastChild,release.lastChild.textContent,states[data.state]||"Unknown");
         if(data.tag){
           const proof=data.signature;
           if(data.state==="newer"&&proof?.status==="verified"&&proof.compatible){
@@ -743,18 +769,25 @@
             ?"发布签名有效 · "+(proof.compatible?"同库版本和平台匹配，仍需部署检查":"不满足新版、平台或数据库版本条件")
             :(hints[proof?.status]||"无法核实发布身份")+"，不可自动安装";
           release.append(element("p","",message));
+          const reasons={unsigned:"Signed manifest missing",untrusted:"No release public key configured",invalid:"Invalid signature or manifest tag mismatch"};
+          mailLabel(release.lastChild,message,proof?.status==="verified"
+            ?"Valid release signature · "+(proof.compatible?"Schema and platform match. Deployment checks still required.":"Version, platform or schema requirements not met.")
+            :(reasons[proof?.status]||"Release identity unverified")+". Automatic installation unavailable.");
           if(proof?.status==="verified")release.append(element("p","ih-muted","目标库版本 "+proof.targetSchema+" · 镜像 "+proof.digest));
+          if(proof?.status==="verified")mailLabel(release.lastChild,release.lastChild.textContent,"Target schema "+proof.targetSchema+" · Image "+proof.digest);
           const link=element("a","","查看发布详情 ↗");
+          mailLabel(link,link.textContent,"Release details ↗");
           link.href=releases.href+"/tag/"+encodeURIComponent(data.tag);
           link.target="_blank";link.rel="noopener noreferrer";
           release.append(element("p","ih-muted",[data.publishedAt?new Date(data.publishedAt).toLocaleDateString():"",data.sha?.slice(0,12)].filter(Boolean).join(" · ")),link);
           const notes=element("p","",data.notes||"暂无更新说明");
+          if(!data.notes)mailLabel(notes,"暂无更新说明","No release notes");
           notes.style.whiteSpace="pre-wrap";release.append(notes);
         }
-      }catch{release.textContent="正式版本查询失败";}
+      }catch{release.replaceChildren(mailLabel(element("p",""),"正式版本查询失败","Release check failed"));}
     }
     pre.onclick=async()=>{
-      pre.disabled=true;report.textContent="正在检查本机环境…";
+      pre.disabled=true;report.replaceChildren(mailLabel(element("p",""),"正在检查本机环境…","Checking local environment…"));
       try{
         const data=await request("/api/v1/system/version?check=preflight");
         const {free,required,sufficient}=data.capacity;
@@ -770,7 +803,16 @@
           element("p","","数据卷可用空间 "+size(free)+" · 备份预计至少需要 "+size(required)),
           element("p","","最近备份或校验记录："+(data.lastCheck?new Date(data.lastCheck).toLocaleString():"无")),
           element("p","ih-muted","历史记录不能保证文件仍可恢复。请先生成并校验新备份，另存主密钥。此处未检查镜像磁盘、目标签名和迁移兼容性。"));
+        const warningText={"当前服务需要 Node.js 24 或更新版本":"Node.js 24 or newer required","数据库连接处于只读查询模式":"Database connection is query-only","数据卷空间不足":"Insufficient data volume space","无法确认数据卷空间":"Data volume capacity unknown","未找到成功备份或校验记录":"No successful backup or verification recorded"};
+        const lines=["Local preflight · "+new Date(data.checkedAt).toLocaleString(),
+          warnings.length?"Resolve first: "+warnings.map(w=>warningText[w]||w).join(", "):"Basic environment checks passed",
+          "Node.js "+data.node+" · Schema "+data.schema,
+          "Data volume free: "+(free==null?"Unknown":size(free))+" · Estimated backup minimum: "+(required==null?"Unknown":size(required)),
+          "Last backup or verification: "+(data.lastCheck?new Date(data.lastCheck).toLocaleString():"None"),
+          "Past checks cannot guarantee recovery. Create and verify a fresh backup and store the master key separately. Image disk space, target signature and migration compatibility were not checked here."];
+        lines.forEach((en,i)=>mailLabel(report.children[i],report.children[i].textContent,en));
         const go=element("button","ih-button ih-button-quiet","前往加密备份");
+        mailLabel(go,go.textContent,"Go to encrypted backups");
         go.type="button";go.onclick=()=>document.getElementById("ih-backups")?.scrollIntoView({block:"start"});
         report.append(go);
       }catch(error){report.textContent=error.message;}
