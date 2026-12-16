@@ -1608,6 +1608,9 @@ test("install entry and offline root never replay private API data",async({page,
   });
   await panel.getByRole("button",{name:"安装到此设备"}).click();
   await expect(panel).toContainText("已取消");
+  await page.locator(".ih-head").getByText("English",{exact:true}).click();
+  await expect(panel.getByRole("status")).toContainText("Cancelled");
+  await expect(panel).toContainText("Add to Home Screen");
   const probe=()=>page.evaluate(async()=>Promise.all(["/api/auth/me","/api/mails?page=1"].map(async url=>{
     try{return (await fetch(url,{cache:"no-store"})).status;}catch{return "offline";}
   })));
@@ -1615,9 +1618,13 @@ test("install entry and offline root never replay private API data",async({page,
   try{
     await context.setOffline(true);
     await expect(page.locator("#ih-network")).toBeVisible();
+    await expect(page.locator("#ih-network")).toContainText("Offline.");
+    await page.locator(".ih-head").getByText("简体中文",{exact:true}).click();
+    await expect(page.locator("#ih-network")).toContainText("网络已断开");
     expect(await probe()).toEqual(["offline","offline"]);
     const response=await page.goto("/",{waitUntil:"domcontentloaded"});
     expect(response.fromServiceWorker()).toBe(true);
+    await expect(page.getByRole("link",{name:"Reconnect",exact:true})).toHaveAttribute("href","/");
     await expect(page.locator("body")).toContainText("离线");
     await expect(page.locator("body")).not.toContainText("qa-owner@example.com");
     expect(await page.evaluate(async()=>await caches.keys())).toEqual([]);
