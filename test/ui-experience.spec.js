@@ -2189,3 +2189,28 @@ for(const success of [false,true])test("authenticator key clears before late ver
   await expect(panel).not.toContainText("EXPIRYFIXTURE");
   await expect(panel.getByRole("button",{name:"查看双重验证状态",exact:true})).toBeVisible();
 });
+
+test("saved backup schedule survives a failed list refresh without another write",async({page})=>{
+  let writes=0,fail=false;
+  await page.route("**/api/v1/system/backups",route=>{
+    if(route.request().method()==="PUT"){
+      writes++;fail=true;
+      return route.fulfill({json:{success:true}});
+    }
+    if(fail){fail=false;return route.fulfill({status:503,json:{message:"fixture"}});}
+    return route.fulfill({json:{items:[],settings:{intervalHours:writes?12:0,keep:writes?10:7}}});
+  });
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="admin"]').click();
+  const box=page.locator("#ih-backups");
+  await box.locator("select").selectOption("12");
+  await box.locator("input[type=number]").fill("9");
+  await box.getByText("保存备份计划",{exact:true}).click();
+  await expect(box.getByRole("status")).toContainText("备份计划已保存，但列表刷新失败");
+  await expect(box.getByText(/备份计划尚未保存/)).toBeHidden();
+  await page.locator(".ih-head").getByText("English",{exact:true}).click();
+  await expect(box.getByRole("status")).toContainText("Backup schedule saved. List refresh failed");
+  await box.getByText("Refresh backups",{exact:true}).click();
+  await expect(box.locator("input[type=number]")).toHaveValue("10");
+  expect(writes).toBe(1);
+});
