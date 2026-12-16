@@ -1,151 +1,84 @@
 # 部署指南
 
-Docker Compose 是 InboxHarbor 的默认部署方式。Compose 会把应用数据放入命名卷 `inboxharbor-data`，并且只把服务发布到服务器本机的 `127.0.0.1:5555`。
+本指南以 Linux、Docker Engine 和 Compose v2 为例。普通安装不要求宿主机 Node.js。可使用宝塔终端或 SSH 完成首次部署。命令在服务器运行，不需要在个人电脑保存源码。
 
-## 宝塔面板安装 Docker
+## 先确定部署模式
 
-1. 在宝塔面板的软件商店安装“Docker 管理器”；确认它同时安装 Docker Engine 与 Docker Compose 插件。
-2. 使用宝塔终端或 SSH 登录服务器，确认：`docker --version` 与 `docker compose version` 都有输出。
-3. 选择一个仅管理员可读的目录，例如 `/www/wwwroot/InboxHarbor`。不要让 Web 服务器直接提供该目录中的文件。
+- 第一次安装使用下方流程。已安装请转到[运维手册](operations.md)，先确认项目名、卷和密钥。不要重新初始化 Owner。
+- 需要从后台安装签名版本时，另按[受控升级](operations.md#受控升级)配置独立服务。未启用时仍可在网页查看版本。
+- 默认卷名固定为 `inboxharbor-data`。同一 Docker 主机不要按本指南启动第二套实例，改目录名也会复用这个卷。
 
-## 下载源码
+## 安装前检查
 
-仓库为公开仓库。服务器无需登录 GitHub，也不需要配置账号密码、Personal Access Token、SSH Key 或自定义 SSH 主机别名。首次安装直接使用 HTTPS 克隆：
+1. 准备独立域名，解析到服务器。宝塔可从软件商店安装 Docker 管理器和 Nginx。只向用户开放 HTTPS，应用端口 5555 保留回环绑定。
+2. 以服务器管理员身份检查工具和空间。Compose 帮助中应有 `--wait-timeout`。如果已存在同名卷或容器，先查清来源。
 
 ```sh
-git clone https://github.com/nbbk/inbox-harbor.git /www/wwwroot/InboxHarbor
-cd /www/wwwroot/InboxHarbor
+git --version
+docker version
+docker compose version
+docker compose up --help | grep -- --wait-timeout
+docker volume ls --filter name=inboxharbor-data
+docker ps -a --filter volume=inboxharbor-data
+df -h
 ```
 
-如果 `/www/wwwroot/InboxHarbor` 已经存在且此前就是该仓库，不要再次执行 `git clone`，请按下方“更新、状态与日志”运行 `git pull --ff-only origin main`。如果目录存在但不是 Git 仓库，请先备份其中的数据并换一个空目录，避免覆盖现有文件。
+3. 将代码置于静态站点目录之外。先确认来源、分支和提交。目录已存在时停止，不覆盖旧文件。
+
+```sh
+git clone --branch main https://github.com/nbbk/inbox-harbor.git /opt/inbox-harbor
+cd /opt/inbox-harbor
+git remote get-url origin
+git log -1 --oneline
+git status --short
+```
 
 ## 首次启动
 
-不配置 OAuth 也能先启动。最省事的方式：
+先把下面示例域名替换成自己的 HTTPS 根地址。不要加路径、查询参数或尾部斜杠。首次登录会检查请求来源，不能等登录后再修正错误域名。已有 .env 时用编辑器修改，保留其他内容。
 
 ```sh
-cd /www/wwwroot/InboxHarbor
-chmod +x scripts/start-linux.sh
-./scripts/start-linux.sh
-```
-
-脚本会构建 Node.js 24 镜像、启动容器，并输出程序自动生成的管理口令。无需安装宿主机 Node.js，也无需手工生成口令。
-
-查询管理口令：
-
-```sh
-docker compose exec -T inboxharbor npm run credentials
-```
-
-## Docker 手动部署（不使用一键脚本）
-
-如果希望逐条确认每一步，可不用 `scripts/start-linux.sh`，直接执行：
-
-```sh
-cd /www/wwwroot/InboxHarbor
-docker --version
-docker compose version
-docker compose build --pull
-docker compose up -d
+cd /opt/inbox-harbor
+(umask 077; set -C; printf '%s\n' 'PUBLIC_BASE_URL=https://mail.example.com' > .env)
+docker compose config --quiet
+sh scripts/start-linux.sh
 docker compose ps
-docker compose logs --tail=100 inboxharbor
-docker compose exec -T inboxharbor npm run credentials
+curl -fsS -o /dev/null http://127.0.0.1:5555/
 ```
 
-看到容器状态为 `healthy` 后，通过 `http://127.0.0.1:5555` 或已配置的反向代理域名访问。若状态不是 `healthy`，先查看上面的日志，不要反复删除数据卷。
+脚本会构建 Node 24 镜像、等待容器健康并显示管理口令。请使用私人终端，不要录屏或上传输出。干净的 Git 仓库会记录构建提交。首次构建需要能访问镜像仓库及 npm。失败时核对磁盘、容器状态及本机日志，避免清空卷重试。
+
+默认在卷内生成主密钥和管理口令。也可在**新建数据库前**通过受保护的 .env 配置 `INBOXHARBOR_MASTER_KEY`（64 个十六进制字符或 32 字节的 Base64）和 `INBOXHARBOR_ADMIN_TOKEN`。不要在已有数据库上直接更换密钥。立即按[恢复手册](recovery.md)独立保存原密钥。
 
 ## 宝塔 / Nginx 反向代理
 
-Compose 已固定 `127.0.0.1:5555:5555`，不要改成 `0.0.0.0:5555:5555`。在宝塔“网站”中新建域名并配置反向代理到 `http://127.0.0.1:5555`，启用 HTTPS 证书及 WebSocket 支持。登录 InboxHarbor 后进入“连接器设置”，把外部访问地址填写为完整 HTTPS 域名，例如 `https://mail.example.com`，再按页面向导配置 Google 与 Microsoft。
+1. 创建域名站点并申请证书，HTTP 跳转 HTTPS。网站根目录不能指向项目、备份或数据目录。先限制访问来源，完成 Owner 初始化后再开放。
+2. 宝塔反代目标为 `http://127.0.0.1:5555`，发送域名设为原访问域名。使用 Nginx 时，在对应 HTTPS server 内配置下方规则。已有 location / 时编辑已有规则，避免重复。关闭代理缓存与缓冲，保持 SSE 提醒连接。
 
-也可以使用高级环境变量方式，在 `.env` 中设置：
-
-```dotenv
-PUBLIC_BASE_URL=https://mail.example.com
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:5555;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 360s;
+}
 ```
 
-使用 `.env` 时执行 `docker compose up -d --force-recreate` 使其生效。Google OAuth 回调地址必须精确登记为 `https://mail.example.com/auth/google/callback`。完整 OAuth 创建步骤见 [OAuth 配置](oauth.md)。
+3. 在面板测试配置并重载，或使用对应 Nginx 安装的 `nginx -t`，通过后重载。用无痕窗口访问实际 HTTPS 地址，确认首页、登录、隐私政策和服务条款都能打开。不要缓存用户接口、附件或分享链接。
+4. 默认 Compose 没有传入 TRUST_PROXY。不要假设应用已使用转发地址进行限流。多人共用反代时如出现集中限流，先复核实际网络拓扑与可信代理边界。
 
-## 更新、状态与日志
+## 初始化与验收
 
-### 第一次更新或修复 dubious ownership
-
-如果出现 `fatal: detected dubious ownership in repository`，说明当前执行 Git 的系统用户与目录所有者不同。对这个准确目录添加信任，然后更新；不要设置 `safe.directory '*'`：
-
-```sh
-git config --global --add safe.directory /www/wwwroot/InboxHarbor
-cd /www/wwwroot/InboxHarbor
-git remote set-url origin https://github.com/nbbk/inbox-harbor.git
-git pull --ff-only origin main
-docker compose up -d --build
-docker compose ps
-docker compose logs -f --tail=200 inboxharbor
-```
-
-`git config` 只需成功执行一次。公开仓库正常执行 `git pull` 不需要凭据；上述 `git remote set-url` 会同时修正旧 SSH 地址和错误远端。
-
-### 后续一键更新
-
-```sh
-cd /www/wwwroot/InboxHarbor
-chmod +x scripts/update-linux.sh
-./scripts/update-linux.sh
-```
-
-脚本会核对仓库根目录，并在发现任何已跟踪修改或非忽略的未跟踪文件时停止；工作区干净后才会仅快进拉取 `origin/main`、重建容器并显示状态。请按提示运行 `git status` 检查，不要使用 `git reset --hard`。
-
-## 备份与恢复
-
-数据库位于命名卷；默认自动生成的主密钥和管理口令也在同一卷。先使用应用命令生成 SQLite 一致性快照（带 SHA-256 manifest），再将该**快照目录**导出到卷外、仅 root 可读的目录：
-
-```sh
-mkdir -p /root/inboxharbor-backups
-chmod 700 /root/inboxharbor-backups
-docker compose stop inboxharbor
-docker compose run --rm inboxharbor npm run backup
-# 将输出的 migration-backup-... 目录名替换到下方 <snapshot>
-docker run --rm -v inboxharbor-data:/data -v /root/inboxharbor-backups:/export alpine sh -c 'cp -a /data/<snapshot> /export/<snapshot> && chmod -R go-rwx /export/<snapshot>'
-sha256sum /root/inboxharbor-backups/<snapshot>/manifest.json | tee /root/inboxharbor-backups/<snapshot>/manifest.json.sha256
-docker compose start inboxharbor
-```
-
-如果 `.env` 提供 `INBOXHARBOR_MASTER_KEY` 或管理口令，它不写入应用快照；单独以 `install -m 600 .env /root/inboxharbor-backups/inboxharbor.env` 备份。环境密钥快照只记录不可逆 verifier，恢复时必须提供同一密钥。
-
-恢复绝不先清空 live 卷。先校验导出 manifest，再创建一份当前 live 快照，把已验证的快照目录暂存回卷，最后由应用执行 staging、SQLite/解密校验和原子切换：
-
-```sh
-sha256sum -c /root/inboxharbor-backups/<snapshot>/manifest.json.sha256
-docker compose stop inboxharbor
-docker compose run --rm inboxharbor npm run backup
-docker run --rm -v inboxharbor-data:/data -v /root/inboxharbor-backups:/export alpine sh -c 'test -f /export/<snapshot>/manifest.json && cp -a /export/<snapshot> /data/<snapshot>'
-docker compose run --rm inboxharbor npm run backup -- --restore <snapshot>
-docker compose up -d
-```
-
-若使用环境密钥，先以权限 600 恢复/加载正确 `.env`，否则应用会在触碰 live 数据前拒绝恢复。不要运行 `docker compose down -v`，它会删除命名卷；也不要只恢复数据库而丢失 `inboxharbor.key`。
-
-## 卸载
-
-保留数据的卸载：`docker compose down`。确认不再需要数据后，先完成备份，再执行 `docker compose down -v`。
-
-## 常见错误
-
-- `permission denied`：容器使用非 root 用户；不要手工把命名卷内文件设成 root 所有。若自行改为 bind mount，确保目录可由容器 node 用户写入。
-- `detected dubious ownership`：执行 `git config --global --add safe.directory /www/wwwroot/InboxHarbor`，然后重新运行 `git pull --ff-only origin main`；不要使用通配符信任所有仓库。
-- `OAuth 配置缺失`：进入网页“连接器设置”，填写对应平台 Client ID；Google 还需要 Client Secret，然后点击“保存并检测配置”。
-- Google redirect mismatch：复制“连接器设置”页面生成的回调地址，并确认它与 Google 控制台登记值完全一致（含 https、域名和路径）。
-- 无法访问面板：先执行 `docker compose ps` 和 `docker compose logs --tail=200 inboxharbor`；Nginx 应代理到 `127.0.0.1:5555`。
+1. 在登录页选择“首次设置 Owner”，输入管理口令、站点邮箱和至少 12 位的独立密码。需要重新查看口令时在项目目录运行 `docker compose exec -T inboxharbor npm run credentials`。该命令仅反映环境变量中的连接器状态。
+2. 复制一次性恢复码到离线密码管理器，退出再登录。进入个人中心绑定验证器。后台填写站点名称、Logo、运营者和联系邮箱，并在未登录窗口核对公开信息。
+3. Owner 按[邮箱接入](oauth.md)配置连接器，普通成员只需连接各自邮箱。邀请一个测试成员，核对其无法进入管理后台或查看 Owner 邮件。
+4. 先用非敏感测试邮件验收收信、搜索、验证码、通知和可选发信。再创建手动备份，下载、校验并在隔离环境演练还原。记录运行版本与数据库版本后再正式使用。
 
 ## 非 Docker 备用方式
 
-仅适合临时调试或没有 Docker 的环境。先从 Node.js 官方渠道安装 Node.js 24 或更高版本，然后在项目目录逐条运行：
-
-```sh
-cd /www/wwwroot/InboxHarbor
-node --version
-npm --version
-npm ci --omit=dev
-npm start
-```
-
-`node --version` 必须是 `v24` 或更高。首次启动会在终端输出管理口令；忘记时另开终端进入项目目录运行 `npm run credentials`。默认数据写入项目目录，可在启动前设置 `DATA_DIR=/安全路径`。`npm start` 是前台进程，SSH 断开后会停止，因此生产环境仍建议使用 Compose，而不是用 `nohup` 临时托管。
+仅用于隔离调试。安装 Node.js 24，进入项目目录，执行 `npm ci --omit=dev`。预先设置独立、可写且不公开的 DATA_DIR，运行 `npm start`。另一个终端使用同一 DATA_DIR 执行 `npm run credentials`。前台进程会随终端退出。Compose 的 .env 不会自动成为独立 Node 进程的环境。

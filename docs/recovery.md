@@ -1,0 +1,112 @@
+# 备份与灾难恢复
+
+| 备份来源 | 还原工具 | 内容及风险 |
+|---|---|---|
+| 后台下载的 .ihb | snapshot.js | 加密数据库。必须另备原主密钥，恢复后会清理部分登录和自动任务状态 |
+| 停机执行 npm run backup | npm run backup -- --restore | 带 manifest.json 的目录。可能包含主密钥、管理口令和旧 data.json，按敏感原件保管 |
+
+两种格式不能互换。卷内备份无法应对整机损坏。始终另存异地副本，并将主密钥与加密包分开保管。不要把密钥放在代码目录、工单、聊天、截图或构建上下文。
+
+## 保存密钥
+
+先检查实际部署的密钥来源。以下为普通 Compose 项目目录内的命令。受控部署使用[对应 Compose 文件](operations.md#受控升级)。以下只打印来源。
+
+```sh
+docker compose exec -T inboxharbor node -e 'console.log(process.env.INBOXHARBOR_MASTER_KEY ? "environment" : "file")'
+```
+
+- environment 模式从原密钥管理系统安全导出同一密钥。另备 .env 和实际注入的管理口令，权限限制为仅管理员可读。不要使用新的随机值代替。
+- file 模式可以在服务器管理员的私有终端执行以下命令。核实复制出的文件是 32 字节，将整个私密目录转存到独立加密介质并验证可读取。不要把二进制 key 当成文本复制。
+
+```sh
+secret_dir=$(mktemp -d /root/inboxharbor-secrets-XXXXXXXX) &&
+docker compose cp inboxharbor:/data/inboxharbor.key "$secret_dir/inboxharbor.key" &&
+chmod 600 "$secret_dir/inboxharbor.key" &&
+test "$(wc -c < "$secret_dir/inboxharbor.key")" -eq 32 &&
+printf '%s\n' "$secret_dir"
+```
+
+若管理口令也来自文件，可另存 /data/inboxharbor.admin-token。服务端口令与 Owner 登录密码、恢复码、TOTP 密钥用途不同。
+
+## 日常在线备份
+
+1. Owner 打开管理后台的加密备份，选择立即备份。确认生成和校验成功，下载 .ihb 到受控存储，记录服务器时间、运行版本、提交和数据库版本。
+2. 自动计划默认关闭，默认保留 7 份。按需选择 6、12、24 或 168 小时，保留 1–30 份。保存后下次调度检查生效，无需重启。列表刷新保留修改，出现版本冲突时先记下草稿，重新读取再调整。恢复默认会关闭计划。撤销只能回到上一步设置，不能找回已轮换删除的文件。旧标签页须刷新，脚本客户端保存时传入 GET 返回的 policy.revision 作为 revision。
+3. 可选 WebDAV 使用公网 HTTPS 域名、443 端口和专用目录。保存地址、用户名和应用密码后，先选一份手动上传并确认回读校验。需要自动上传时另勾选并保存。配置保存不代表已验证。远端保留由存储端管理。
+4. 最近一次上传与最新自动包是两个状态。失败时检查目录、读写权限、配额和同名文件。自动上传失败后保留本地包，最早 15 分钟后在原配置下重试最新自动包。新周期到期优先生成新包，关闭计划会暂停重试。远端同名文件不会被覆盖。每分钟调度，繁忙时可能延后。
+5. 定期点击校验、恢复预览，比较 Owner、邮箱、邮件、会话和待发数量。预览不会切换实例。核对验证器是否变化。空间不足、密钥不匹配或校验错误时保留原件，查后台失败阶段与错误码，另选已验证副本。
+
+## 从 .ihb 还原到新目录
+
+在有对应版本源码、Node 24 和依赖的**隔离 Linux 环境**中演练，禁止对外发信或推送。以下命令从项目根目录执行。/safe 是受限目录，先准备加密包和密钥。目标 /safe/new-data 必须不存在。两种密钥方式二选一。
+
+文件密钥模式先确认未设置环境密钥。
+
+```sh
+test -z "${INBOXHARBOR_MASTER_KEY:-}" &&
+node snapshot.js /safe/archive.ihb /safe/new-data /safe/inboxharbor.key &&
+install -m 600 /safe/inboxharbor.key /safe/new-data/inboxharbor.key
+```
+
+环境密钥模式先向当前进程安全注入原 INBOXHARBOR_MASTER_KEY。独立 CLI 不会自动读取 Compose 的 .env。
+
+```sh
+test -n "${INBOXHARBOR_MASTER_KEY:-}" &&
+node snapshot.js /safe/archive.ihb /safe/new-data
+```
+
+CLI 只写数据库。先确认运行账户可读写新目录。隔离演练可在项目目录用 `DATA_DIR=/safe/new-data HOST=127.0.0.1 PORT=5556 npm start`，只允许本机访问。核对旧密码、快照时的验证器、成员隔离、邮箱及邮件正文，随后停止演练进程。正式切换应从原包重新还原到另一个全新目录，避免带入演练会话。
+
+## 切换与回退
+
+1. 进入维护窗口，关闭公网访问，停止升级任务，保存当前数据库和对应密钥。记下原镜像 ID、卷名、项目名和 .env，停掉原实例。任何检查失败都不要继续切换。
+2. 准备独立空卷，禁止覆盖原卷。以下示例仅适用于普通 Compose 和默认容器用户。先将上节重新还原的生产目录准备在 /safe/production-data。确认目录内只有预期数据库及必要密钥，使用原环境密钥的实例要保留对应 .env。
+
+```sh
+set -eu
+test -f /safe/production-data/inboxharbor.db
+vol="ih-recovered-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+cid=$(docker compose ps -aq inboxharbor)
+image=$(docker inspect --format '{{.Image}}' "$cid")
+test "$(docker inspect --format '{{.State.Running}}' "$cid")" = false
+test "$(docker image inspect --format '{{.Id}}' inboxharbor:local)" = "$image"
+docker volume create "$vol"
+docker run --rm --network none --user 0 --entrypoint sh \
+  --mount "type=volume,src=$vol,dst=/target,volume-nocopy" \
+  --mount type=bind,src=/safe/production-data,dst=/source,readonly \
+  "$image" -ec 'test -z "$(ls -A /target)"; cp -a /source/. /target/; chown -R node:node /target; chmod 700 /target'
+override="/root/$vol.yaml"
+(umask 077; set -C; printf 'volumes:\n  inboxharbor-data:\n    name: %s\n' "$vol" > "$override")
+printf '%s\n' "$override"
+docker compose -f compose.yaml -f "$override" up -d --no-build --pull never --wait
+```
+
+3. 此示例要求原项目仍有已停止的容器，且 inboxharbor:local 与记录的健康版本一致。新卷切换后，所有 Compose 管理命令都要保留该覆盖文件，持久记录其路径。普通脚本和独立升级器不适用于自定义卷。需要回退时先停止新实例并保存新增数据，再使用原 Compose 配置及原密钥启动原卷。禁止两个实例同时收发。
+4. .ihb 还原会清空会话、邀请、分享、恢复码、备份计划、WebDAV 和回收站清理策略，暂停部分待发任务。密码与验证器可能回到快照时状态。重新生成恢复码、核对成员与权限、重新配置备份和通知，检查原邮箱已发送目录后再决定是否重约。验证完成后才开放访问。
+
+## 停机目录快照与旧版回滚
+
+适用于仍持有原数据目录的维护窗口。先停止服务，保留容器。不要使用带删除卷参数的 down 命令。
+
+```sh
+docker compose stop inboxharbor
+docker compose run --rm --no-deps inboxharbor npm run backup
+```
+
+从输出 path 记录实际目录名。下面示例需要替换 SNAP。独立保存校验和与导出目录，导出后若不立即恢复，执行 `docker compose start inboxharbor`。
+
+```sh
+SNAP='migration-backup-替换为实际时间戳'
+dest=$(mktemp -d /root/ih-export-XXXXXXXX) &&
+docker compose cp "inboxharbor:/data/$SNAP" "$dest/$SNAP" &&
+(cd "$dest" && sha256sum "$SNAP/manifest.json" > manifest.sha256 && sha256sum -c manifest.sha256)
+```
+
+恢复时使用同一 DATA_DIR 路径和原环境密钥。先对当前状态另做快照，确认已停服。若卷内该快照已不存在，可先在导出目录核对校验和，再由管理员把完整目录复制回卷内同名空位置，核实容器用户可读且路径无链接。不可合并两个快照目录或编辑 manifest。核对 SNAP 后执行：
+
+```sh
+docker compose run --rm --no-deps inboxharbor npm run backup -- --restore "$SNAP" &&
+docker compose start inboxharbor
+```
+
+目录还原会检查清单、文件长度、哈希和解密结果，不能假设会执行 .ihb 的会话清理。保持隔离，复核会话、邀请、分享、凭据、旧计划和定时发信。若遇锁或恢复日志错误，保留暂存目录和原数据，停止重复操作并检查日志。

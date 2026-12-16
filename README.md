@@ -1,13 +1,13 @@
 <div align="center">
 
 # ⚓ InboxHarbor（收件港）
-### 本机优先的个人邮箱管理台
+### 免费自托管的多用户邮箱管理台
 
 [![Node.js Version](https://img.shields.io/badge/node-%3E%3D24-brightgreen.svg?style=flat-square&logo=node.js)](https://nodejs.org/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-orange.svg?style=flat-square)](https://github.com/nbbk/inbox-harbor)
 
-**为个人邮箱收件、验证码、完整正文通知而设计的本机优先管理台。默认只读，可按账户开启发信权限。**
+**集中管理多个邮箱、验证码和通知。发信默认关闭，通知默认仅提醒。**
 
 [功能特性](#-核心功能特性) • [Docker 部署](docs/deployment.md) • [OAuth 配置](docs/oauth.md) • [运维](docs/operations.md) • [安全与隐私](#-安全与隐私声明)
 
@@ -27,11 +27,11 @@
   - 内置智能解析引擎，自动从邮件正文中精确提取 4~8 位数字/字母验证码以及一次性激活/解封跳转链接。
 - 📋 **清晰的账户与权限管理**
   - 按账户查看读取/发信权限，敏感凭据不通过普通列表接口回显。
-- 📢 **多渠道完整正文通知**
+- 📢 **按渠道控制通知内容**
   - 支持 Telegram、Bark（iOS）、WxPusher、PushPlus、Server酱、企业微信、钉钉及通用 Webhook。
-  - 内置指纹级去重机制与本地代理网络支持（HTTP / SOCKS5），在国内网络环境亦可稳定推送。
-- 📥 **OAuth-only 账户接入**
-  - 只填写邮箱地址，再通过 Microsoft 或 Google 官方 OAuth 授权；不保存邮箱登录密码。
+  - 可按规则去重、设置免打扰，并按需选择摘要或分享链接。
+- 📥 **OAuth 与 IMAP/SMTP 接入**
+  - 支持 Google 和 Microsoft OAuth，也可以使用服务商允许的应用密码或授权码。IMAP/SMTP 凭据加密保存。
 - 🎨 **克制的响应式界面**
   - 白底、深海军蓝与海蓝强调色；适配桌面、平板和手机。
 
@@ -39,72 +39,19 @@
 
 ## 🚀 快速开始
 
-### 第一次进入与多用户
+### 按场景选择入口
 
-访问站点后用终端 `npm run credentials` 显示的本机管理口令完成唯一 Owner 初始化；它只用于首次 bootstrap 初始化，不是日常登录密码。初始化会一次性展示恢复码，立即复制到离线密码管理器。随后所有人使用邮箱与密码登录；Owner 可邀请成员，或在管理后台显式开启公开注册。详见 [运维速查](docs/operations.md#多用户与恢复码)。
+| 你要做什么 | 从哪里开始 |
+|---|---|
+| 首次安装、宝塔反代、HTTPS 登录 | [部署指南](docs/deployment.md) |
+| 连接 Gmail、Outlook 和其他邮箱 | [邮箱接入](docs/oauth.md) |
+| 调整收信、备份、升级或回滚 | [运维手册](docs/operations.md) |
+| 从旧单用户版迁移 | [旧 KV 数据迁移](docs/operations.md#旧-kv-数据迁移) |
+| 从加密包或停机快照恢复 | [恢复手册](docs/recovery.md) |
 
-不要手工填写 Google/Microsoft Client 环境变量：以 Owner 身份在“连接器设置”页面填写并加密保存。环境变量只适用于容器管理员强制托管配置。
+首次登录前配置对外 HTTPS 根地址。仅在受信终端读取管理口令，初始化唯一 Owner 后保存一次性恢复码。普通用户通过邀请加入，使用自己的站点账号登录。公开注册默认关闭。
 
-### 默认方式：Docker Compose
-
-生产与宝塔部署请使用 Docker Compose，而不是直接运行 Node。仓库为公开仓库，无需 GitHub 账号、密码、Token 或 SSH Key，直接执行：
-
-```sh
-git clone https://github.com/nbbk/inbox-harbor.git /www/wwwroot/InboxHarbor
-cd /www/wwwroot/InboxHarbor
-chmod +x scripts/start-linux.sh
-./scripts/start-linux.sh
-```
-
-Compose 仅发布 `127.0.0.1:5555`，适合再由宝塔/Nginx 反向代理。完整的源码下载、宝塔 Docker、OAuth、更新、备份恢复与卸载说明见 [部署指南](docs/deployment.md)。
-
-### 手动启动（不使用一键脚本）
-
-```sh
-cd /www/wwwroot/InboxHarbor
-INBOXHARBOR_REVISION=$(git rev-parse HEAD) docker compose build --pull
-docker compose up -d
-docker compose ps
-docker compose exec -T inboxharbor npm run credentials
-```
-
-### 更新到最新版
-
-第一次更新或遇到 `detected dubious ownership` 时执行下面的完整命令。这里只信任 InboxHarbor 的准确目录，不要使用 `safe.directory '*'`：
-
-```sh
-git config --global --add safe.directory /www/wwwroot/InboxHarbor
-cd /www/wwwroot/InboxHarbor
-git remote set-url origin https://github.com/nbbk/inbox-harbor.git
-git pull --ff-only origin main
-INBOXHARBOR_REVISION=$(git rev-parse HEAD) docker compose up -d --build
-docker compose ps
-```
-
-完成这次更新后，也可使用项目自带更新脚本：
-
-```sh
-cd /www/wwwroot/InboxHarbor
-chmod +x scripts/update-linux.sh
-./scripts/update-linux.sh
-```
-
-### 非 Docker 备用方式
-
-仅用于开发或没有 Docker 的机器：
-
-```sh
-node --version
-npm --version
-npm ci --omit=dev
-npm start
-```
-
-`node --version` 必须显示 `v24` 或更高版本。`npm start` 为前台运行，关闭终端程序会停止；生产服务器优先使用上面的 Docker Compose 方式。
-
-首次启动会自动生成高强度管理口令，持久保存在项目目录的 `inboxharbor.admin-token`，并在终端显示一次。以后重启继续使用同一个口令；忘记时运行 `npm run credentials` 查询。该文件已被 Git 忽略，请勿上传或公开。
-
-服务在没有 OAuth 配置时也能正常启动。首次登录后进入“连接器设置”，页面会自动生成 Google 回调地址，并提供 Microsoft、Google 的逐步配置教程、格式示例、保存和检测功能。Microsoft/Google Client ID（以及 Google Client Secret）仍需由对应平台签发，无法由本机自动生成；每个平台只需配置一次，此后列表中的每个邮箱都可以分别授权。页面保存的 Secret 会进入 AES-256-GCM 加密数据库且不会回显。环境变量仍可作为高级部署方式使用，并优先于页面配置：`MICROSOFT_CLIENT_ID`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`PUBLIC_BASE_URL`。
+普通源码部署使用 `sh scripts/start-linux.sh`。已启用独立升级服务的站点请从后台检查发布，避免用普通构建命令替换已选镜像。两种部署均应先保存卷外副本并单独保管主密钥。
 
 ### 本地加密存储与备份
 
@@ -114,7 +61,7 @@ npm start
 - **Node.js**: >= 24（使用内置 SQLite）
 - **操作系统**: Windows / macOS / Linux
 
-Docker 环境无需在宿主机安装 Node.js。直接运行模式才需要 Node.js 24；Windows 可使用 `install.bat` 与 `start.bat`，详细限制见部署指南的“非 Docker 备用方式”。
+Docker 环境无需在宿主机安装 Node.js。直接运行和独立升级器需要宿主机 Node.js 24；Windows 可使用 `install.bat` 与 `start.bat`，详细限制见部署指南的“非 Docker 备用方式”。
 
 ## 邮箱权限
 
@@ -211,7 +158,7 @@ UI 测试覆盖桌面与 390px 手机布局，由 Playwright 自动启动隔离�
 
 ### 后台检查版本
 
-Owner 打开「管理后台 → 系统版本」即可查看包版本和构建提交。首次部署和更新请在干净的 Git 仓库使用上面的构建命令，或使用新版 scripts/update-linux.sh 更新。直接构建且未传入提交号的镜像显示未知。
+Owner 打开「管理后台 → 系统版本」即可查看包版本和构建提交。普通部署请在干净的 Git 仓库按[运维手册](docs/operations.md)更新。已启用受控升级或使用自定义数据卷时请保留原部署配置。直接构建且未传入提交号的镜像显示未知。
 
 点击「检查更新」才会向 GitHub 查询 nbbk/inbox-harbor 的 main 提交，结果缓存一分钟。不同提交也可能是自定义分支，请先核对记录。检查不会修改数据或执行部署。本次改动不涉及数据迁移，可恢复原镜像。
 
@@ -307,29 +254,8 @@ Owner 在「管理后台 → 全站功能开关」可控制新增 Google、Micro
 
 ### 正式版本发布与信任配置
 
-- 默认只查询版本，不会自动安装。Owner 在管理后台 → 系统版本 → 检查更新查看签名状态。仅信任管理员独立配置的 Ed25519 公钥。发布说明正文不参与签名，签名覆盖版本、完整提交、固定镜像仓库和 SHA-256 摘要、平台和数据库版本。仅支持 Linux AMD64 同库结构升版。标签移动、签名重复或密钥不符均不可用于自动安装。
-- 维护者首次在受控环境生成 Ed25519 密钥对，私钥使用 PKCS#8 PEM，公钥使用 SPKI PEM。在 GitHub 的 release 环境中限制仅 main、设置审批人，将私钥存入环境 Secret `RELEASE_SIGNING_KEY`，公钥存入环境变量 `RELEASE_PUBLIC_KEY`。禁止把私钥放入项目、运行实例或构建上下文。通过独立可信渠道分发公钥并核对指纹。
-- 部署者在 Compose 的 .env 中用单引号包裹完整多行公钥，变量名为 `INBOXHARBOR_RELEASE_PUBLIC_KEY`，重建容器使配置生效。更换受信公钥也需部署者操作。未设置时仍可使用原有本地构建及查询功能。
-- 每次发版前同步修改 package.json 和锁文件版本。迁移变化时同步调整 release-manifest.js 的 schema。合并后从 Actions → Signed release 手动选择 main，输入准确的三段版本号（不含 v）。工作流重跑测试、构建并启动容器检查、推送 GHCR、签名自检、创建标签及 Release。首次发布后检查包可见性和目标主机拉取权限。
-- 若签名或发布失败，可能已留下镜像或标签。先检查摘要和标签对应的提交，勿覆盖既有正式版本。首次发布前没有可安装版本。签名只证明清单来源，无法代替部署时重新验签、备份及健康检查。
+参见[受控升级与发布流程](docs/operations.md#受控升级)。启用后不要混用源码部署脚本。恢复请按[备份格式选择操作步骤](docs/recovery.md)。
 
-### 可选的独立升级服务（Linux AMD64）
-
-默认关闭。仅适用于使用本仓库 Compose、服务名 inboxharbor、命名卷 inboxharbor-data、当前数据库与发布清单同结构的部署。宿主机需要 Node.js 24、systemd、Docker 和支持 up --wait 的 Compose v2。独立升级器拥有宿主 Docker 控制权，禁止将 Docker socket 挂入网页服务。使用前在隔离环境演练。旧版 scripts/update-linux.sh 不读取活动镜像覆盖文件，启用后请勿混用。
-
-1. 先下载已校验备份并独立保管主密钥。核对原 Compose 项目名、卷名和环境文件。将受信的本版代码安装到 /opt/inbox-harbor，目录、父目录、脚本、Compose 和 .env 均由 root 管理，普通用户和应用容器不得写入。将原项目名设置为 .env 的 COMPOSE_PROJECT_NAME，避免创建第二个实例。已有部署迁移时安排维护窗口，先停止旧服务，不删除卷。
-2. 将独立核验的发布公钥保存为 /opt/inbox-harbor/release-public.pem，同时按上文设置容器公钥。确认 GHCR 镜像可拉取，宿主机和数据卷有足够空间。服务文件使用 GID 1000，对应容器 node 用户的组，需核实该组没有其他不受信成员。服务目录只允许该组访问。若 UID 映射或组不匹配，先调整部署隔离再启用。
-3. 以宿主机管理员身份进行一次安装。确认 /usr/bin/node 为 Node 24，首次启用时在项目目录执行以下命令。
-```sh
-cd /opt/inbox-harbor
-install -m 0644 scripts/inboxharbor-updater.service /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable --now inboxharbor-updater
-docker compose -f compose.yaml -f compose.upgrade.yaml up -d --build --wait
-```
-4. 在后台系统版本检查更新。仅在已连接升级服务、存在更高版本且验签和平台、数据库版本匹配时显示升级按钮。确认主密钥已另存后输入当前 Owner 密码。会重新检查版本、生成新的加密手动包、独立查验发布、拉取固定摘要、复核备份，再短暂停机切换。点击刷新升级状态查看进度。服务中断时稍后重新打开页面。手动包不会被计划轮转。
-5. 切换后核验容器健康、实际镜像 ID、版本、提交和数据库结构。失败时切回保留的本地旧镜像，不覆盖数据库。切换中断后重启升级器会尝试回退。出现回滚未确认时停止自动操作，检查 journalctl -u inboxharbor-updater、.upgrade-state.json 及 Docker 状态，核对旧镜像 ID 后由运维人员恢复。不要清理 rollback 镜像、删除数据卷或直接覆盖数据库。需要数据恢复时按隔离恢复流程执行。
-6. 首次切换后日常重建须使用 `docker compose -f compose.yaml -f compose.upgrade.yaml -f compose.active.yaml up -d --no-build --pull never --wait`。升级器本身和公钥更新仍由宿主机管理员维护。若关闭服务，先确认无任务，保留当前镜像覆盖文件，停止并禁用 systemd 服务，重建时去掉 compose.upgrade.yaml。
 
 ### 回复和转发
 

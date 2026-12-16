@@ -12,10 +12,51 @@ async function drill(){
   const compose=(...args)=>docker('compose','-f','compose.yaml','-f','compose.upgrade.yaml',...args);
   assert.equal(docker('volume','ls','-q','--filter','name=^inboxharbor-data$'),'');
   process.env.INBOXHARBOR_ADMIN_TOKEN=crypto.randomBytes(32).toString('hex');
-  process.env.INBOXHARBOR_REVISION='a'.repeat(40);
+  // This is a disposable git archive, never the runner's checkout.
+  assert.equal(fs.existsSync('.git'),false);
+  const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
+  git('init','-q','-b','main');
+  git('add','.');
+  git('-c','user.name=Drill','-c','user.email=ci@example.invalid','commit','-qm','fixture');
+  process.env.INBOXHARBOR_REVISION=git('rev-parse','HEAD');
   process.env.INBOXHARBOR_MASTER_KEY=crypto.randomBytes(32).toString('hex');
-  compose('up','-d','--build','--wait','--wait-timeout','100');
+  for(const [file,content] of [['compose.override.yaml','services: {}'],['.env','COMPOSE_FILE=compose.yaml:compose.upgrade.yaml']]){
+    fs.writeFileSync(file,content,{flag:'wx'});
+    try{
+      for(const script of ['start-linux.sh','update-linux.sh']){
+        const result=require('node:child_process').spawnSync('sh',['scripts/'+script],{encoding:'utf8'});
+        assert.equal(result.status,1);
+        assert.match(result.stderr,/自定义 Compose/);
+      }
+    }finally{fs.unlinkSync(file);}
+  }
+  console.log('Overrides and dotenv Compose selection refused before first container');
+  // Do not log the output of the credentials command.
+  execFileSync('sh',['scripts/start-linux.sh'],{env:{...process.env,INBOXHARBOR_REVISION:'unknown'},stdio:['ignore','ignore','inherit']});
+  const initial=await operations.inspect();
+  assert.equal(initial.revision,process.env.INBOXHARBOR_REVISION);
+  // Local disposable remote: exercise a fast-forward without any GitHub write.
+  const remote=fs.mkdtempSync(process.env.RUNNER_TEMP+'/ih-origin-');
+  git('clone','-q','--bare','.',remote);
+  git('remote','add','origin',remote);
+  git('-c','user.name=Drill','-c','user.email=ci@example.invalid','commit','-q','--allow-empty','-m','update fixture');
+  const newer=git('rev-parse','HEAD');
+  git('push','-q','origin','main');
+  git('switch','-q','-c','previous',initial.revision);
+  git('branch','-m','main','fixture-tip');
+  git('branch','-m','main');
+  execFileSync('sh',['scripts/update-linux.sh'],{stdio:['ignore','ignore','inherit']});
+  assert.equal((await operations.inspect()).revision,newer);
+  console.log('Source fast-forward and healthy update passed');
+  compose('up','-d','--no-build','--wait','--wait-timeout','100');
   const old=await operations.inspect();
+  for(const script of ['start-linux.sh','update-linux.sh']){
+    const result=require('node:child_process').spawnSync('sh',['scripts/'+script],{encoding:'utf8'});
+    assert.equal(result.status,1);
+    assert.match(result.stderr,/受控升级|升级器状态/);
+    assert.equal((await operations.inspect()).cid,old.cid);
+  }
+  console.log('Source deployment health, revision and managed container guards passed');
   const drillRestore=require('./restore-login-drill');
   const fixture=await drillRestore.seed();
   const backup='manual-'+Date.now()+'-'+crypto.randomBytes(12).toString('hex')+'.ihb';
