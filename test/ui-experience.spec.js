@@ -2546,3 +2546,32 @@ test('new mail search cancels slow reads and retries the exact filter after fail
   await expect(notice).toBeEmpty();
   await expect(search).toHaveValue('登录');
 });
+
+test('personal classification rules persist, update and delete without changing the remote mailbox',async({page})=>{
+  await unlock(page);await mockMailExperience(page);
+  const dialog=page.locator('#ih-classification-editor[open]');
+  await page.getByRole('button',{name:'按发件人分类'}).click();
+  const value=dialog.locator('[name=value]');
+  await expect(value).toBeEnabled();
+  await expect(value).toHaveValue('alerts@example.com');
+  await dialog.locator('[name=type]').selectOption('domain');
+  await expect(value).toHaveValue('example.com');
+  await value.fill('classification-test.example.org');
+  const category=dialog.locator('[name=category]');
+  await category.selectOption('账单');
+  await dialog.getByText('保存规则').click();
+  await expect(dialog.getByText('classification-test.example.org → 账单')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.locator('#ih-classification').click();
+  await dialog.locator('.ih-org-bar').filter({hasText:'classification-test.example.org'}).getByText('编辑',{exact:true}).click();
+  await expect(value).toHaveValue('classification-test.example.org');
+  await category.selectOption('社交');
+  await dialog.getByText('保存规则').click();
+  await expect(dialog.getByText('classification-test.example.org → 社交')).toBeVisible();
+  await expect(dialog.getByText('classification-test.example.org → 账单')).toHaveCount(0);
+  await page.setViewportSize({width:360,height:740});
+  expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+  page.once('dialog',d=>d.accept());
+  await dialog.locator('.ih-org-bar').filter({hasText:'classification-test.example.org'}).getByText('删除',{exact:true}).click();
+  await expect(dialog.getByText('classification-test.example.org → 社交')).toHaveCount(0);
+});
