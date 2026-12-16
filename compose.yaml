@@ -4,7 +4,11 @@ services:
       context: .
       args:
         INBOXHARBOR_REVISION: ${INBOXHARBOR_REVISION:-unknown}
-    image: inboxharbor:local
+    # Default: locally built image. For GHCR deployment set
+    # INBOXHARBOR_IMAGE=ghcr.io/nbbk/inbox-harbor:v<version> (or :latest,
+    # or a pinned @sha256:<digest>) in .env and use `docker compose pull`
+    # plus `up -d --no-build`; see docs/deployment.md.
+    image: ${INBOXHARBOR_IMAGE:-inboxharbor:local}
     ports:
       - "127.0.0.1:5555:5555"
     environment:
