@@ -41,7 +41,7 @@ function registerBackups(app,storage,auth){
     return Object.assign(Error(detail.message),{detail});
   }
   function job(actor,kind,existing){
-    let stage='prepare';
+    let stage='prepare',published=false;
     const id=existing||kind+'-'+Date.now()+'-'+randomBytes(12).toString('hex')+'.ihb';
     const action='backup.'+kind;
     active=new Promise((resolve,reject)=>{
@@ -58,6 +58,7 @@ function registerBackups(app,storage,auth){
         reject(Object.assign(Error('Backup failed'),{workerReport:describe(result?.stage,result?.code)}));
       });
     }).then(async summary=>{
+      published=kind==='manual'||kind==='auto';
       let remoteFailed=false;
       stage='upload';
       if(kind==='upload')await dav.upload(actor,path.join(dir,id),id,false);
@@ -83,7 +84,10 @@ function registerBackups(app,storage,auth){
       return kind==='preview'?{success:true,id,...summary}:{success:true,id,summary};
     }).catch(error=>{
       const report=error.workerReport;
-      throw recordFailure(actor,action,id,report?describe(report.stage,report.code):describe(stage,classify(error,stage)));
+      const failure=recordFailure(actor,action,id,report?describe(report.stage,report.code):describe(stage,classify(error,stage)));
+      if(published&&stage==='audit')failure.detail={...failure.detail,publishedId:id,
+        message:'加密包已生成并校验，但审计写入失败。请核对备份列表和数据库状态，勿重复提交。'};
+      throw failure;
     }).finally(()=>{active=null;});
     return active;
   }
