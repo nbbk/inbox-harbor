@@ -3145,6 +3145,8 @@
     const s = element("section", "ih-page");
     s.id = "ih-accounts";
     s.innerHTML = '<div class="ih-section-head"><div><h1>邮箱账户</h1><p class="ih-section-copy">管理 OAuth 和 IMAP 邮箱的收件与发信权限。</p></div><div class="ih-section-actions"><button id="ih-alias-directory" class="ih-button ih-button-quiet">别名与网站</button><button id="ih-fetch" class="ih-button ih-button-quiet">手动取件</button><button id="ih-csv" class="ih-button ih-button-quiet">CSV 导入</button><button id="ih-add-imap" class="ih-button ih-button-quiet">添加 IMAP 邮箱</button><button id="ih-add" class="ih-button">添加邮箱</button></div></div><div id="ih-fetch-summary" class="ih-fetch-summary" role="status"></div><div class="ih-account-surface" id="ih-accounts-list">正在加载账户…</div>';
+    const headings=["Mail accounts","Manage incoming and outgoing mail permissions for OAuth and IMAP accounts.","Aliases and websites","Fetch mail","Import CSV","Add IMAP account","Add account"];
+    s.querySelectorAll(".ih-section-head h1,.ih-section-head p,.ih-section-head button").forEach((node,i)=>mailLabel(node,node.textContent,headings[i]));
     if(currentUser?.role!=="owner") {
       const status=element("section","ih-card");status.id="ih-connector-status";status.setAttribute("aria-label","全站邮箱连接状态");
       status.append(element("h2","","邮箱连接状态"),element("p","ih-section-copy","连接器由站点 Owner 统一配置，你无需填写 Client ID 或密钥。添加自己的邮箱后，点击授权即可。"),element("p","ih-section-copy","正在读取连接状态…"));
@@ -3152,14 +3154,14 @@
     }
     s.querySelector("#ih-fetch").onclick = async () => {
       const button=s.querySelector("#ih-fetch"), summary=s.querySelector("#ih-fetch-summary");
-      button.disabled=true; button.textContent="取件中…"; summary.textContent="正在检查账户…";
+      button.disabled=true; mailLabel(button,"取件中…","Fetching…"); summary.textContent="正在检查账户…";
       try {
         const result=await request("/api/accounts/fetch-mail",{method:"POST",body:JSON.stringify({})});
         const failed=Number(result.failedCount||0), succeeded=Number(result.succeededCount||0);
         summary.textContent = `检查完成：${succeeded} 个成功，${failed} 个需处理，${Number(result.skippedCount||0)} 个已暂停；新增 ${Number(result.fetchedCount||0)} 封通知邮件。`;
         await load();
       } catch(error) { summary.textContent=error.message; }
-      finally { button.disabled=false; button.textContent="手动取件"; }
+      finally { button.disabled=false; mailLabel(button,"手动取件","Fetch mail"); }
     };
     s.querySelector("#ih-alias-directory").onclick=()=>aliasDirectory();
     s.querySelector("#ih-add-imap").onclick = ()=>openImap();
@@ -4600,6 +4602,18 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     invalid: "授权失效",
     unsupported: "暂未支持",
   };
+    const accountWords=new Map(Object.entries({
+    全部状态:"All statuses",需要处理:"Needs attention",已授权:"Authorized",待授权:"Pending authorization",授权失效:"Authorization expired",历史账户:"Legacy account",暂未支持:"Unsupported",
+    邮箱账户:"Mail accounts",服务商:"Provider",状态:"Status",权限:"Permissions",最近检查:"Last check",操作:"Actions",
+    读取:"Read",发信:"Send",同步:"Sync",通知:"Notifications",整理:"Organize",已置顶:"Pinned",待连接:"Setup required",未配置发信:"Sending not configured",仅可清理:"Removal only",
+    调整分组:"Change group",暂停同步:"Pause sync",恢复同步:"Resume sync",暂停通知:"Mute notifications",恢复通知:"Resume notifications",立即取件:"Fetch now",检测连接:"Test connection",导出资料:"Export profiles",
+    重新授权:"Reauthorize",重试同步:"Retry sync",配置连接器:"Configure connectors",联系管理员:"Contact admin",检查权限:"Check permissions",
+    取件:"Fetch",授权:"Authorize",删除:"Remove",撤销授权:"Revoke access",完成连接:"Finish setup",请填写专用密码:"Enter an app password"
+  }));
+  function bindAccountWord(node){
+    const zh=node.textContent;
+    return mailLabel(node,zh,accountWords.get(zh)||zh);
+  }
   function createSwitch(account, field, label) {
     const wrap = element("label", "ih-switch");
     const input = document.createElement("input");
@@ -4612,6 +4626,8 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     input.setAttribute("aria-label", `${label} ${account.username}`);
     const track = element("span", "ih-switch-track");
     wrap.append(input, track, element("span", "ih-switch-label", label));
+    bindAccountWord(wrap.lastChild);
+    mailLabel(input,input.getAttribute("aria-label"),accountWords.get(label)+" "+account.username,"aria-label");
     input.onchange = async () => {
       input.disabled = true;
       try {
@@ -4678,13 +4694,13 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
   }
   function openCsv(){
     const dialog=element("dialog","ih-dialog"),box=element("section","ih-dialog-card");
-    box.innerHTML=`<div class="ih-dialog-head"><h2>批量导入邮箱</h2><button class="ih-dialog-close" aria-label="关闭">×</button></div>
-      <p>下载模板后填写邮箱地址、服务商（google、microsoft 或 imap）、分组、备注和标签。多个标签用 | 分隔。每个邮箱一行，最多 100 行。</p>
-      <p>文件将发送到本站预检。请勿填写密码或令牌。导入后仍需单独授权或连接，已有邮箱不会被覆盖。</p>
-      <a download="mailboxes.csv">下载 CSV 模板</a>
-      <label class="ih-field-label">选择 UTF-8 CSV 文件<input type="file" accept=".csv,text/csv"></label>
+    box.innerHTML=`<div class="ih-dialog-head"><h2>${uiText("批量导入邮箱","Import mail accounts")}</h2><button class="ih-dialog-close" aria-label="${uiText("关闭","Close")}">×</button></div>
+      <p>${uiText("下载模板后填写邮箱地址、服务商（google、microsoft 或 imap）、分组、备注和标签。多个标签用 | 分隔。每个邮箱一行，最多 100 行。","Download the template and enter the address, provider (google, microsoft or imap), group, note and tags. Separate tags with |. Use one row per account, up to 100 rows.")}</p>
+      <p>${uiText("文件将发送到本站预检。请勿填写密码或令牌。导入后仍需单独授权或连接，已有邮箱不会被覆盖。","This site will receive the file for validation. Do not include passwords or tokens. Connect or authorize each account after import. Existing accounts will be skipped.")}</p>
+      <a download="mailboxes.csv">${uiText("下载 CSV 模板","Download CSV template")}</a>
+      <label class="ih-field-label">${uiText("选择 UTF-8 CSV 文件","Choose a UTF-8 CSV file")}<input type="file" accept=".csv,text/csv"></label>
       <p role="status"></p><div style="max-height:30vh;overflow:auto;overflow-wrap:anywhere"></div>
-      <button class="ih-button" disabled>确认导入</button>`;
+      <button class="ih-button" disabled>${uiText("确认导入","Confirm import")}</button>`;
     box.querySelector("a").href="data:text/csv;charset=utf-8,"+encodeURIComponent("\ufeffusername,provider,groupName,remark,tags\r\n");
     const file=box.querySelector("input"),status=box.querySelector("[role=status]"),list=status.nextElementSibling,save=list.nextElementSibling,close=box.querySelector("button");
     let csv="",digest="",sequence=0;
@@ -4693,23 +4709,23 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     dialog.onclose=()=>{sequence++;csv="";dialog.remove();};
     file.onchange=async()=>{
       const seq=++sequence,selected=file.files[0];
-      save.disabled=true;save.textContent="确认导入";list.replaceChildren();
-      if(!selected||selected.size>65536){status.textContent="请选择不超过 64 KiB 的 CSV 文件。";return;}
-      status.textContent="正在检查…";
+      save.disabled=true;save.textContent=uiText("确认导入","Confirm import");list.replaceChildren();
+      if(!selected||selected.size>65536){status.textContent=uiText("请选择不超过 64 KiB 的 CSV 文件。","Choose a CSV file up to 64 KiB.");return;}
+      status.textContent=uiText("正在检查…","Checking…");
       try{
         const source=await selected.text();
         if(seq!==sequence)return;
-        if(!/^username,provider,groupName,remark,tags(?:\r|\n)/.test(source))throw Error("表头不匹配，请使用下载的模板。文件未上传。");
+        if(!/^username,provider,groupName,remark,tags(?:\r|\n)/.test(source))throw Error(uiText("表头不匹配，请使用下载的模板。文件未上传。","Unexpected header. Use the downloaded template. No file was uploaded."));
         const result=await request("/api/accounts/csv",{method:"POST",body:JSON.stringify({csv:source})});
         if(seq!==sequence)return;
         csv=source;digest=result.digest;
         const counts={ready:0,duplicate:0,error:0};
         for(const row of result.rows){
           counts[row.state]++;
-          list.append(element("p","","第 "+row.line+" 行 · "+(row.username||"")+" "+(row.provider||"")+" · "+row.message));
+          list.append(element("p","",uiText("第 "+row.line+" 行 · ","Row "+row.line+" · ")+(row.username||"")+" "+(row.provider||"")+" · "+row.message));
         }
-        status.textContent="可导入 "+counts.ready+" · 重复 "+counts.duplicate+" · 错误 "+counts.error;
-        save.disabled=!counts.ready;save.textContent="导入 "+counts.ready+" 个邮箱";
+        status.textContent=uiText("可导入 "+counts.ready+" · 重复 "+counts.duplicate+" · 错误 "+counts.error,"Ready "+counts.ready+" · Duplicates "+counts.duplicate+" · Errors "+counts.error);
+        save.disabled=!counts.ready;save.textContent=uiText("导入 "+counts.ready+" 个邮箱","Import accounts ("+counts.ready+")");
       }catch(error){if(seq===sequence)status.textContent=error.message;}
     };
     save.onclick=async()=>{
@@ -4718,7 +4734,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         const out=await request("/api/accounts/csv",{method:"POST",body:JSON.stringify({csv,digest,confirm:true})});
         dialog.close();
         groupFilter="";providerFilter=statusFilter="all";searchQuery="";accountPage=1;
-        document.getElementById("ih-fetch-summary").textContent="已导入 "+out.count+" 个邮箱，请逐一完成授权或连接。";
+        document.getElementById("ih-fetch-summary").textContent=uiText("已导入 "+out.count+" 个邮箱，请逐一完成授权或连接。","Imported "+out.count+" accounts. Authorize or connect each one separately.");
         await load();
       }catch(error){status.textContent=error.message;file.value="";file.disabled=close.disabled=false;}
     };
@@ -4727,15 +4743,15 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
   function openImap(pending){
     const dialog=element("dialog","ih-dialog"),form=element("form","ih-dialog-card");
     form.autocomplete="off";
-    form.innerHTML=`<div class="ih-dialog-head"><h2>连接 IMAP 邮箱</h2><button type="button" aria-label="关闭" class="ih-dialog-close">×</button></div>
-      <p class="ih-dialog-help">仅在信任本站运营者时使用。服务器将加密保存凭据以定期收信。请勿输入 Google 登录密码。</p>
-      <p>Gmail 先<a target="_blank" rel="noreferrer" href="https://myaccount.google.com/security">启用两步验证</a>，再<a target="_blank" rel="noreferrer" href="https://myaccount.google.com/apppasswords">创建应用专用密码</a>。其他邮箱请先在服务商设置中启用 IMAP 并生成授权码。</p>
-      <label class="ih-field-label">邮箱地址<input name="username" type="email" required autocomplete="off"></label>
-      <label class="ih-field-label">应用专用密码或授权码<input name="password" type="password" required autocomplete="new-password"></label>
-      <label class="ih-field-label">IMAP 服务器 · TLS 993<input name="imapHost" readonly></label>
-      <label><input type="checkbox" name="sendEnabled" disabled> 同时启用 SMTP 发信</label>
-      <label class="ih-field-label">SMTP 服务器 · TLS 465<input name="smtpHost" readonly></label>
-      <p role="status">正在读取服务器设置…</p><div class="ih-dialog-actions"><button type="submit" value="test" class="ih-button ih-button-quiet">测试连接</button><button type="submit" value="save" class="ih-button">保存并同步</button></div>`;
+    form.innerHTML=`<div class="ih-dialog-head"><h2>${uiText("连接 IMAP 邮箱","Connect an IMAP account")}</h2><button type="button" aria-label="${uiText("关闭","Close")}" class="ih-dialog-close">×</button></div>
+      <p class="ih-dialog-help">${uiText("仅在信任本站运营者时使用。服务器将加密保存凭据以定期收信。请勿输入 Google 登录密码。","Only proceed if you trust this site operator. The server stores encrypted credentials to fetch mail periodically. Never enter your Google sign-in password.")}</p>
+      <p>${uiText("Gmail 先","For Gmail, ")}<a target="_blank" rel="noreferrer" href="https://myaccount.google.com/security">${uiText("启用两步验证","enable 2-Step Verification")}</a>${uiText("，再",", then ")}<a target="_blank" rel="noreferrer" href="https://myaccount.google.com/apppasswords">${uiText("创建应用专用密码","create an app password")}</a>${uiText("。其他邮箱请先在服务商设置中启用 IMAP 并生成授权码。",". For other providers, enable IMAP and generate an authorization code in your provider settings.")}</p>
+      <label class="ih-field-label">${uiText("邮箱地址","Email address")}<input name="username" type="email" required autocomplete="off"></label>
+      <label class="ih-field-label">${uiText("应用专用密码或授权码","App password or authorization code")}<input name="password" type="password" required autocomplete="new-password"></label>
+      <label class="ih-field-label">${uiText("IMAP 服务器 · TLS 993","IMAP server · TLS 993")}<input name="imapHost" readonly></label>
+      <label><input type="checkbox" name="sendEnabled" disabled>${uiText(" 同时启用 SMTP 发信"," Enable SMTP sending")}</label>
+      <label class="ih-field-label">${uiText("SMTP 服务器 · TLS 465","SMTP server · TLS 465")}<input name="smtpHost" readonly></label>
+      <p role="status">${uiText("正在读取服务器设置…","Loading server settings…")}</p><div class="ih-dialog-actions"><button type="submit" value="test" class="ih-button ih-button-quiet">${uiText("测试连接","Test connection")}</button><button type="submit" value="save" class="ih-button">${uiText("保存并同步","Save and sync")}</button></div>`;
     const {username,password,imapHost,smtpHost,sendEnabled}=form.elements,status=form.querySelector("[role=status]");
     let busy=false,servers;
     function match(){
@@ -4745,11 +4761,11 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       imapHost.value=pair[0]||"";smtpHost.value=pair[1]||"";
       sendEnabled.disabled=!pair[1]||!featureOn("sending");
       if(sendEnabled.disabled)sendEnabled.checked=false;
-      status.textContent=domain&&!pair[0]?"尚未配置此域名，请联系站点所有者。":"";
+      status.textContent=domain&&!pair[0]?uiText("尚未配置此域名，请联系站点所有者。","Domain not configured. Contact the site owner."):"";
     }
     if(pending){username.value=pending.username;username.readOnly=true;}
     username.oninput=match;
-    request("/api/v1/imap-servers").then(data=>{servers=data.servers;match();}).catch(()=>status.textContent="无法读取服务器配置，请重试。");
+    request("/api/v1/imap-servers").then(data=>{servers=data.servers;match();}).catch(()=>status.textContent=uiText("无法读取服务器配置，请重试。","Could not load server settings. Try again."));
     form.querySelector(".ih-dialog-close").onclick=()=>dialog.close();
     dialog.oncancel=e=>{if(busy)e.preventDefault();};
     dialog.onclose=()=>{password.value="";dialog.remove();};
@@ -4761,10 +4777,10 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       busy=true;
       const controls=Array.from(form.elements).filter(n=>!n.disabled);
       controls.forEach(n=>n.disabled=true);
-      status.textContent=verifyOnly?"正在测试连接…":"正在核验并保存…";
+      status.textContent=verifyOnly?uiText("正在测试连接…","Testing connection…"):uiText("正在核验并保存…","Verifying and saving…");
       try{
         const data=await request("/api/accounts/imap",{method:"POST",body:JSON.stringify(payload)});
-        if(verifyOnly){status.textContent="连接成功，尚未保存。";return;}
+        if(verifyOnly){status.textContent=uiText("连接成功，尚未保存。","Connected successfully. Nothing has been saved yet.");return;}
         password.value="";dialog.close();await load(data.accountId);
       }catch(error){status.textContent=error.message;}
       finally{busy=false;controls.forEach(n=>n.disabled=false);}
@@ -4776,7 +4792,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     const form = element("form", "ih-dialog-card");
     form.method = "dialog";
     form.innerHTML =
-      '<div class="ih-dialog-head"><div><h2>添加邮箱</h2><p>同一服务商可一次添加多个邮箱，每个账户分别完成 OAuth 授权。</p></div><button type="button" class="ih-dialog-close" aria-label="关闭">×</button></div><label class="ih-field-label">授权服务商<select name="provider" required><option value="google">Google / Gmail</option><option value="microsoft">Microsoft / Outlook</option></select></label><label class="ih-field-label">邮箱地址<textarea name="emails" rows="7" placeholder="name@gmail.com&#10;another@company.com" required></textarea></label><p class="ih-dialog-help">支持换行、逗号或分号分隔。Google Workspace 和 Microsoft 365 自定义域请按实际登录平台选择。</p><div class="ih-dialog-actions"><button type="button" class="ih-button ih-button-quiet">取消</button><button type="submit" class="ih-button">添加账户</button></div>';
+      `<div class="ih-dialog-head"><div><h2>${uiText("添加邮箱","Add account")}</h2><p>${uiText("同一服务商可一次添加多个邮箱，每个账户分别完成 OAuth 授权。","Add multiple accounts from the same provider. Authorize each account separately via OAuth.")}</p></div><button type="button" class="ih-dialog-close" aria-label="${uiText("关闭","Close")}">×</button></div><label class="ih-field-label">${uiText("授权服务商","OAuth provider")}<select name="provider" required><option value="google">Google / Gmail</option><option value="microsoft">Microsoft / Outlook</option></select></label><label class="ih-field-label">${uiText("邮箱地址","Email addresses")}<textarea name="emails" rows="7" placeholder="name@gmail.com&#10;another@company.com" required></textarea></label><p class="ih-dialog-help">${uiText("支持换行、逗号或分号分隔。Google Workspace 和 Microsoft 365 自定义域请按实际登录平台选择。","Separate addresses with newlines, commas or semicolons. For custom Google Workspace and Microsoft 365 domains, choose your actual sign-in provider.")}</p><div class="ih-dialog-actions"><button type="button" class="ih-button ih-button-quiet">${uiText("取消","Cancel")}</button><button type="submit" class="ih-button">${uiText("添加账户","Add accounts")}</button></div>`;
     for(const opt of form.elements.provider.options)opt.disabled=!featureOn(opt.value);
     if(!featureOn("google"))form.elements.provider.value="microsoft";
     dialog.append(form);
@@ -4799,12 +4815,12 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         ),
       ];
       if (!emails.length) {
-        alert("请至少输入一个邮箱地址。");
+        alert(uiText("请至少输入一个邮箱地址。","Enter at least one email address."));
         return;
       }
       const submit = form.querySelector("[type=submit]");
       submit.disabled = true;
-      submit.textContent = "正在添加…";
+      submit.textContent = uiText("正在添加…","Adding…");
       const results = await Promise.allSettled(
         emails.map((username) =>
           request("/api/accounts/add", {
@@ -4819,9 +4835,9 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       const failed = results.filter((result) => result.status === "rejected");
       if (failed.length) {
         submit.disabled = false;
-        submit.textContent = "添加账户";
+        submit.textContent = uiText("添加账户","Add accounts");
         alert(
-          `成功 ${emails.length - failed.length} 个，失败 ${failed.length} 个：${failed[0].reason.message}`,
+          uiText(`成功 ${emails.length - failed.length} 个，失败 ${failed.length} 个：${failed[0].reason.message}`,`${emails.length-failed.length} added, ${failed.length} failed: ${failed[0].reason.message}`),
         );
         return;
       }
@@ -4847,11 +4863,11 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     const one=items.length===1?items[0]:null;
     const dialog=element("dialog","ih-dialog"), form=element("form","ih-dialog-card");
     form.innerHTML=`<div class="ih-dialog-head"><h2></h2></div>
-      <label class="ih-field-label">分组<input name="groupName" maxlength="40" list="ih-group-options" placeholder="留空移出分组"></label>
+      <label class="ih-field-label">${uiText("分组","Group")}<input name="groupName" maxlength="40" list="ih-group-options" placeholder="${uiText("留空移出分组","Leave blank to remove from group")}"></label>
       <datalist id="ih-group-options"></datalist>
-      ${one?'<label class="ih-field-label">备注<input name="remark" maxlength="120"></label><label class="ih-field-label">标签（用逗号分隔，最多 10 个）<input name="tags"></label><label class="ih-field-label">排序（0–9999，数字小的靠前）<input type="number" name="sortOrder" min="0" max="9999" required></label><label><input type="checkbox" name="pinned"> 置顶邮箱</label>':'<p>只修改分组，保留每个邮箱的备注和标签。</p>'}
-      <p role="status"></p><div class="ih-dialog-actions"><button type="button" class="ih-button ih-button-quiet">取消</button><button type="submit" class="ih-button">保存整理</button></div>`;
-    form.querySelector("h2").textContent=one?one.username:"调整 "+items.length+" 个邮箱的分组";
+      ${one?`<label class="ih-field-label">${uiText("备注","Note")}<input name="remark" maxlength="120"></label><label class="ih-field-label">${uiText("标签（用逗号分隔，最多 10 个）","Tags (comma-separated, up to 10)")}<input name="tags"></label><label class="ih-field-label">${uiText("排序（0–9999，数字小的靠前）","Sort order (0–9999, lowest first)")}<input type="number" name="sortOrder" min="0" max="9999" required></label><label><input type="checkbox" name="pinned">${uiText(" 置顶邮箱"," Pin account")}</label>`:`<p>${uiText("只修改分组，保留每个邮箱的备注和标签。","Only groups will change. Notes and tags will be preserved.")}</p>`}
+      <p role="status"></p><div class="ih-dialog-actions"><button type="button" class="ih-button ih-button-quiet">${uiText("取消","Cancel")}</button><button type="submit" class="ih-button">${uiText("保存整理","Save changes")}</button></div>`;
+    form.querySelector("h2").textContent=one?one.username:uiText("调整 "+items.length+" 个邮箱的分组","Change group for "+items.length+" accounts");
     const fields=form.elements;
     for(const name of new Set(allAccounts.map(a=>a.groupName).filter(Boolean))) form.querySelector("datalist").append(new Option(name,name));
     fields.groupName.value=one?.groupName||"";
@@ -4878,24 +4894,28 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     const bar=element("div","ih-org-bar"),master=element("input"),label=element("label"),count=element("span","ih-muted");
     master.type="checkbox";master.disabled=!items.length;
     label.append(master," 选择本页");
+    mailLabel(label," 选择本页"," Select page","last");
     const checks=new Map(),buttons=[];
     const selected=()=>items.filter(a=>checks.get(a.id)?.checked);
     const update=()=>{
       const n=selected().length;
-      count.textContent="已选 "+n+" 个";
+      mailLabel(count,"已选 "+n+" 个",n+" selected");
       master.checked=n>0&&n===items.length;
       master.indeterminate=n>0&&n<items.length;
       buttons.forEach(b=>b.disabled=!n);
     };
     master.onchange=()=>{for(const c of checks.values())c.checked=master.checked;update();};
     bar.append(label,count,element("small","ih-muted","暂停通知会停止该邮箱的新邮件提醒并取消待重试通知，已发出的请求无法撤回。"));
+    mailLabel(bar.lastChild,bar.lastChild.textContent,"Muting stops new alerts and cancels pending retries. Requests already sent cannot be recalled.");
     for(const [name,action] of [["调整分组","group"],["暂停同步","pause"],["恢复同步","resume"],["暂停通知","mute"],["恢复通知","unmute"],["立即取件","fetch"],["检测连接","check"],["导出资料","export"]]){
       const button=element("button","ih-button ih-button-quiet",name);
+    bindAccountWord(button);
       buttons.push(button);
       if(action==="export"){
         button.id="ih-export-profiles";
         button.style.display=featureOn("profileExport")?"":"none";
         button.title="最多 100 个邮箱，含地址、服务商、分组、备注、标签、置顶和排序，请妥善保管。";
+    mailLabel(button,button.title,"Up to 100 accounts including addresses, providers, groups, notes, tags, pins and sort order. Keep the file private.","title");
       }
       button.type="button";
       button.onclick=async()=>{
@@ -4904,7 +4924,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         if(action==="group")return editAccounts(rows);
         buttons.forEach(b=>b.disabled=true);
         master.disabled=true;checks.forEach(c=>c.disabled=true);
-        count.textContent="正在处理 "+ids.length+" 个邮箱…";
+        mailLabel(count,"正在处理 "+ids.length+" 个邮箱…","Processing "+ids.length+" accounts…");
         const status=document.getElementById("ih-fetch-summary");
         try{
           if(action==="export"){
@@ -4936,6 +4956,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     return a=>{
       const input=element("input","ih-org-check");
       input.type="checkbox";input.setAttribute("aria-label","选择 "+a.username);
+    mailLabel(input,"选择 "+a.username,"Select "+a.username,"aria-label");
       input.onchange=update;checks.set(a.id,input);
       return input;
     };
@@ -4961,6 +4982,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         providerFilter === value ? "active" : "",
         `${label}  ${counts[value]}`,
       );
+    if(value==="all")mailLabel(button,button.textContent,"All accounts  "+counts[value]);
       button.type = "button";
       button.onclick = () => {
         providerFilter = value;
@@ -4975,21 +4997,28 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     search.placeholder = "搜索邮箱、备注、分组或标签";
     search.value = searchQuery;
     search.setAttribute("aria-label", "搜索邮箱账户");
+    mailLabel(search,search.placeholder,"Search addresses, notes, groups or tags","placeholder");
+    mailLabel(search,"搜索邮箱账户","Search mail accounts","aria-label");
     const status = document.createElement("select");
     status.setAttribute("aria-label", "授权状态");
     [
       ["all", "全部状态"],
-      ["attention", uiText("需要处理","Needs attention")],
+      ["attention", "需要处理"],
       ["active", "已授权"],
       ["pending", "待授权"],
       ["invalid", "授权失效"],
       ["unsupported", "历史账户"],
     ].forEach(([value, label]) => status.add(new Option(label, value)));
+    mailLabel(status,"授权状态","Authorization status","aria-label");
+    Array.from(status.options).forEach(bindAccountWord);
     status.value = statusFilter;
     const group=element("select","");
     group.setAttribute("aria-label","邮箱分组");
     group.add(new Option("全部分组",""));
     group.add(new Option("未分组","-"));
+    mailLabel(group,"邮箱分组","Account group","aria-label");
+    mailLabel(group.options[0],"全部分组","All groups");
+    mailLabel(group.options[1],"未分组","Ungrouped");
     for(const name of [...new Set(accounts.map(a=>a.groupName).filter(Boolean))].sort())group.add(new Option(name,"g:"+name));
     if(!Array.from(group.options).some(o=>o.value===groupFilter))groupFilter="";
     group.value=groupFilter;
@@ -4999,7 +5028,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     const table = element("div", "ih-account-table");
     const header = element("div", "ih-account-row ih-account-row-head");
     ["邮箱账户", "服务商", "状态", "权限", "最近检查", "操作"].forEach(
-      (value) => header.append(element("div", "", value)),
+      (value) => header.append(bindAccountWord(element("div", "", value))),
     );
     table.append(header);
     const filtered = allAccounts.filter(
@@ -5016,7 +5045,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       accountPage * pageSize,
     );
     if (!pageItems.length) {
-      table.append(element("div", "ih-empty", "没有符合条件的邮箱账户"));
+      table.append(mailLabel(element("div","ih-empty"),"没有符合条件的邮箱账户","No matching mail accounts"));
     }
     const accountCheck=accountBatch(pageItems,box);
     pageItems.forEach((a) => {
@@ -5032,9 +5061,10 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       );
       const details=element("div","ih-org-details");
       const edit=element("button","ih-button ih-button-quiet","整理");
+    bindAccountWord(edit);
       edit.type="button";edit.onclick=()=>editAccounts([a]);
       details.append(accountCheck(a),edit);
-      if(a.pinned)details.append(element("span","ih-muted","已置顶"));
+      if(a.pinned)details.append(bindAccountWord(element("span","ih-muted","已置顶")));
       if(a.groupName){
         const chip=element("span","ih-org-chip",a.groupName);
         chip.style.setProperty("--group-hue",groupHue(a.groupName));
@@ -5053,58 +5083,70 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         `ih-status ih-status-${a.status || "pending"}`,
         statusNames[a.status] || "待授权",
       );
+    const meta=identity.querySelector(".ih-mobile-meta");
+      mailLabel(meta,meta.textContent,(accountWords.get(provider.textContent)||provider.textContent)+" · "+(accountWords.get(state.textContent)||state.textContent));
+      bindAccountWord(provider);
+      bindAccountWord(state);
       const permissions = element("div", "ih-permissions");
       const isSupported = a.provider === "google" || a.provider === "microsoft";
-      if(a.needsSetup) permissions.append(element("span","ih-muted","待连接"));
+      if(a.needsSetup) permissions.append(bindAccountWord(element("span","ih-muted","待连接")));
       else if (isSupported || a.provider === "imap") {
         permissions.append(
           createSwitch(a, "readEnabled", "读取"),
-          a.provider==="imap"&&!a.smtpHost ? element("span","ih-muted","未配置发信") : createSwitch(a, "sendEnabled", "发信"),
+          a.provider==="imap"&&!a.smtpHost ? bindAccountWord(element("span","ih-muted","未配置发信")) : createSwitch(a, "sendEnabled", "发信"),
           createSwitch(a, "syncEnabled", "同步"),
           createSwitch(a, "notificationsEnabled", "通知"),
         );
       } else {
-        permissions.append(element("span", "ih-muted", "仅可清理"));
+        permissions.append(bindAccountWord(element("span", "ih-muted", "仅可清理")));
       }
       const health = a.health || {};
       const healthState = health.state || (a.syncStatus === "failed" ? "network" : a.lastSyncAt ? "normal" : "unsynced");
       const healthLabel = health.label || ({normal:"同步正常",network:"网络异常",authorization:"需要重新授权",permission:"权限不足",paused:"同步已暂停",unsynced:"尚未同步",configuration:"连接器未配置",sync_failed:"同步失败",syncing:"同步中",unsupported:"历史账户"}[healthState] || "状态未知");
       const checked = element("div", "ih-last-checked");
       checked.append(element("b", "", healthLabel), element("small", "", health.lastSyncedAt ? `最近同步：${new Date(health.lastSyncedAt).toLocaleString()}` : "最近同步：尚未同步"), element("small", "", health.nextSyncAt ? `下次同步：${new Date(health.nextSyncAt).toLocaleString()}` : "下次同步：未安排"), element("small", "", health.hint || a.lastSyncError || ""));
+    const healthEn={normal:"Sync healthy",network:"Network error",authorization:"Reauthorization required",permission:"Insufficient permissions",paused:"Sync paused",unsynced:"Not synced yet",configuration:"Connector not configured",sync_failed:"Sync failed",syncing:"Syncing",unsupported:"Legacy account"};
+      mailLabel(checked.children[0],healthLabel,healthEn[healthState]||healthLabel);
+      mailLabel(checked.children[1],checked.children[1].textContent,"Last sync: "+(health.lastSyncedAt?new Date(health.lastSyncedAt).toLocaleString():"Never"));
+      mailLabel(checked.children[2],checked.children[2].textContent,"Next sync: "+(health.nextSyncAt?new Date(health.nextSyncAt).toLocaleString():"Not scheduled"));
       if(a.idleDelaySeconds>0&&healthState==="normal")checked.append(element("small","","空闲降频 · "+a.idleDelaySeconds+" 秒"));
       if ((a.provider === "imap" ? ["sync_failed","network"] : ["authorization","permission","configuration","sync_failed","network"]).includes(healthState)) {
         const recover = element("button", "ih-button ih-button-quiet", healthState === "authorization" ? "重新授权" : ["sync_failed","network"].includes(healthState) ? "重试同步" : healthState === "configuration" ? (currentUser?.role === "owner" ? "配置连接器" : "联系管理员") : "检查权限");
+    bindAccountWord(recover);
         recover.type="button";
         recover.onclick=async()=>{ if(healthState==="configuration"){if(currentUser?.role==="owner")show("connectors");else checked.append(element("small","","请联系此站点 Owner 检查连接器设置。"));return;} recover.disabled=true;try{if(["authorization","permission"].includes(healthState))await authorize(a);else await request("/api/accounts/fetch-mail",{method:"POST",body:JSON.stringify({ids:[a.id]})});await load();}catch(error){handleAuthorizationError(error);}finally{recover.disabled=false;}};
         checked.append(recover);
       }
       const actions = element("div", "ih-account-actions");
       const fetchButton = element("button", "ih-button ih-button-quiet", "取件");
+    bindAccountWord(fetchButton);
       fetchButton.type = "button";
       fetchButton.onclick = async () => {
-        fetchButton.disabled = true; fetchButton.textContent = "取件中…";
+        fetchButton.disabled = true; mailLabel(fetchButton,"取件中…","Fetching…");
         try {
           const result = await request("/api/accounts/fetch-mail", { method: "POST", body: JSON.stringify({ ids: [a.id] }) });
           const item = (result.results || []).find(row => row.accountId === a.id);
           fetchButton.title = item?.health?.hint || "";
           await load();
         } catch (error) { alert(error.message); }
-        finally { fetchButton.disabled = false; fetchButton.textContent = "取件"; }
+        finally { fetchButton.disabled = false; mailLabel(fetchButton,"取件","Fetch"); }
       };
       const auth = element("button", "ih-button", "授权");
+    bindAccountWord(auth);
       auth.type = "button";
       auth.onclick = async () => {
         auth.disabled = true;
-        auth.textContent = "正在授权…";
+        mailLabel(auth,"正在授权…","Authorizing…");
         try {
           await authorize(a);
         } catch (error) {
           handleAuthorizationError(error);
           auth.disabled = false;
-          auth.textContent = "授权";
+          mailLabel(auth,"授权","Authorize");
         }
       };
       const del = element("button", "ih-button ih-button-danger", "删除");
+    bindAccountWord(del);
       del.type = "button";
       del.onclick = async () => {
         if (!confirm(`删除 ${a.username} 的 InboxHarbor 连接？\n移除本站连接、授权信息及别名与网站记录，已归档邮件仍保留。不会删除 Gmail / Microsoft 等原邮箱账户、邮件，也不会更改原邮箱标签。`)) return;
@@ -5120,6 +5162,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         }
       };
       const revoke = element("button", "ih-button ih-button-quiet", "撤销授权");
+    bindAccountWord(revoke);
       revoke.type = "button";
       revoke.disabled = a.status !== "active";
       revoke.onclick = async () => {
@@ -5129,9 +5172,10 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       };
       if(a.needsSetup){
         const connect=element("button","ih-button","完成连接");
+    bindAccountWord(connect);
         connect.dataset.siteFeature="imap";connect.disabled=!featureOn("imap");connect.onclick=()=>openImap(a);
         actions.append(connect);
-        checked.replaceChildren(element("span","ih-muted","请填写专用密码"));
+        checked.replaceChildren(bindAccountWord(element("span","ih-muted","请填写专用密码")));
       }else actions.append(fetchButton);
       if (isSupported) actions.append(auth, revoke);
       actions.append(del);
@@ -5145,11 +5189,14 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       "ih-pager-summary",
       `共 ${filtered.length} 个账户`,
     );
+    mailLabel(summary,summary.textContent,filtered.length+" accounts");
     const size = document.createElement("select");
     size.setAttribute("aria-label", "每页展示数量");
     [10, 20, 50].forEach((value) =>
       size.add(new Option(`${value} 条/页`, value)),
     );
+    mailLabel(size,"每页展示数量","Accounts per page","aria-label");
+    for(const option of size.options)mailLabel(option,option.textContent,option.value+" per page");
     size.value = String(pageSize);
     size.onchange = () => {
       pageSize = Number(size.value);
@@ -5159,6 +5206,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     const pagesBox = element("div", "ih-page-buttons");
     const previous = element("button", "ih-page-button", "‹");
     previous.setAttribute("aria-label", "上一页");
+    mailLabel(previous,previous.getAttribute("aria-label"),"Previous page","aria-label");
     previous.disabled = accountPage === 1;
     previous.onclick = () => {
       accountPage--;
@@ -5174,6 +5222,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         String(page),
       );
       button.setAttribute("aria-label", `第 ${page} 页`);
+    mailLabel(button,`第 ${page} 页`,"Page "+page,"aria-label");
       button.onclick = () => {
         accountPage = page;
         renderAccounts(allAccounts);
@@ -5182,6 +5231,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     }
     const next = element("button", "ih-page-button", "›");
     next.setAttribute("aria-label", "下一页");
+    mailLabel(next,next.getAttribute("aria-label"),"Next page","aria-label");
     next.disabled = accountPage === pages;
     next.onclick = () => {
       accountPage++;
@@ -5195,7 +5245,9 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     jumpInput.max = pages;
     jumpInput.placeholder = "页码";
     jumpInput.setAttribute("aria-label", "跳转页码");
+    mailLabel(jumpInput,jumpInput.getAttribute("aria-label"),"Go to page","aria-label");
     const jumpButton = element("button", "ih-button ih-button-quiet", "跳转");
+    mailLabel(jumpInput,"页码","Page","placeholder");mailLabel(jumpButton,"跳转","Go");
     jump.append(jumpInput, jumpButton);
     jump.onsubmit = (event) => {
       event.preventDefault();
