@@ -363,6 +363,22 @@ test("connector setup guides beginners, saves once, and supports multiple mailbo
     .getByLabel("Google Client ID")
     .fill("123456789012-abcdef.apps.googleusercontent.com");
   await page.locator("#cx-secret").fill("GOCSPX-example-secret");
+  const calls=[];
+  page.on("request",req=>{if(/^\/api\/v1\/connectors(?:\/check)?$/.test(new URL(req.url()).pathname))calls.push(req.method());});
+  const language=name=>page.locator(".ih-head").getByText(name,{exact:true}).click();
+  await language("English");
+  await expect(page.locator("#cx-save")).toHaveText("Save and check settings");
+  await expect(page.getByRole("link",{name:"Create project",exact:true})).toHaveAttribute("href","https://console.cloud.google.com/projectcreate");
+  await expect(page.getByRole("link",{name:"Microsoft Entra app registrations",exact:true})).toBeVisible();
+  await expect(page.locator("#cx-base")).toHaveValue("https://mail.example.com");
+  await expect(page.locator("#cx-ms")).toHaveValue("00001111-aaaa-2222-bbbb-3333cccc4444");
+  await expect(page.locator("#cx-google")).toHaveValue("123456789012-abcdef.apps.googleusercontent.com");
+  await expect(page.locator("#cx-secret")).toHaveAttribute("type","password");
+  await language("简体中文");
+  await expect(page.locator("#cx-secret")).toHaveValue("GOCSPX-example-secret");
+  await expect(page.locator("#cx-form details[open]")).toHaveCount(2);
+  expect(calls).toEqual([]);
+  expect(savedBody).toBeUndefined();
   await page.getByRole("button", { name: "保存并检测配置" }).click();
   await expect(page.locator("#cx-result")).toContainText("保存成功");
   expect(savedBody.googleClientSecret).toBe("GOCSPX-example-secret");
@@ -590,4 +606,29 @@ test("deployment guide shows corrected update and manual startup commands respon
     path: "test-results/qa/inboxharbor-guide-mobile.png",
     fullPage: true,
   });
+});
+
+test("connector save clears the secret even when the follow-up check fails",async({page})=>{
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="connectors"]').click();
+  const secret=page.locator("#cx-secret"),result=page.locator("#cx-result");
+  await secret.fill("fixture-only");
+  let saves=0,checks=0;
+  await page.route("**/api/v1/connectors",route=>{
+    if(route.request().method()!=="PUT")return route.fallback();
+    saves++;
+    return route.fulfill({json:{success:true}});
+  });
+  await page.route("**/api/v1/connectors/check",route=>{
+    checks++;
+    return checks===1?route.fulfill({status:503,json:{message:"fixture"}}):route.fulfill({json:{results:{google:{ready:true,message:"fixture ok"}}}});
+  });
+  await page.locator("#cx-save").click();
+  await expect(result).toContainText("保存成功。检测失败");
+  await expect(secret).toHaveValue("");
+  await page.locator(".ih-head").getByText("English",{exact:true}).click();
+  await expect(result).toContainText("Saved. Check failed.");
+  await page.locator("#cx-check").click();
+  await expect(result).toContainText("fixture ok");
+  expect([saves,checks]).toEqual([1,2]);
 });
