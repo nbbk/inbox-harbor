@@ -2463,7 +2463,12 @@
       const codeBox = element("div", "ih-code-box ih-code-box-prominent");
       const copy = element("button", "ih-button ih-button-quiet", "复制验证码");
       mailLabel(copy,"复制验证码","Copy code");
-      copy.onclick = async () => { const ok = await copyText(mail.code, copy); if (ok) mailLabel(copy,"已复制","Copied"); };
+      copy.onclick=async()=>{
+        copy.disabled=true;
+        const ok=await copyText(mail.code,copy,false);
+        mailLabel(copy,ok?"已复制":"请手动复制",ok?"Copied":"Copy manually");
+        setTimeout(()=>{mailLabel(copy,"复制验证码","Copy code");copy.disabled=false;},1500);
+      };
       const related = mailState.mails.filter(item => item.id !== mail.id && item.account === mail.account && item.sender === mail.sender && item.code && item.code !== "未发现验证码").sort((a,b) => new Date(b.receivedAt||0)-new Date(a.receivedAt||0));
       const newest = related[0];
       const freshness = !Number.isFinite(Date.parse(mail.receivedAt)) ? "邮件时间未知，无法比较新旧" : newest && new Date(newest.receivedAt||0) > new Date(mail.receivedAt||0) ? "本页同账户、同发件人有更新验证码，请核对后复制" : "本页同账户、同发件人中最新；其他页可能有更新邮件";
@@ -4002,19 +4007,21 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     return `<div class="ih-config-state ${ready ? "ready" : "missing"}"><span>${ready ? "✓" : "!"}</span><div><b>${label}</b><small>${detail}</small></div></div>`;
   }
 
-  async function copyText(value, button) {
+  async function copyText(value, button,feedback=true) {
     try {
       if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
       await navigator.clipboard.writeText(value);
+      if(!feedback)return true;
       const previous = button.textContent; button.textContent = "已复制"; setTimeout(() => { button.textContent = previous; }, 1500);
       return true;
     } catch {
       try {
         const area = document.createElement("textarea"); area.value = value; area.setAttribute("readonly",""); document.body.append(area); area.select();
         const ok = document.execCommand("copy"); area.remove(); if (!ok) throw new Error("copy failed");
-        const previous = button.textContent; button.textContent = "已复制"; setTimeout(() => { button.textContent = previous; }, 1500);
+        if(!feedback)return true;
+      const previous = button.textContent; button.textContent = "已复制"; setTimeout(() => { button.textContent = previous; }, 1500);
         return true;
-      } catch { button.textContent = "请手动复制"; return false; }
+      } catch { if(feedback)button.textContent = "请手动复制"; return false; }
     }
   }
 
