@@ -124,7 +124,7 @@ npm test
 npm run test:ui
 ```
 
-UI 测试覆盖桌面与 390px 手机布局，由 Playwright 自动启动隔离的测试服务与临时数据目录。运行全部浏览器测试可执行 `npx playwright test`（首次需 `npx playwright install chromium`）。GitHub Actions 自动执行后端和浏览器测试，截图与报告保存在每次运行的 `ui-evidence` 附件中，无需在个人电脑检出项目。
+UI 测试覆盖桌面与 390px 手机布局，由 Playwright 自动启动隔离的测试服务与临时数据目录。`npm run test:ui` 与 CI 一致，运行全部浏览器 spec（首次需 `npx playwright install chromium`）。GitHub Actions 自动执行后端和浏览器测试，截图与报告保存在每次运行的 `ui-evidence` 附件中，无需在个人电脑检出项目。
 
 ---
 

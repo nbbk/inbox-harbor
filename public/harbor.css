@@ -2,10 +2,14 @@ body.dark-theme {
   background: var(--ih-raised, #f5f8fa);
   color: var(--ih-ink, #10223b);
   font-family: Inter, system-ui, sans-serif;
+  min-height: 100vh;
+  overflow-x: hidden;
 }
-.app-container,
-#toast-container {
-  display: none;
+/* Global reset formerly provided by the retired legacy stylesheet. */
+* {
+  margin: 0;
+  padding: 0;
+  font-family: Inter, system-ui, -apple-system, sans-serif;
 }
 #harbor-ui {
   min-height: 100vh;
