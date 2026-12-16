@@ -85,6 +85,10 @@ test.describe("mail experience", () => {
     await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async value=>{window.copiedCode=value;}}}));
     await page.getByRole("button",{name:"复制验证码"}).click();
     expect(await page.evaluate(()=>window.copiedCode)).toBe("123456");
+    await page.locator(".ih-head").getByText("English",{exact:true}).click();
+    await expect(page.locator(".ih-code-box-prominent button")).toHaveText("Copy code");
+    await page.locator(".ih-head").getByText("简体中文",{exact:true}).click();
+    await expect(page.locator(".ih-code-box-prominent button")).toHaveText("复制验证码");
     await page.screenshot({path:testInfo.outputPath("mail-experience-desktop.png"),fullPage:false});
     await page.getByRole("button", { name: "通知渠道" }).first().click();
     await expect(page.locator("#ih-delivery-history")).toContainText("网络异常");
