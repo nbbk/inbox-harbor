@@ -84,6 +84,27 @@ test('Owner features protect direct requests, notifications and existing share U
   await call(mine,'POST',exportPath,{ids:[mailbox,mailbox]},400);
   await call(mine,'POST',exportPath,{ids:Array.from({length:101},(_,i)=>String(i))},400);
   assert.deepEqual((await call(mine,'POST',exportPath,download)).profiles,[{username:'box@example.org',provider:'imap',...profile}]);
+  const lookup='/api/accounts/lookup?username=box%40example.org';
+  const addCode=(id,code,offset,extra={})=>repo.insert('messages',{
+    subject:'验证码 '+code,content:'private text',sender:'no-reply@example.org',account:'box@example.org',
+    receivedAt:new Date(Date.now()+offset).toISOString(),links:['https://example.org/verify?token=secret'],...extra
+  },{account_id:id});
+  addCode(mailbox,'125634',-20000);
+  addCode(mailbox,'456789',-40000);
+  addCode(mailbox,'555111',-5000,{direction:'sent'});
+  const secondBox=repo.insert('accounts',{username:'box@other.org',provider:'google'},{address:'box@other.org',provider:'google'});
+  addCode(secondBox,'777999',-1000);
+  await call('','GET',lookup,undefined,401);
+  assert.equal((await call(member,'GET',lookup)).found,false);
+  await call(mine,'GET','/api/accounts/lookup?username=box',undefined,400);
+  await call(mine,'GET',lookup+'&username=box',undefined,400);
+  const looked=await call(mine,'GET',lookup);
+  assert.equal(looked.latestCode.code,'125634');
+  assert.deepEqual(looked.latestCode.links,[]);
+  assert.deepEqual(looked.latestCode.domains,['example.org']);
+  assert.doesNotMatch(JSON.stringify(looked),/secret|private text|fixture-token|456789|777999/);
+  addCode(mailbox,'884322',-10000,{content:'expires in 1 second'});
+  assert.equal((await call(mine,'GET',lookup)).latestCode,null);
   const archived={subject:'trash-recovery-fixture',content:'private body',sender:'alerts@example.org',account:'owner@example.com',receivedAt:new Date().toISOString(),direction:'received',isStarred:true};
   const mid=repo.insert('messages',archived), mailPath='/api/mails/'+encodeURIComponent(mid);
   const trash='/api/v1/trash',ids=[mid];
@@ -125,6 +146,9 @@ test('Owner features protect direct requests, notifications and existing share U
   await call(mine,'PUT',url,{revision,values:{...off,extra:false}},400);
   const saved=await call(mine,'PUT',url,body);
   assert.deepEqual(saved.values,off);
+  await call(mine,'GET',lookup,undefined,403);
+  await call(member,'GET',lookup,undefined,403);
+  assert.ok((await call(mine,'GET','/api/v1/codes')).items.some(x=>x.code==='125634'));
   await call(mine,'POST',exportPath,download,403);
   await call(member,'POST',exportPath,download,403);
   const disk=JSON.parse(__auth.setting('site_features_v1'));
@@ -147,15 +171,26 @@ test('Owner features protect direct requests, notifications and existing share U
   const notify=()=>pushTenantNotifications([{userId:owner.id,mail}],{sendFn:async()=>{calls++;},messageForFn:data=>{assert.ok(!String(data.appUrl).includes("/shared/mail/"));return {};}});
   await notify();
   assert.equal(calls,0);
-  const {profileExport,scheduledSend,...legacy}=off;
+  const {profileExport,scheduledSend,lookupApi,...legacy}=off;
   const next=await call(mine,'PUT',url,{values:{...legacy,notifications:true},revision:saved.revision});
   assert.equal(next.values.profileExport,false);
   assert.equal(next.values.scheduledSend,false);
+  assert.equal(next.values.lookupApi,false);
   await notify();
   assert.equal(calls,1);
   await call(mine,'PUT',url,{action:"reset",revision:next.revision});
   assert.equal((await fetch(publicURL)).status,200);
   assert.deepEqual((await call(mine)).values,values);
+  let limited;
+  for(let n=0;n<31;n++){
+    const result=await fetch(base+lookup,{headers:{cookie:mine,connection:'close'}});
+    assert.match(result.headers.get('cache-control'),/no-store/);
+    await result.text();
+    if(result.status===429){limited=result;break;}
+    assert.equal(result.status,200);
+  }
+  assert.ok(Number(limited?.headers.get('retry-after'))>0);
+  assert.equal((await call(member,'GET',lookup)).found,false);
   const queued=[1,2].map(i=>({userId:owner.id,mail:{...archived,subject:'queued-'+i,id:repo.insert('messages',{...archived,subject:'queued-'+i})}}));
   let deliveries=0;
   await pushTenantNotifications(queued,{sendFn:async()=>{
