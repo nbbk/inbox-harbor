@@ -67,7 +67,7 @@ CLI 只写数据库。先确认运行账户可读写新目录。隔离演练可�
 
 ## 切换与回退
 
-1. 进入维护窗口，关闭公网访问，停止升级任务，保存当前数据库和对应密钥。记下原镜像 ID、卷名、项目名和 .env，停掉原实例。任何检查失败都不要继续切换。
+1. 进入维护窗口，关闭公网访问，隔离出站网络以防止收发和推送（只绑定本机地址无法阻止出站），停止升级任务，保存当前数据库和对应密钥。记下原镜像 ID、卷名、项目名和 .env，停掉原实例。任何检查失败都不要继续切换。
 2. 准备独立空卷，禁止覆盖原卷。以下示例仅适用于普通 Compose 和默认容器用户。先将上节重新还原的生产目录准备在 /safe/production-data。确认目录内只有预期数据库及必要密钥，使用原环境密钥的实例要保留对应 .env。
 
 ```sh
@@ -78,19 +78,47 @@ cid=$(docker compose ps -aq inboxharbor)
 image=$(docker inspect --format '{{.Image}}' "$cid")
 test "$(docker inspect --format '{{.State.Running}}' "$cid")" = false
 test "$(docker image inspect --format '{{.Id}}' inboxharbor:local)" = "$image"
+mounted() {
+  docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$1"
+}
+test "$(mounted "$cid")" = inboxharbor-data
+existing=$(docker volume ls -q --filter "name=^$vol$")
+test -z "$existing"
 docker volume create "$vol"
 docker run --rm --network none --user 0 --entrypoint sh \
   --mount "type=volume,src=$vol,dst=/target,volume-nocopy" \
   --mount type=bind,src=/safe/production-data,dst=/source,readonly \
-  "$image" -ec 'test -z "$(ls -A /target)"; cp -a /source/. /target/; chown -R node:node /target; chmod 700 /target'
+  "$image" -ec 'entries=$(ls -A /target); test -z "$entries" || exit 42; cp -a /source/. /target/; chown -R node:node /target; chmod 700 /target'
 override="/root/$vol.yaml"
-(umask 077; set -C; printf 'volumes:\n  inboxharbor-data:\n    name: %s\n' "$vol" > "$override")
+(umask 077; set -C; printf 'volumes:\n  inboxharbor-data:\n    name: %s\n    external: true\n' "$vol" > "$override")
 printf '%s\n' "$override"
-docker compose -f compose.yaml -f "$override" up -d --no-build --pull never --wait
+docker compose -f compose.yaml -f "$override" up -d --force-recreate --no-build --pull never --wait --wait-timeout 100
+newcid=$(docker compose -f compose.yaml -f "$override" ps -q inboxharbor)
+test "$(mounted "$newcid")" = "$vol"
+test "$(docker inspect --format '{{.Image}}' "$newcid")" = "$image"
 ```
 
 3. 此示例要求原项目仍有已停止的容器，且 inboxharbor:local 与记录的健康版本一致。新卷切换后，所有 Compose 管理命令都要保留该覆盖文件，持久记录其路径。普通脚本和独立升级器不适用于自定义卷。需要回退时先停止新实例并保存新增数据，再使用原 Compose 配置及原密钥启动原卷。禁止两个实例同时收发。
 4. .ihb 还原会清空会话、邀请、分享、恢复码、备份计划、WebDAV 和回收站清理策略，暂停部分待发任务。密码与验证器可能回到快照时状态。重新生成恢复码、核对成员与权限、重新配置备份和通知，检查原邮箱已发送目录后再决定是否重约。验证完成后才开放访问。
+
+### 需要回切原卷时
+
+以下命令仅用于上述普通 Compose 切换，沿用当前 shell 的函数、变量、项目和原密钥。新会话须从维护记录恢复这些值。确认新卷新增数据已另存，回切不会自动合并。若容器已不存在或检查失败，保持隔离，先人工核实卷、镜像和密钥。
+
+```sh
+set -eu
+current=$(docker compose -f compose.yaml -f "$override" ps -aq inboxharbor)
+test "$(mounted "$current")" = "$vol"
+test "$(docker image inspect --format '{{.Id}}' inboxharbor:local)" = "$image"
+docker volume inspect inboxharbor-data >/dev/null
+docker compose -f compose.yaml -f "$override" stop inboxharbor
+docker compose -f compose.yaml up -d --force-recreate --no-build --pull never --wait --wait-timeout 100
+original=$(docker compose -f compose.yaml ps -q inboxharbor)
+test "$(mounted "$original")" = inboxharbor-data
+test "$(docker inspect --format '{{.Image}}' "$original")" = "$image"
+```
+
+原卷保留原来的登录会话和定时任务，旧会话可能重新有效。开放访问前复核并撤销不再可信的会话，检查快照后新增的邮箱和邮件、备份计划、待发队列及通知。保留两个卷及覆盖文件供核对，回切后恢复使用原配置。
 
 ## 停机目录快照与旧版回滚
 
