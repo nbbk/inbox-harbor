@@ -61,6 +61,7 @@
   window.addEventListener("online",()=>{
     const banner=document.getElementById("ih-network");
     if(banner)banner.hidden=true;
+    if(failedList?.manual&&mailState.interval&&mayRefresh(true))void failedList();
     scheduleRefresh(1000);
   });
   if(window.isSecureContext&&"serviceWorker" in navigator){
@@ -103,7 +104,7 @@
       list:document.getElementById("ih-mail-list")?.scrollTop||0};
   }
   function rememberReading(){
-    if(!currentUser||!document.querySelector("#ih-overview.active")||mailState.searchTimer||mailLoading)return;
+    if(!currentUser||!document.querySelector("#ih-overview.active")||mailState.searchTimer||mailLoading||failedList)return;
     try{
       if(mailState.selectedId)sessionStorage.setItem(readingKey(),JSON.stringify({...position(),filters:filterKey()}));
       else sessionStorage.removeItem(readingKey());
@@ -117,13 +118,36 @@
         typeof value.id==="string"&&value.id.length<=256&&Number.isFinite(value.reader)&&Number.isFinite(value.list))return value;
     }catch{}
   }
+  let listRead=null,failedList=null;
+  function cancelListRead(){
+    if(listRead){
+      clearTimeout(listRead.slow);
+      clearTimeout(listRead.limit);
+      listRead.controller.abort();
+      listRead=null;
+    }
+    failedList=null;
+    mailLoading=0;
+    refreshNotice("");
+  }
+  function listNotice(zh,en,retry){
+    const node=document.getElementById("ih-refresh-notice");
+    if(!node)return;
+    node.replaceChildren(mailLabel(element("span",""),zh,en));
+    if(retry){
+      const button=mailLabel(element("button","ih-button ih-button-quiet"),"重试加载列表","Retry loading mail");
+      button.type="button";
+      button.onclick=retry;
+      node.append(" ",button);
+    }
+  }
   function refreshNotice(text){
     const node=document.getElementById("ih-refresh-notice");
     if(node)node.textContent=text;
   }
-  function mayRefresh(){
+  function mayRefresh(reconnecting=false){
     return currentUser&&!document.hidden&&document.querySelector("#ih-overview.active")&&
-      !mailLoading&&!mailState.searchTimer&&!batchBusy&&!mailState.selectedIds.length&&!mailState.writing&&
+      (reconnecting||!failedList)&&!mailLoading&&!mailState.searchTimer&&!batchBusy&&!mailState.selectedIds.length&&!mailState.writing&&
       !document.querySelector("#ih-overview :is(input,select,textarea):focus:not(#ih-auto-refresh),dialog[open]")&&
       !document.getElementById("ih-mail-refresh")?.disabled&&!window.getSelection()?.toString();
   }
@@ -172,6 +196,7 @@
     mailState.page = 1; mailState.selectedId = "";
   }
   function resetMailState() {
+    cancelListRead();
     clearTimeout(mailState.searchTimer);
     mailState = { mails: [], accounts: [], category:"全部", account:"全部", query:"", sender:"", dateFrom:"", dateTo:"", unread:"", starred:"", selectedIds:[], selectedId:"", page:1, pageSize:50, pagination:{page:1,pageSize:50,total:0,totalPages:1}, facets:{} };
     ++activeLoadSequence; ++mailRequestSequence; ++historySequence; ++rulesSequence;
@@ -257,7 +282,7 @@
     localAlerts?.stop();localAlerts=null;
     document.querySelectorAll(".ih-compose-dialog,.ih-draft-dialog,.ih-template-dialog,.ih-trash-dialog,.ih-reading-dialog").forEach(node=>node.remove());
     const leaving=currentUser?.id;
-    stopRefresh();mailLoading=0;
+    stopRefresh();cancelListRead();
     try{if(currentUser)sessionStorage.removeItem(readingKey());}catch{}
     codesController?.stop();codesController=null;
     ++sessionEpoch;
@@ -2115,15 +2140,14 @@
       <div class="ih-mail-workspace"><div class="ih-mail-list" id="ih-mail-list"></div><article class="ih-mail-reader" id="ih-mail-reader"><div class="ih-mail-empty"><b>选择一封邮件</b><span>正文会在这里清晰呈现。</span></div></article></div><div class="ih-mail-pager" id="ih-mail-pager"></div>`;
     const interval=s.querySelector("#ih-auto-refresh");
     interval.value=String(mailState.interval);
-    interval.onchange=()=>{mailState.interval=Number(interval.value);writePreferences();refreshNotice("");scheduleRefresh();};
+    interval.onchange=()=>{mailState.interval=Number(interval.value);writePreferences();if(!failedList&&!listRead)refreshNotice("");scheduleRefresh();};
     s.querySelector("#ih-mail-refresh").onclick = async () => {
       const button = s.querySelector("#ih-mail-refresh");
       button.disabled = true; button.textContent = uiText("刷新中…","Refreshing…");
       try {
-        const accounts = await request("/api/accounts");
-        mailState.accounts = accounts.accounts || [];
-        await loadMailPage(mailState.page || 1,"manual");
-      } catch (error) { alert(error.message); }
+        if(failedList)await failedList();
+        else await loadMailPage(mailState.page || 1,"manual");
+      }
       finally { button.disabled = false; button.textContent = uiText("刷新列表","Refresh"); }
     };
     const junk=element("button","ih-button ih-button-quiet","垃圾规则");
@@ -2134,7 +2158,7 @@
     s.querySelector("#ih-outbox").onclick=openOutbox;
     s.querySelector("#ih-drafts").onclick=openDrafts;
     s.querySelector("#ih-compose").onclick = ()=>openCompose();
-    const scheduleFilter = () => { ++mailRequestSequence; mailState.selectedIds = []; renderBatchToolbar(mailState.mails); writePreferences(); clearTimeout(mailState.searchTimer); mailState.searchTimer = setTimeout(() => loadMailPage(1), 250); };
+    const scheduleFilter = () => { cancelListRead(); ++mailRequestSequence; mailState.selectedIds = []; renderBatchToolbar(mailState.mails); writePreferences(); clearTimeout(mailState.searchTimer); mailState.searchTimer = setTimeout(() => loadMailPage(1), 250); };
     s.querySelector("#ih-mail-search").oninput = (event) => { mailState.query = event.target.value.trim(); scheduleFilter(); };
     s.querySelector("#ih-mail-sender").oninput = ({ target }) => {
       if (target !== document.activeElement || target.matches(":is(:autofill, :-webkit-autofill)")) {
@@ -2381,7 +2405,8 @@
     const generation=refreshGeneration;
     const keep=auto||mode==="manual";
     const previous=mailState;
-    if(!auto)refreshNotice("");
+    if(!auto)cancelListRead();
+    else if(listRead||failedList)return;
     if(!keep){
       clearTimeout(mailState.searchTimer);
       mailState.searchTimer=null;
@@ -2393,7 +2418,19 @@
     if (mailState.dateFrom && mailState.dateTo && mailState.dateFrom > mailState.dateTo) { mailLabel(document.getElementById("ih-mail-summary"),"起始日期不能晚于结束日期","Start date must be on or before end date"); return; }
     if(!auto)mailLoading=sequence;
     const revision=previous.revision;
+    const controller=new AbortController(),read={controller};
+    listRead=read;
+    const current=()=>sequence===mailRequestSequence && previous===mailState && currentUser && listRead===read;
+    read.limit=setTimeout(()=>controller.abort(),auto?15000:25000);
+    if(!auto)read.slow=setTimeout(()=>{
+      if(current())listNotice("加载较慢，正在等待邮件列表。当前显示的内容尚未更新。","Loading mail is taking longer. Displayed results have not updated yet.");
+    },1800);
     try {
+      if(mode==="manual"){
+        const accounts=await request("/api/accounts",{signal:controller.signal});
+        if(!current())return;
+        mailState.accounts=accounts.accounts||[];
+      }
       const params = new URLSearchParams({ page: String(page), pageSize: String(mailState.pageSize) });
       if (mailState.query) params.set("q", mailState.query);
       if (mailState.unread) params.set("unread", mailState.unread);
@@ -2404,8 +2441,9 @@
       if (mailState.dateTo) params.set("dateTo", mailState.dateTo);
       if (mailState.category === "已发送") params.set("direction", "sent");
       else { params.set("direction", "received"); if (mailState.category !== "全部") params.set("category", mailState.category); }
-      const result = await request(`/api/mails?${params}`,auto?{signal:AbortSignal.timeout(15000)}:{});
-      if (sequence !== mailRequestSequence || !currentUser) return;
+      const result = await request(`/api/mails?${params}`,{signal:controller.signal});
+      if(!current())return;
+      if(!auto)refreshNotice("");
       if(auto&&(generation!==refreshGeneration||!mayRefresh()||revision!==previous.revision))return;
       if(result.reminders)updateReminders(result.reminders);
       const next=result.mails||[];
@@ -2432,10 +2470,25 @@
       if(auto)refreshNotice(added?"本页新增 "+added+" 封邮件":"");
       if(!auto)writePreferences();
     } catch (error) {
-      if(sequence!==mailRequestSequence)return;
-      if(auto){if(generation===refreshGeneration)refreshNotice("自动刷新失败，稍后将重试");}
-      else alert(error.message);
-    } finally {if(mailLoading===sequence)mailLoading=0;}
+      if(!current())return;
+      if(auto){
+        if(generation===refreshGeneration)listNotice("自动刷新失败，稍后将重试","Automatic refresh failed. Will retry later.");
+        return;
+      }
+      const retry=()=>{
+        if(failedList!==retry||sequence!==mailRequestSequence||previous!==mailState||!currentUser)return;
+        return loadMailPage(page,mode,resume&&!mailState.selectedId?resume:null);
+      };
+      retry.manual=mode==="manual";
+      failedList=retry;
+      const timedOut=controller.signal.aborted;
+      const reason=timedOut?uiText("加载超时","Request timed out"):error instanceof TypeError?uiText("网络连接失败","Network unavailable"):error.message;
+      listNotice(reason+"。列表尚未更新，请重试。",reason+". Mail list not updated. Try again.",retry);
+    } finally {
+      clearTimeout(read.slow);clearTimeout(read.limit);
+      if(listRead===read)listRead=null;
+      if(mailLoading===sequence)mailLoading=0;
+    }
   }
 
   function readingControls(){
@@ -3385,7 +3438,7 @@
           body: JSON.stringify(outgoing),
         });
         if (result.mail) {
-          ++mailRequestSequence;
+          cancelListRead();++mailRequestSequence;
           mailState.revision=(mailState.revision||0)+1;
           mailState.mails = [result.mail, ...mailState.mails.filter(item=>item.direction==="sent"&&item.id!==result.mail.id)];
           mailState.selectedIds=[];
