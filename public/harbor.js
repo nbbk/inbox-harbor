@@ -1086,18 +1086,49 @@
     mailLabel(ownerInput,ownerInput.placeholder,"Person or organization","placeholder");
     mailLabel(emailLabel,"公开联系邮箱","Public contact email","first");
     mailLabel(save,save.textContent,"Save operator information");
-    form.onsubmit=async event=>{
-      event.preventDefault();
-      ownerInput.disabled=emailInput.disabled=save.disabled=true;
-      mailLabel(status,"正在保存…","Saving…");
+    const path='/api/v1/legal-settings',epoch=sessionEpoch;
+    const info=element('p','ih-muted'),bar=element('div','ih-org-bar');
+    function command(zh,en,action){
+      const b=mailLabel(element('button','ih-button ih-button-quiet'),zh,en);
+      b.type='button';b.onclick=()=>sync(action);bar.append(b);return b;
+    }
+    const reset=command('恢复默认运营信息','Reset operator information','reset');
+    const undo=command('撤销运营信息修改','Undo operator change','undo');
+    const reload=command('重新读取运营信息','Reload operator information','reload');
+    form.append(info,bar);
+    let state,busy=false;
+    async function sync(action){
+      if(busy||(!state&&action!=='read'))return;
+      const read=action==='read';
+      if(read&&state&&!confirm(uiText('重新读取会替换当前草稿，继续？','Reload and discard current edits?')))return;
+      const target=action==='undo'?state.previous:action==='reset'?state.defaults:null;
+      if(target&&!confirm(uiText('以下信息将立即公开并替换当前草稿，继续？','Publish these details and replace current edits?')+'\n'+(target.operatorName||uiText('本站运营者（Owner）','Site owner'))+'\n'+target.contactEmail))return;
+      busy=true;
+      for(const el of [ownerInput,emailInput,save,reset,undo,reload])el.disabled=true;
+      mailLabel(status,'处理中…','Working…');
       try{
-        const out=await request('/api/v1/legal-settings',{method:'PUT',body:JSON.stringify({operatorName:ownerInput.value,contactEmail:emailInput.value})});
-        if(!section.isConnected)return;
-        branding.legal=out;ownerInput.value=out.operatorName;emailInput.value=out.contactEmail;
-        mailLabel(status,"已保存，公开页面已同步更新。","Saved. Public pages updated.");
-      }catch(error){mailLabel(status,error.message,error.message);}
-      finally{ownerInput.disabled=emailInput.disabled=save.disabled=false;}
-    };
+        const out=await request(path,read?{}:{method:'PUT',body:JSON.stringify({action,revision:state.revision,
+          ...(action==='save'?{operatorName:ownerInput.value,contactEmail:emailInput.value}:{})})});
+        if(epoch!==sessionEpoch||!section.isConnected)return;
+        state=out;
+        const {operatorName,contactEmail,updatedAt}=out;
+        branding.legal={operatorName,contactEmail,updatedAt};
+        ownerInput.value=operatorName;emailInput.value=contactEmail;
+        const time=updatedAt?' · '+new Date(updatedAt).toLocaleString():'';
+        mailLabel(info,(updatedAt?'后台设置':'系统默认')+' · 默认联系邮箱 '+out.defaults.contactEmail+' · 立即生效'+time,
+          (updatedAt?'Configured':'Default')+' · Default email '+out.defaults.contactEmail+' · Applies immediately'+time);
+        mailLabel(status,read?'':'已保存，公开页面已同步更新。',read?'':'Saved. Public pages updated.');
+      }catch(error){
+        if(error.responseCode==='LEGAL_CONFLICT')mailLabel(status,'运营信息已变化，草稿已保留。请核对后重新读取。','Information changed. Draft retained. Review before reloading.');
+        else mailLabel(status,error.message,error.message);
+      }finally{
+        busy=false;reload.disabled=false;
+        ownerInput.disabled=emailInput.disabled=save.disabled=reset.disabled=!state;
+        undo.disabled=!state?.previous;
+      }
+    }
+    form.onsubmit=event=>{event.preventDefault();sync('save');};
+    sync('read');
     section.append(form);
     for(const [label,path] of [['应用首页','/'],['隐私权政策','/privacy'],['服务条款','/terms']]){const row=element('div','ih-simple-row');row.style.cssText='display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px';const link=element('a','',label);link.href=path;link.target='_blank';link.rel='noopener noreferrer';const field=document.createElement('input');field.readOnly=true;field.value=new URL(path,location.origin).href;field.setAttribute('aria-label',label+'地址');field.style.cssText='flex:1;min-width:180px;max-width:100%';const copy=element('button','ih-button ih-button-quiet','复制地址');copy.type='button';copy.setAttribute('aria-label','复制'+label+'地址');
       const en={"/":"Application home","/privacy":"Privacy policy","/terms":"Terms of service"}[path];
