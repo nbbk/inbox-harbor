@@ -620,8 +620,25 @@ test("Owner disables CSV import and undoes without a restart",async({page})=>{
     for(const [el,value] of fields)await expect(el).toHaveValue(value);
     expect(writes).toEqual([]);
   }
+  const edits=panel.locator('.ih-feature-changes li');
+  await expect(edits).toHaveCount(4);
+  await expect(panel.locator('[data-feature-source]')).toContainText('无需重启');
+  let prompt;
+  page.once('dialog',async d=>{prompt=d.message();await d.dismiss();});
+  await panel.getByText('保存功能开关').click();
+  expect(prompt).toContain('CSV 导入 · 开启 → 关闭');
+  expect(prompt).toContain('待发预约将停止');
+  expect(prompt).not.toContain('公开邮件分享');
+  expect(writes).toEqual([]);
+  await expect(edits).toHaveCount(4);
+  page.once('dialog',d=>d.dismiss());
+  await panel.getByText('重新读取开关').click();
+  await expect(csv).not.toBeChecked();
   page.once("dialog",d=>d.accept());
   await panel.getByText("保存功能开关").click();
+  await expect(edits).toHaveCount(0);
+  await expect(panel.locator('[data-feature-source]')).toContainText('4 项与默认值不同');
+  await expect(panel.getByText('保存功能开关')).toBeDisabled();
   await expect(panel.getByRole("status")).toContainText("已保存");
   await page.locator('[data-page="accounts"]').first().click();
   await expect(page.locator("#ih-csv")).toBeHidden();
@@ -638,8 +655,10 @@ test("Owner disables CSV import and undoes without a restart",async({page})=>{
   await expect(page.locator("#ih-csv")).toBeHidden();
   await expect(page.locator("#ih-export-profiles")).toBeHidden();
   await page.locator('[data-page="admin"]').first().click();
-  page.once("dialog",d=>d.accept());
+  page.once("dialog",async d=>{prompt=d.message();await d.accept();});
   await panel.getByText("撤销上次更改").click();
+  expect(prompt).toContain('CSV 导入 · 关闭 → 开启');
+  await expect(panel.locator('[data-feature-source]')).toContainText('0 项与默认值不同');
   await expect(csv).toBeChecked();
   await expect(schedule).toBeChecked();
   await expect(lookup).toBeChecked();

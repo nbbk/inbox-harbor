@@ -338,21 +338,60 @@
       label.append(input," "+name);fields.append(label);
       mailLabel(label," "+name," "+names[id],"last");
     }
-    let revision,canUndo;
+    const summary=element("p","ih-muted"),changes=element("ul","ih-feature-changes");
+    summary.dataset.featureSource="";
+    changes.setAttribute("aria-live","polite");
+    fields.before(summary);
+    fields.after(changes);
+    let revision,canUndo,saved;
+    const draft=()=>Object.fromEntries(options.map(([key])=>[key,fields.elements[key].checked]));
+    function differences(target){
+      return options.filter(([key])=>target[key]!==saved.values[key]).map(([key,name])=>[
+        name+" · "+(target[key]?"关闭 → 开启":"开启 → 关闭"),
+        names[key]+" · "+(target[key]?"Off → On":"On → Off")
+      ]);
+    }
+    function preview(){
+      if(!saved)return;
+      const edits=differences(draft());
+      changes.replaceChildren();
+      for(const [zh,en] of edits)changes.append(mailLabel(element("li",""),"未保存 · "+zh,"Pending · "+en));
+      buttons[0].disabled=!edits.length;
+      buttons[1].disabled=!differences(saved.defaults).length;
+    }
+    fields.addEventListener("change",preview);
     async function run(action){
-      if(action!=="read"&&!confirm(uiText("确认更改全站设置？关闭定时发送或发信会停止所有待发预约，需用户重新预约。已发出的请求无法撤回。恢复公开分享会让有效的旧链接重新可用。","Change site features? Disabling scheduling or sending stops pending scheduled messages. Users must reschedule them. Requests already sent cannot be recalled. Re-enabling public sharing restores valid existing links.")))return;
-      const values=Object.fromEntries(options.map(([key])=>[key,fields.elements[key].checked]));
+      const values=draft();
+      if(saved){
+        const dirty=differences(values).length>0;
+        const discard=dirty&&action!=="save"?uiText("将放弃未保存的修改。\n","Unsaved changes will be discarded.\n"):"";
+        if(action==="read"){
+          if(discard&&!confirm(discard+uiText("重新读取开关？","Reload features?")))return;
+        }else{
+          const target=action==="undo"?saved.previous:action==="reset"?saved.defaults:values;
+          const list=target?differences(target).map(([zh,en])=>uiText(zh,en)).join("\n"):uiText("旧版服务未提供变更明细","Change details unavailable on this server");
+          const heading=action==="undo"?uiText("撤销上次更改？","Undo last change?"):action==="reset"?uiText("恢复全部开启？","Enable all features?"):uiText("保存全站开关？","Save site features?");
+          let warning="";
+          if(target&&["sending","scheduledSend"].some(key=>saved.values[key]&&!target[key]))warning+=uiText("\n所有待发预约将停止，撤销设置也不会补发。","\nAll pending deliveries will stop. Undo does not reschedule them.");
+          if(target&&!saved.values.sharing&&target.sharing)warning+=uiText("\n有效的旧分享链接将重新开放。","\nValid existing share links will work again.");
+          if(!target)warning+=uiText("\n可能停止待发预约或重新开放旧分享链接。","\nPending deliveries may stop or existing links may reopen.");
+          if(!confirm(discard+heading+"\n"+list+warning))return;
+        }
+      }
       fields.disabled=true;buttons.forEach(b=>b.disabled=true);
       try{
         const data=await request("/api/v1/system/features",action==="read"?{}:{method:"PUT",body:JSON.stringify({action,revision,values})});
         if(!panel.isConnected)return;
-        revision=data.revision;canUndo=data.canUndo;authConfig.features=data.values;
+        saved=data;revision=data.revision;canUndo=data.canUndo;authConfig.features=data.values;
+        const count=differences(data.defaults).length;
+        mailLabel(summary,(revision?"来源 · 站点已保存配置":"来源 · 系统默认")+" · "+count+" 项与默认值不同 · 保存立即生效，无需重启",
+          (revision?"Source · Saved site settings":"Source · System defaults")+" · "+count+" different from defaults · Applies immediately without restart");
         for(const [key] of options)fields.elements[key].checked=data.values[key];
         status.textContent=(action==="read"?"已读取":"已保存")+" · 版本 "+revision+(data.updatedAt?" · "+new Date(data.updatedAt).toLocaleString():" · 系统默认");
         mailLabel(status,status.textContent,(action==="read"?"Loaded":"Saved")+" · Revision "+revision+(data.updatedAt?" · "+new Date(data.updatedAt).toLocaleString():" · System defaults"));
         applyFeatures();
       }catch(error){mailLabel(status,error.message,error.message);}
-      finally{fields.disabled=revision===undefined;buttons.forEach((b,i)=>b.disabled=i!==3&&revision===undefined||i===2&&!canUndo);}
+      finally{fields.disabled=revision===undefined;buttons.forEach((b,i)=>b.disabled=i!==3&&revision===undefined||i===2&&!canUndo);preview();}
     }
     ["save","reset","undo","read"].forEach((name,i)=>buttons[i].onclick=()=>run(name));
     run("read");return panel;
