@@ -3689,10 +3689,10 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     mailLabel(pass,"双重验证当前密码","Current password for two-factor authentication","aria-label");
     mailLabel(otp,otp.placeholder,"6-digit code","placeholder");
     mailLabel(otp,"验证器动态码","Authenticator code","aria-label");
-    let action,timer,sequence=0;
+    let action,timer,sequence=0,expired=false;
     function reset(){
-      sequence++;clearTimeout(timer);secret.replaceChildren();form.reset();form.hidden=true;
-      manage.disabled=false;manage.hidden=false;submit.disabled=false;mailLabel(status,"","");
+      sequence++;expired=false;clearTimeout(timer);secret.replaceChildren();form.reset();form.hidden=true;
+      manage.disabled=false;manage.hidden=false;submit.disabled=false;cancel.disabled=false;mailLabel(status,"","");
     }
     panel.addEventListener("clear-setup",reset);
     cancel.onclick=reset;
@@ -3725,7 +3725,16 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
           secret.replaceChildren(mailLabel(element("span",""),"手动添加密钥（请勿分享）：","Manual setup key (do not share): "),document.createTextNode(data.secret));
           mailLabel(status,"5 分钟内在验证器中选择基于时间、SHA-1、6 位、30 秒。再次输入本站密码和动态码。","Within 5 minutes, add a time-based key using SHA-1, 6 digits and a 30-second period. Enter your site password again and the code.");
           mailLabel(submit,"确认启用双重验证","Confirm enabling two-factor authentication");
-          timer=setTimeout(()=>{if(seq===sequence&&!submit.disabled){reset();mailLabel(status,"绑定已过期，请重新开始","Setup expired. Start again.");}},300000);
+          timer=setTimeout(()=>{
+            if(seq!==sequence)return;
+            if(submit.disabled){
+              expired=true;
+              secret.replaceChildren();form.reset();form.hidden=true;
+              mailLabel(status,"绑定密钥已隐藏，正在等待验证结果。","Setup key hidden. Waiting for verification.");
+              return;
+            }
+            reset();mailLabel(status,"绑定已过期，请重新开始","Setup expired. Start again.");
+          },300000);
           pass.focus();
         }else{
           reset();
@@ -3733,8 +3742,13 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
           if(data.enabled){displayRecoveryCodes(data.recoveryCodes);renderRecoveryNotice();}
           root.querySelector("#ih-session-devices")?.dispatchEvent(new Event("refresh-devices"));
         }
-      }catch(error){if(seq===sequence)mailLabel(status,error.message,error.message);}
-      finally{submit.disabled=false;cancel.disabled=false;}
+      }catch(error){
+        if(seq!==sequence)return;
+        if(expired){
+          reset();
+          mailLabel(status,"绑定超时，请先查看双重验证状态。","Setup timed out. Check two-factor status before retrying.");
+        }else mailLabel(status,error.message,error.message);
+      }finally{if(seq===sequence){submit.disabled=false;cancel.disabled=false;}}
     };
     return panel;
   }
