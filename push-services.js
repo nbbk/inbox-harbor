@@ -1,6 +1,7 @@
 'use strict';
 const {randomUUID}=require('node:crypto');
 const https=require('node:https');
+const {meta}=require('./settings-meta');
 const {endpoint}=require('./imap');
 const types=['ntfy','gotify'];
 const supports=type=>types.includes(type);
@@ -12,8 +13,15 @@ function address(value){
   if(!/^([a-z0-9-]+\.)+[a-z]{2,63}$/.test(u.hostname))throw Error('请使用公网域名');
   return u.href.replace(/\/$/,'');
 }
+const defaults={ntfy:{url:""},gotify:{url:""}};
 function read(auth){
   return JSON.parse(auth.setting(key,'{"revision":0,"ntfy":{"url":"","id":""},"gotify":{"url":"","id":""}}'));
+}
+function view(auth){
+  const data=read(auth);
+  const source=data.revision?'site':'default';
+  return {...data,defaults,source,
+    meta:meta({source,defaults,updatedAt:data.updatedAt||null})};
 }
 function register(app,auth){
   const path='/api/v1/system/push-services';
@@ -22,11 +30,11 @@ function register(app,auth){
     if(req.user?.role!=='owner')return res.status(403).json({message:'仅 Owner 可设置推送服务'});
     next();
   });
-  app.get(path,(req,res)=>res.json(read(auth)));
+  app.get(path,(req,res)=>res.json(view(auth)));
   app.put(path,(req,res)=>{
     const current=read(auth);
     if(req.body?.revision!==current.revision)return res.status(409).json({message:'配置已变更，请刷新'});
-    const next={revision:current.revision+1};
+    const next={revision:current.revision+1,updatedAt:new Date().toISOString()};
     try{
       for(const type of types){
         const url=address(req.body[type]);
@@ -39,7 +47,7 @@ function register(app,auth){
       auth.audit(req.user,'push.services.updated','instance',null,{revision:next.revision,ntfy:!!next.ntfy.url,gotify:!!next.gotify.url});
       auth.db.exec('COMMIT');
     }catch(e){auth.db.exec('ROLLBACK');throw e;}
-    res.json(next);
+    res.json(view(auth));
   });
 }
 function bind(auth,channel,old){

@@ -150,15 +150,24 @@ class Storage {
     fs.writeFileSync(this.keyPath, key, { mode: 0o600, flag: 'wx' });
     return key;
   }
-  encrypt(value) {
-    const iv = crypto.randomBytes(12); const cipher = crypto.createCipheriv('aes-256-gcm', this.key, iv);
+  encrypt(value) { return Storage.encryptWith(this.key, value); }
+  decrypt(envelope) { return Storage.decryptWith(this.key, envelope); }
+  static encryptWith(key, value) {
+    const iv = crypto.randomBytes(12); const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
     const ciphertext = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
     return JSON.stringify({ v: 1, iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: ciphertext.toString('base64') });
   }
-  decrypt(envelope) {
-    const parsed = JSON.parse(envelope); const decipher = crypto.createDecipheriv('aes-256-gcm', this.key, Buffer.from(parsed.iv, 'base64'));
+  static decryptWith(key, envelope) {
+    const parsed = JSON.parse(envelope); const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(parsed.iv, 'base64'));
     decipher.setAuthTag(Buffer.from(parsed.tag, 'base64'));
     return JSON.parse(Buffer.concat([decipher.update(Buffer.from(parsed.data, 'base64')), decipher.final()]).toString('utf8'));
+  }
+  // Where the running master key came from. Rotation is only offered for
+  // file keys; an environment key must be rotated in the environment.
+  keySource() {
+    if (process.env.INBOXHARBOR_MASTER_KEY) return 'environment';
+    if (fs.existsSync(this.keyPath)) return 'file';
+    return 'external';
   }
   load(defaultValue, legacyJsonPath) {
     const row = this.db.prepare('SELECT value FROM kv WHERE key = ?').get('state');

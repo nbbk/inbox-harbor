@@ -68,6 +68,7 @@ function lockOptions(options = {}) { return { ...options, onLost: stopAfterLease
 function stopAfterLeaseLoss(error) { if (leaseLossStopping) return; leaseLossStopping = true; console.error(`InboxHarbor 已失去 DATA_DIR 租约：${error.message}`); clearInterval(backgroundPollTimer); shutdown(activeServer, () => leaseExitHandler(1)); }
 let instanceLock = require.main === module ? acquireInstanceLock(DATA_DIR, lockOptions()) : null;
 if (instanceLock) recoverInterruptedRestore(DATA_DIR);
+if (instanceLock) require("./snapshot-restore").applyPendingSnapshotRestore(DATA_DIR);
 const adminCredential = loadOrCreateAdminToken(DATA_DIR);
 const ADMIN_TOKEN = adminCredential.token;
 let authService;
@@ -149,6 +150,7 @@ function sensitiveCheck(req,res,next){
   next();
 }
 require('./totp').register(app,authService,sensitiveCheck,readSessionToken);
+require("./key-rotation").registerKeyRotation(app,storage,authService,sensitiveCheck,(actor)=>backupControl.beforeUpgrade(actor));
 app.post('/api/auth/change-password',sensitiveCheck,async(req,res)=>{if(!req.user)return res.status(401).json({success:false});try{await authService.changePassword(req.user.id,req.body.currentPassword,req.body.newPassword,readSessionToken(req));res.clearCookie('inboxharbor_session',{path:'/'});res.json({success:true,message:'密码已更新，请重新登录'});}catch(e){res.status(e.code==='KDF_BUSY'?429:400).json({success:false,message:e.code==='ERR_SQLITE_ERROR'?'操作失败，请稍后重试':e.message});}});
 app.post('/api/auth/recovery/reset',async(req,res)=>{if(!sameOrigin(req))return res.status(403).json({success:false,message:'跨站写操作已被拒绝'});const wait=authWait(req,'recovery',req.body.email);if(wait){res.set('Retry-After',String(wait));return res.status(429).json({success:false,message:'请求过于频繁'});}try{await authService.resetWithRecoveryCode(req.body.email,req.body.code,req.body.newPassword);res.json({success:true,message:'密码已重置，请登录'});}catch(e){res.status(e.code==='KDF_BUSY'?429:400).json({success:false,message:e.code==='KDF_BUSY'?e.message:'邮箱或恢复码错误'});}});
 app.post('/api/auth/recovery/regenerate',sensitiveCheck,async(req,res)=>{if(!req.user)return res.status(401).json({success:false});try{const codes=await authService.regenerateRecoveryCodes(req.user.id,req.body.currentPassword,readSessionToken(req),req.body.otp);res.json({success:true,recoveryCodes:codes});}catch(e){res.status(e.code==='KDF_BUSY'?429:400).json({success:false,message:e.code==='ERR_SQLITE_ERROR'?'操作失败，请稍后重试':e.message});}});
@@ -163,8 +165,11 @@ function registrationState(){
   const enabled=raw==='true';
   const meta=JSON.parse(authService.setting('registration_history_v1','{}'));
   const current=meta.enabled===enabled;
+  const updatedAt=current?meta.updatedAt||null:null;
   return {success:true,enabled,defaultEnabled:false,configured:raw!==null,
-    revision:(meta.revision||'initial')+':'+String(raw),updatedAt:current?meta.updatedAt||null:null,
+    revision:(meta.revision||'initial')+':'+String(raw),updatedAt,
+    defaults:{enabled:false},source:raw!==null?'site':'default',
+    meta:require('./settings-meta').meta({source:raw!==null?'site':'default',defaults:{enabled:false},updatedAt}),
     previous:current&&typeof meta.previous==='boolean'?meta.previous:null};
 }
 function registrationOwner(req,res,next){
@@ -237,6 +242,7 @@ function publicConnectorConfig() {
       publicBaseUrl: PUBLIC_BASE_URL,
     },
     process.env,
+    gData.connectorConfig,
   );
 }
 
@@ -2287,16 +2293,24 @@ function checkedImap(account) {
   return account;
 }
 app.get("/api/v1/imap-servers",(req,res)=>{
+  const raw=authService.setting("imap_servers");
+  const ownerView=req.user.role==="owner";
   res.json({success:true,servers:{...imap.presets,...Object.fromEntries(imapRules())},
-    rules:req.user.role==="owner"?authService.setting("imap_servers",""):undefined});
+    rules:ownerView?raw||"":undefined,
+    ...(ownerView?{defaults:{rules:""},source:raw?"site":"default",
+      meta:require('./settings-meta').meta({source:raw?"site":"default",defaults:{rules:""},
+        updatedAt:authService.setting("imap_servers_updated_at")||null})}:{})});
 });
 app.put("/api/v1/imap-servers",(req,res)=>{
   if(req.user.role!=="owner") return res.status(403).json({success:false,message:"仅 Owner 可以管理服务器"});
   try { imap.parseRules(req.body.rules); }
   catch { return res.status(400).json({success:false,message:"请按每行一个邮箱域名、IMAP 主机、可选 SMTP 主机填写，主机可带 :端口 与 /tls、/starttls（可加 6 表示优先 IPv6），如 imap.example.org:143/starttls。不可覆盖预设或重复域名。"}); }
   authService.setSetting("imap_servers",req.body.rules.trim().toLowerCase());
+  authService.setSetting("imap_servers_updated_at",new Date().toISOString());
   authService.audit(req.user,"imap.servers.updated","instance",null,{});
-  res.json({success:true});
+  res.json({success:true,defaults:{rules:""},source:"site",
+    meta:require('./settings-meta').meta({source:"site",defaults:{rules:""},
+      updatedAt:authService.setting("imap_servers_updated_at")})});
 });
 require("./account-csv").registerCsv(app,storage,authService,()=>({...imap.presets,...Object.fromEntries(imapRules())}),features.enabled);
 const imapProbes=new Map();
@@ -3148,6 +3162,7 @@ const outbox=require('./scheduled-send').registerOutbox(app,storage,authService,
 
 const trash=require('./mail-trash').registerTrash(app,storage,authService,mailSourceIdentity,getMailFingerprint);
 const retention=require('./trash-retention').register(app,authService,sensitiveCheck,readSessionToken);
+require('./task-center').registerTasks(app,{storage,auth:authService,backupControl,retryNotifications:retryTenantNotifications,syncAccount:syncAndPersistAccount});
 app.delete("/api/mails/:id", (req,res)=>{
   if(!trash.move(req.user,[req.params.id]))return res.status(404).json({success:false,message:"邮件不存在或已删除"});
   res.json({success:true,message:"已移至本站回收站"});

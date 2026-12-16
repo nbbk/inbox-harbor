@@ -1,5 +1,6 @@
 "use strict";
 const key = "quota_groups_v1";
+const { meta } = require("./settings-meta");
 function read(db) {
   const row = db.prepare("SELECT value FROM instance_settings WHERE key=?").get(key);
   return row ? JSON.parse(row.value) : {revision:0,groups:[]};
@@ -36,7 +37,10 @@ function register(app,auth) {
   const url="/api/v1/quota-groups";
   const owner=(req,res,next)=>req.user?.role==="owner"?next():res.status(403).json({message:"仅 Owner 可管理配额组"});
   app.get(url,owner,(req,res)=>{
-    res.set("Cache-Control","no-store").json({...read(auth.db),users:auth.listUsers().filter(u=>u.role!=="owner").map(({id,email})=>({id,email}))});
+    const data=read(auth.db),defaults={groups:[]},source=data.revision?"site":"default";
+    res.set("Cache-Control","no-store").json({...data,defaults,source,
+      meta:meta({source,defaults,updatedAt:data.updatedAt||null}),
+      users:auth.listUsers().filter(u=>u.role!=="owner").map(({id,email})=>({id,email}))});
   });
   app.put(url,owner,(req,res)=>{
     const db=auth.db;
@@ -50,11 +54,13 @@ function register(app,auth) {
       let groups;
       try {groups=validate(req.body.groups,auth.listUsers());}
       catch(error){db.exec("ROLLBACK");return res.status(400).json({message:error.message});}
-      const next={revision:revision+1,groups};
+      const next={revision:revision+1,groups,updatedAt:new Date().toISOString()};
       auth.setSetting(key,JSON.stringify(next));
       auth.audit(req.user,"instance.quota_groups.updated","instance",null,{revision:next.revision,count:groups.length});
       db.exec("COMMIT");
-      res.json(next);
+      const defaults={groups:[]};
+      res.json({...next,defaults,source:"site",
+        meta:meta({source:"site",defaults,updatedAt:next.updatedAt})});
     } catch(error) {
       if(db.isTransaction)db.exec("ROLLBACK");
       res.status(500).json({message:"配额组保存失败，请重新加载核对"});

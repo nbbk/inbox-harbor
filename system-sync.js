@@ -1,5 +1,6 @@
 "use strict";
 const {jitterSeconds,MAX_RETRY_AFTER_SECONDS}=require("./rate-limit");
+const {meta}=require("./settings-meta");
 const defaults=Object.freeze({enabled:true,concurrency:5,minSeconds:30,maxRetrySeconds:3600});
 const key="system_sync_v1";
 function valid(v){
@@ -74,7 +75,9 @@ function registerSync(app,auth){
   const metrics={running:false,active:0,last:null};
   function output(){
     const {values,source,revision,updatedAt,previous}=current;
-    return {success:true,imapIdleEnabled:idle.watch===true,idleMaxSeconds:idle.limit,defaults,values,source,revision,updatedAt,canUndo:!!previous,metrics};
+    return {success:true,imapIdleEnabled:idle.watch===true,idleMaxSeconds:idle.limit,defaults,values,source,revision,updatedAt,canUndo:!!previous,metrics,
+      meta:meta({source:source==="owner"?"site":source,defaults:{...defaults,imapIdleEnabled:false,idleMaxSeconds:0},
+        updatedAt:updatedAt||null,effect:"next-cycle",effectiveAt:updatedAt||null})};
   }
   function owner(req,res,next){
     res.set("Cache-Control","no-store");

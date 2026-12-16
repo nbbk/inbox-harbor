@@ -131,7 +131,10 @@ test('only owner changes branding; public endpoint survives restart and reset us
           assert.equal((await put(session,{...help,revision:1,owner:'overwrite'})).status,403);
         }
         assert.equal((await put(cookie,{...help,owner:'stale'})).status,409);
-        assert.deepEqual(await (await get(cookie)).json(),{...help,revision:1});
+        const helpRead=await (await get(cookie)).json();
+        assert.deepEqual({member:helpRead.member,owner:helpRead.owner,revision:helpRead.revision},{...help,revision:1});
+        assert.equal(helpRead.meta.source,'site');
+        assert.deepEqual(helpRead.defaults,{member:'',owner:''});
         assert.equal((await put(cookie,{revision:1,owner:'',member:''})).status,200);
         assert.deepEqual(await (await get(member)).json(),{member:''});
       }
@@ -174,11 +177,14 @@ test('only owner changes branding; public endpoint survives restart and reset us
     assert.equal((await publish(cookie,'x'.repeat(501),0)).status,400);
     assert.equal((await publish(cookie,'abc\u202e',0)).status,400);
     const announcement = '维护时间\n<test>';
-    assert.deepEqual(await (await publish(cookie,announcement,0)).json(),{text:announcement,revision:1});
+    const published=await (await publish(cookie,announcement,0)).json();
+    assert.deepEqual({text:published.text,revision:published.revision},{text:announcement,revision:1});
+    assert.equal(published.meta.source,'site');
     assert.equal((await publish(cookie,'stale',0)).status,409);
     assert.deepEqual(await (await call(notice,{headers:{cookie:admin}})).json(),{text:announcement,revision:1});
     assert.ok(!JSON.stringify(await (await call('/api/auth/branding')).json()).includes('<test>'));
-    assert.deepEqual(await (await publish(cookie,'',1)).json(),{text:'',revision:2});
+    const noticeCleared=await (await publish(cookie,'',1)).json();
+    assert.deepEqual({text:noticeCleared.text,revision:noticeCleared.revision},{text:'',revision:2});
     assert.equal((await call('/api/v1/branding',{method:'PUT',headers:{cookie:admin},body:JSON.stringify({logoDataUrl:png})})).status,403);
     assert.equal((await call('/api/v1/branding',{method:'PUT',headers:{cookie,origin:'https://evil.example'},body:JSON.stringify({logoDataUrl:png})})).status,403);
     const route='/api/v1/branding';

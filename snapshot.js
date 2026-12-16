@@ -5,9 +5,10 @@ const crypto=require('node:crypto');
 const {pipeline}=require('node:stream/promises');
 const {DatabaseSync,backup}=require('node:sqlite');
 const {parentPort,workerData,isMainThread}=require('node:worker_threads');
+const {fail}=require('./backup-diagnostics');
 
 function cipher(header,key,open){
-  if(header.toString('hex',0,4)!=='49484231'||key.length!==32)throw Error('Invalid archive');
+  if(header.toString('hex',0,4)!=='49484231'||key.length!==32)throw fail('verify','FORMAT','Invalid archive');
   const sub=crypto.hkdfSync('sha256',key,header.subarray(4,20),'InboxHarbor snapshot v1',32);
   const ctx=(open?crypto.createDecipheriv:crypto.createCipheriv)('aes-256-gcm',sub,header.subarray(20));
   ctx.setAAD(header);
@@ -15,17 +16,17 @@ function cipher(header,key,open){
 }
 function space(dir,size){
   const stat=fs.statfsSync(dir);
-  if(stat.bavail*stat.bsize<size+32*1024*1024)throw Error('Insufficient space');
+  if(stat.bavail*stat.bsize<size+32*1024*1024)throw fail('prepare','SPACE','Insufficient space');
 }
 async function unpack(file,target,key,mark=()=>{}){
   mark('verify');
   const size=fs.lstatSync(file).size;
-  if(size<=48||!fs.lstatSync(file).isFile())throw Error('Invalid file');
+  if(size<=48||!fs.lstatSync(file).isFile())throw fail('verify','FORMAT','Invalid file');
   space(path.dirname(target),size);
   const header=Buffer.alloc(32),tag=Buffer.alloc(16);
   const fd=fs.openSync(file,'r');
   try{
-    if(fs.readSync(fd,header,0,32,0)!==32||fs.readSync(fd,tag,0,16,size-16)!==16)throw Error('Truncated');
+    if(fs.readSync(fd,header,0,32,0)!==32||fs.readSync(fd,tag,0,16,size-16)!==16)throw fail('verify','FORMAT','Truncated');
   }finally{fs.closeSync(fd);}
   const decrypt=cipher(header,key,true);
   decrypt.setAuthTag(tag);
@@ -34,7 +35,7 @@ async function unpack(file,target,key,mark=()=>{}){
   mark('check');
   const db=new DatabaseSync(target,{readOnly:true});
   try{
-    if(db.prepare('PRAGMA quick_check').get().quick_check!=='ok'||db.prepare('PRAGMA foreign_key_check').get())throw Error('Invalid DB');
+    if(db.prepare('PRAGMA quick_check').get().quick_check!=='ok'||db.prepare('PRAGMA foreign_key_check').get())throw fail('check','INTEGRITY','Invalid DB');
     return {...db.prepare('SELECT (SELECT count(*) FROM users) users,(SELECT count(*) FROM mail_accounts) accounts,(SELECT count(*) FROM mail_messages) messages').get()};
   }finally{db.close();}
 }
@@ -42,7 +43,7 @@ function sanitize(target){
 
     const db=new DatabaseSync(target);
     try{
-      if(db.prepare('PRAGMA journal_mode=DELETE').get().journal_mode!=='delete')throw Error('Journal active');
+      if(db.prepare('PRAGMA journal_mode=DELETE').get().journal_mode!=='delete')throw fail('sanitize','INTEGRITY','Journal active');
       db.exec("PRAGMA foreign_keys=ON;BEGIN;DELETE FROM sessions;DELETE FROM invitations;DELETE FROM share_links;DELETE FROM recovery_codes;DELETE FROM instance_settings WHERE key IN ('backup_schedule','backup_dav','trash_retention_v1');COMMIT;");
       require('./scheduled-send').suspendOutbox(db);
       return counts(db);
@@ -168,7 +169,8 @@ async function restore(file,dir,key){
 if(!isMainThread&&workerData?.snapshotJob){
   let stage='worker';
   run(workerData,value=>{stage=value;}).then(summary=>parentPort.postMessage({summary})).catch(error=>{
-    parentPort.postMessage({stage,code:require('./backup-diagnostics').classify(error,stage)});
+    const at=error.diagStage||stage;
+    parentPort.postMessage({stage:at,code:require('./backup-diagnostics').classify(error,at)});
     process.exitCode=1;
   });
 }else if(require.main===module){
