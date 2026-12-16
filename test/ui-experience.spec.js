@@ -329,7 +329,7 @@ test("organize accounts, filter and pause only the selected page",async({page})=
   const list=page.locator("#ih-accounts-list");
   for(const [lang,caption,group,selected] of [["English","Mail accounts","Account group","Select "],["简体中文","邮箱账户","邮箱分组","选择 "]]){
     await page.locator(".ih-head").getByText(lang,{exact:true}).click();
-    await expect(page.locator(".ih-section-head h1")).toHaveText(caption);
+    await expect(page.locator("#ih-accounts .ih-section-head h1")).toHaveText(caption);
     await expect(list.getByLabel(group,{exact:true})).toHaveValue("g:工作组");
     await expect(list.locator(".ih-org-check")).toHaveCount(1);
     await expect(row.getByLabel(selected+names[0],{exact:true})).toBeChecked();
