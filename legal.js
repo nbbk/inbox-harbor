@@ -1,4 +1,5 @@
 const POLICY_VERSION = '2026-12-16';
+const { meta } = require('./settings-meta');
 const DEFAULT_CONTACT_EMAIL = 'nianbaa@gmail.com';
 function readLegalSettings(auth) {
   return { operatorName: auth.setting('legal_operator_name', ''), contactEmail: auth.setting('legal_contact_email', DEFAULT_CONTACT_EMAIL), updatedAt: auth.setting('legal_updated_at', '') };
@@ -54,8 +55,11 @@ function registerLegalRoutes(app, auth, readSiteName) {
     const current=readLegalSettings(auth);
     const history=JSON.parse(auth.setting(historyKey,'{}'));
     const hash=digest(current);
+    const defaults={operatorName:'',contactEmail:DEFAULT_CONTACT_EMAIL};
+    const configured=auth.setting('legal_operator_name')!==null||auth.setting('legal_contact_email')!==null;
     return {success:true,...current,revision:(history.version||'initial')+':'+hash,
-      defaults:{operatorName:'',contactEmail:DEFAULT_CONTACT_EMAIL},
+      defaults,source:configured?'site':'default',
+      meta:meta({source:configured?'site':'default',defaults,updatedAt:current.updatedAt||null}),
       previous:history.digest===hash&&history.previous?validateLegalSettings(history.previous):null};
   }
   app.get(path,owner,(req,res)=>res.json(state()));

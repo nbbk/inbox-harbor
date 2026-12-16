@@ -461,6 +461,86 @@
       }catch(error){mailLabel(status,error.message,error.message);}
       finally{box.querySelectorAll("button,input").forEach(x=>x.disabled=false);}
     }
+    // Batch C: remote backup list/download/staged-restore and master-key rotation.
+    const remoteBar=element("div","ih-org-bar"),remoteList=element("div","");
+    const listRemoteBtn=element("button","ih-button ih-button-quiet",uiText("列出远端备份","List remote backups"));
+    listRemoteBtn.type="button";
+    const pendingNote=element("span","ih-muted","");
+    remoteBar.append(listRemoteBtn,pendingNote);
+    box.append(remoteBar,remoteList);
+    async function showPending(){
+      try{
+        const {pending}=await request("/api/v1/system/backups/restore/pending");
+        pendingNote.replaceChildren();
+        if(!pending)return;
+        pendingNote.append(document.createTextNode(uiText(
+          "已暂存恢复 "+(pending.id||"")+"，重启服务后生效。",
+          "Restore staged "+(pending.id||"")+"; it applies on restart.")));
+        const cancel=element("button","ih-button ih-button-quiet",uiText("取消暂存恢复","Cancel staged restore"));
+        cancel.type="button";
+        cancel.onclick=async()=>{
+          if(!confirm(uiText("取消已暂存的恢复？当前数据库保持不变。","Cancel the staged restore? The current database stays unchanged.")))return;
+          await request("/api/v1/system/backups/restore/pending",{method:"DELETE"});
+          showPending();
+        };
+        pendingNote.append(cancel);
+      }catch{}
+    }
+    listRemoteBtn.onclick=async()=>{
+      listRemoteBtn.disabled=true;remoteList.replaceChildren(element("p","ih-muted",uiText("正在读取远端目录…","Reading remote directory…")));
+      try{
+        const {items}=await request(url+"/remote");
+        remoteList.replaceChildren();
+        if(!items.length)remoteList.append(element("p","ih-muted",uiText("远端目录没有备份包。","No backup packages in the remote directory.")));
+        for(const item of items){
+          const row=element("div","ih-org-bar");
+          row.append(element("span","",item.id+" · "+(item.bytes==null?"?":Math.ceil(item.bytes/1024)+" KiB")+" · "+new Date(item.created).toLocaleString()));
+          const dl=element("button","ih-button ih-button-quiet",uiText("下载并校验","Download & verify"));dl.type="button";
+          dl.onclick=async()=>{dl.disabled=true;
+            try{const r=await request(url+"/remote/"+encodeURIComponent(item.id)+"/download",{method:"POST",body:"{}"});
+              mailLabel(status,"远端备份已下载并校验通过 · "+r.summary.users+" 位用户 · "+r.summary.messages+" 封邮件",
+                "Remote backup downloaded and verified · Users: "+r.summary.users+" · Messages: "+r.summary.messages);
+            }catch(error){mailLabel(status,error.message,error.message);}finally{dl.disabled=false;}};
+          const rs=element("button","ih-button ih-button-quiet",uiText("恢复此备份","Restore this backup"));rs.type="button";
+          rs.onclick=async()=>{
+            if(!confirm(uiText("恢复会在重启服务时替换当前数据库（恢复前会自动生成一份当前备份）。会话、邀请、分享链接与 WebDAV 配置会被清除。继续？",
+              "Restoring replaces the current database on restart (a backup of the current state is taken first). Sessions, invitations, share links and WebDAV settings are cleared. Continue?")))return;
+            const currentPassword=prompt(uiText("请输入当前 Owner 密码确认恢复","Enter the current Owner password to confirm the restore"));
+            if(!currentPassword)return;
+            rs.disabled=true;
+            try{const r=await request(url+"/remote/"+encodeURIComponent(item.id)+"/restore",
+                {method:"POST",body:JSON.stringify({confirm:true,currentPassword})});
+              mailLabel(status,r.message,r.message);showPending();
+            }catch(error){mailLabel(status,error.message,error.message);}finally{rs.disabled=false;}};
+          row.append(dl,rs);remoteList.append(row);
+        }
+      }catch(error){remoteList.replaceChildren(element("p","ih-muted",error.message));}
+      finally{listRemoteBtn.disabled=false;}
+    };
+    const keyBar=element("div","ih-org-bar"),keyNote=element("span","ih-muted","");
+    const rotateBtn=element("button","ih-button ih-button-quiet",uiText("轮换主密钥","Rotate master key"));
+    rotateBtn.type="button";keyBar.append(rotateBtn,keyNote);box.append(keyBar);
+    async function showKey(){
+      try{const k=await request("/api/v1/system/master-key");
+        keyNote.textContent=uiText("主密钥来源："+(k.source==="file"?"密钥文件":k.source==="environment"?"环境变量":"外部")+" · 指纹 "+k.fingerprint+(k.lastRotation?.at?" · 上次轮换 "+new Date(k.lastRotation.at).toLocaleString():""),
+          "Master key source: "+k.source+" · fingerprint "+k.fingerprint+(k.lastRotation?.at?" · last rotated "+new Date(k.lastRotation.at).toLocaleString():""));
+        rotateBtn.disabled=!k.rotatable;
+      }catch{}
+    }
+    rotateBtn.onclick=async()=>{
+      if(!confirm(uiText("轮换会先生成一份当前备份，再把数据库内全部加密数据改用新主密钥。已有备份仍需旧主密钥解密，请先单独保管旧密钥。继续？",
+        "Rotation first takes a backup, then re-encrypts all stored secrets under a new master key. Existing backups still need the old key; store it separately first. Continue?")))return;
+      const currentPassword=prompt(uiText("请输入当前 Owner 密码确认轮换","Enter the current Owner password to confirm rotation"));
+      if(!currentPassword)return;
+      rotateBtn.disabled=true;
+      try{const r=await request("/api/v1/system/master-key/rotate",
+          {method:"POST",body:JSON.stringify({confirm:true,currentPassword})});
+        mailLabel(status,"主密钥轮换完成，重加密 "+r.rows+" 条记录。"+r.warning,
+          "Master key rotated; "+r.rows+" records re-encrypted. Existing backups still need the old key.");
+        showKey();
+      }catch(error){mailLabel(status,error.message,error.message);rotateBtn.disabled=false;}
+    };
+    showPending();showKey();
     save.onclick=()=>run("PUT");refresh.onclick=()=>run("GET");
     remove.onclick=()=>{if(confirm(uiText("移除本站 WebDAV 配置？远端已有文件会保留。","Remove WebDAV settings from this site? Existing remote files will be kept.")))run("DELETE");};
     run("GET");
@@ -766,6 +846,33 @@
         report=result.report;download.disabled=false;
       }catch{mailLabel(status,"读取失败，请稍后重试。","Unable to load diagnostics. Try again later.");}
       finally{read.disabled=false;}
+    };
+    // Batch C: unified failed-task list with manual retry.
+    const tasksBar=element("div","ih-org-bar"),tasksList=element("div","");
+    const tasksBtn=element("button","ih-button ih-button-quiet",uiText("读取失败任务","Load failed tasks"));
+    tasksBtn.type="button";tasksBar.append(tasksBtn);box.append(tasksBar,tasksList);
+    tasksBtn.onclick=async()=>{
+      tasksBtn.disabled=true;tasksList.replaceChildren(element("p","ih-muted",uiText("正在读取…","Loading…")));
+      try{
+        const {tasks}=await request("/api/v1/system/tasks");
+        tasksList.replaceChildren();
+        if(!tasks.length)tasksList.append(element("p","ih-muted",uiText("没有失败任务。","No failed tasks.")));
+        const kindNames={backup:uiText("备份","Backup"),notification:uiText("通知投递","Notification"),sync:uiText("邮箱同步","Mail sync"),"scheduled-mail":uiText("定时邮件","Scheduled mail")};
+        for(const task of tasks){
+          const row=element("div","ih-org-bar");
+          row.append(element("span","",(kindNames[task.kind]||task.kind)+" · "+task.state+(task.at?" · "+new Date(task.at).toLocaleString():"")+(task.reason?" · "+task.reason:"")));
+          if(task.retryable){
+            const retry=element("button","ih-button ih-button-quiet",uiText("重试","Retry"));retry.type="button";
+            retry.onclick=async()=>{retry.disabled=true;
+              try{await request("/api/v1/system/tasks/"+encodeURIComponent(task.id)+"/retry",{method:"POST",body:"{}"});
+                mailLabel(status,"任务已重试，请刷新核对状态。","Task retried; refresh to check its state.");tasksBtn.onclick();
+              }catch(error){mailLabel(status,error.message,error.message);retry.disabled=false;}};
+            row.append(retry);
+          }
+          tasksList.append(row);
+        }
+      }catch(error){tasksList.replaceChildren(element("p","ih-muted",error.message));}
+      finally{tasksBtn.disabled=false;}
     };
     download.onclick=()=>{
       if(!report)return;

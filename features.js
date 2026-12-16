@@ -1,4 +1,5 @@
 "use strict";
+const {meta}=require("./settings-meta");
 const defaults=Object.freeze({automation:true,lookupApi:true,scheduledSend:true,profileExport:true,downloads:true,sending:true,sharing:true,notifications:true,invitations:true,selfDelete:true,csvImport:true,google:true,microsoft:true,imap:true});
 const valid=v=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===Object.keys(defaults).length&&Object.keys(defaults).every(k=>typeof v[k]==="boolean");
 function registerFeatures(app,auth){
@@ -37,7 +38,9 @@ function registerFeatures(app,auth){
     if(req.user?.role!=="owner")return res.status(403).json({success:false,message:"仅 Owner 可管理站点功能"});
     next();
   }
-  const output=()=>({success:true,values:current.values,defaults,revision:current.revision,previous:current.previous||null,canUndo:!!current.previous,updatedAt:current.updatedAt||null});
+  const output=()=>({success:true,values:current.values,defaults,revision:current.revision,previous:current.previous||null,canUndo:!!current.previous,updatedAt:current.updatedAt||null,
+    source:current.revision?'site':'default',
+    meta:meta({source:current.revision?'site':'default',defaults,updatedAt:current.updatedAt||null})});
   app.get("/api/v1/system/features",owner,(req,res)=>res.json(output()));
   app.put("/api/v1/system/features",owner,(req,res)=>{
     const {action="save",values:input,revision}=req.body||{};

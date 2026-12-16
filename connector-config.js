@@ -1,3 +1,4 @@
+const { meta } = require("./settings-meta");
 function normalizePublicBaseUrl(value) {
   let parsed;
   try {
@@ -56,7 +57,7 @@ function validateGoogleClientSecret(value) {
 }
 
 function updateStoredConnectorConfig(current, input) {
-  const next = { ...(current || {}) };
+  const next = { ...(current || {}), _updatedAt: new Date().toISOString() };
   if (
     typeof input.microsoftClientId === "string" &&
     input.microsoftClientId.trim()
@@ -101,8 +102,13 @@ function resolveConnectorConfig(saved = {}, env = {}, port = 5555) {
   };
 }
 
-function toPublicConnectorConfig(effective, env = {}) {
+function toPublicConnectorConfig(effective, env = {}, saved = {}) {
+  const fromEnv = !!(env.MICROSOFT_CLIENT_ID || env.GOOGLE_CLIENT_ID || env.GOOGLE_CLIENT_SECRET || env.PUBLIC_BASE_URL);
+  const fromSite = !!(saved.microsoftClientId || saved.googleClientId || saved.googleClientSecret || saved.publicBaseUrl);
+  const source = fromEnv && fromSite ? "mixed" : fromEnv ? "environment" : fromSite ? "site" : "default";
+  const defaults = { microsoftClientId: "", googleClientId: "", googleClientSecretConfigured: false, publicBaseUrl: null };
   return {
+    meta: meta({ source, defaults, updatedAt: saved._updatedAt || null }),
     microsoft: {
       configured: !!effective.microsoftClientId,
       clientId: effective.microsoftClientId,

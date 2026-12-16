@@ -1,4 +1,5 @@
 const { readLegalSettings, registerLegalRoutes } = require('./legal');
+const { meta: settingsMeta } = require('./settings-meta');
 const MAX_LOGO_BYTES = 128 * 1024;
 function validateLogo(value) {
   if (value === '') return '';
@@ -29,17 +30,21 @@ function registerBrandingRoutes(app, auth) {
   require('./pwa').register(app,auth,readSiteName);
   const helpPath="/api/v1/site-help";
   const readHelp=()=>JSON.parse(auth.setting("site_help_v1",'{"revision":0,"member":"","owner":""}'));
+  const helpDefaults={member:"",owner:""};
   app.get(helpPath,(req,res)=>{
     if(!req.user)return res.sendStatus(401);
     const data=readHelp();
-    res.set("Cache-Control","private, no-store").json(req.user.role==="owner"?data:{member:data.member});
+    res.set("Cache-Control","private, no-store").json(req.user.role==="owner"
+      ?{...data,defaults:helpDefaults,source:data.revision?"site":"default",
+        meta:settingsMeta({source:data.revision?"site":"default",defaults:helpDefaults,updatedAt:data.updatedAt||null})}
+      :{member:data.member});
   });
   app.put(helpPath,(req,res)=>{
     if(req.user?.role!=="owner")return res.status(403).json({message:"仅 Owner 可以修改帮助"});
     const {revision,member,owner}=req.body||{};
     if(!Number.isSafeInteger(revision)||[member,owner].some(text=>typeof text!=="string"||text.length>4000||/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(text)))
       return res.status(400).json({message:"每份说明最多 4000 个字符，请移除控制字符"});
-    const next={revision:revision+1,member:member.trim(),owner:owner.trim()};
+    const next={revision:revision+1,member:member.trim(),owner:owner.trim(),updatedAt:new Date().toISOString()};
     auth.db.exec("BEGIN IMMEDIATE");
     try {
       if(readHelp().revision!==revision){
@@ -56,8 +61,13 @@ function registerBrandingRoutes(app, auth) {
     res.set("Cache-Control","no-store").json(next);
   });
   const readNotice = () => JSON.parse(auth.setting("site_notice",'{"revision":0,"text":""}'));
+  const noticeView=(ownerView)=>{const data=readNotice();
+    if(!ownerView)return {text:data.text,revision:data.revision};
+    const defaults={text:""};
+    return {...data,defaults,source:data.revision?"site":"default",
+      meta:settingsMeta({source:data.revision?"site":"default",defaults,updatedAt:data.updatedAt||null})};};
   app.get("/api/v1/notice",(req,res)=>{
-    res.set("Cache-Control","no-store").json(readNotice());
+    res.set("Cache-Control","no-store").json(noticeView(req.user?.role==="owner"));
   });
   app.put("/api/v1/notice",(req,res)=>{
     if(req.user?.role!=="owner")return res.status(403).json({message:"仅 Owner 可以发布公告"});
@@ -74,11 +84,11 @@ function registerBrandingRoutes(app, auth) {
           auth.db.exec("ROLLBACK");
           return res.status(409).json({message:"公告已变更，请重新加载并核对后再发布"});
         }
-        const next={text,revision:current.revision+1};
+        const next={text,revision:current.revision+1,updatedAt:new Date().toISOString()};
         auth.setSetting("site_notice",JSON.stringify(next));
         auth.audit(req.user,text?"instance.notice.published":"instance.notice.removed","instance",null,{revision:next.revision});
         auth.db.exec("COMMIT");
-        return res.json(next);
+        return res.json(noticeView(true));
       } catch(error){auth.db.exec("ROLLBACK");throw error;}
     } catch {return res.status(500).json({message:"公告保存失败，请重新加载后核对"});}
   });
@@ -92,8 +102,13 @@ function registerBrandingRoutes(app, auth) {
     const meta=JSON.parse(auth.setting(key+'_history','{}'));
     const digest=require('node:crypto').createHash('sha256').update(value).digest('hex');
     const current=meta.digest===digest;
-    return {revision:(meta.version||'initial')+':'+digest,configured:auth.setting(key)!==null,
-      updatedAt:current?meta.updatedAt:null,canUndo:current&&typeof meta.previous==='string'};
+    const configured=auth.setting(key)!==null;
+    const fieldDefaults={siteName:DEFAULT_SITE_NAME,logoDataUrl:''};
+    return {revision:(meta.version||'initial')+':'+digest,configured,
+      updatedAt:current?meta.updatedAt:null,canUndo:current&&typeof meta.previous==='string',
+      source:configured?'site':'default',defaults:{[name]:fieldDefaults[name]},
+      meta:settingsMeta({source:configured?'site':'default',defaults:{[name]:fieldDefaults[name]},
+        updatedAt:current?meta.updatedAt:null})};
   }
   function details(){
     const state=read();

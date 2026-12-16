@@ -213,7 +213,9 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
     assert.equal(requests.length,beforeRetry+2);
   }finally{clock.mock.restore();code=201;}
   await call(mine,'DELETE','/webdav');
-  assert.deepEqual(await status(),{configured:false});
+  const removed=await status();
+  assert.equal(removed.configured,false);
+  assert.equal(removed.meta.source,'unset');
   const target=path.join(dir,'restore');
   await assert.rejects(restore(file,dir,__storage.key));
   await assert.rejects(restore(file,target,Buffer.alloc(32,123)));

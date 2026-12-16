@@ -3,6 +3,9 @@ const fs=require('node:fs'),path=require('node:path');
 const {randomBytes}=require('node:crypto');
 const {Worker}=require('node:worker_threads');
 const {classify,describe,recent}=require('./backup-diagnostics');
+const {meta}=require('./settings-meta');
+const {verifyPassword}=require('./auth');
+const snapshotRestore=require('./snapshot-restore');
 const pattern=/^(manual|auto)-(\d{13})-[a-f0-9]{24}\.ihb$/;
 function registerBackups(app,storage,auth){
   const url='/api/v1/system/backups',dir=path.join(storage.directory,'online-backups');
@@ -16,9 +19,11 @@ function registerBackups(app,storage,auth){
     const data=raw?JSON.parse(raw):defaults;
     const revision=data.revision??0;
     if(!valid(data)||!Number.isSafeInteger(revision)||revision<0)throw Error('Invalid backup schedule');
+    const updatedAt=Number.isSafeInteger(data.updatedAt)?data.updatedAt:null;
     return {settings:values(data),policy:{revision,defaults,source:raw?'site':'default',
-      updatedAt:Number.isSafeInteger(data.updatedAt)?data.updatedAt:null,
-      previous:valid(data.previous)?values(data.previous):null}};
+      updatedAt,
+      previous:valid(data.previous)?values(data.previous):null,
+      meta:meta({source:raw?'site':'default',defaults,updatedAt,effect:'next-cycle',effectiveAt:updatedAt})}};
   }
   const settings=()=>readSchedule().settings;
   function ensure(){
@@ -55,7 +60,8 @@ function registerBackups(app,storage,auth){
       worker.once('error',()=>{result=null;});
       worker.once('exit',code=>{
         if(!code&&result?.summary)return resolve(result.summary);
-        reject(Object.assign(Error('Backup failed'),{workerReport:describe(result?.stage,result?.code)}));
+        reject(Object.assign(Error('Backup failed'),
+          {workerReport:result?.stage?describe(result.stage,result.code):describe('worker','WORKER')}));
       });
     }).then(async summary=>{
       published=kind==='manual'||kind==='auto';
@@ -97,7 +103,8 @@ function registerBackups(app,storage,auth){
       if(req.user?.role!=='owner')return res.status(403).json({message:'仅限 Owner'});
       if(stopped||active&&req.method!=='GET')return res.status(409).json({message:'任务进行中，请稍后重试'});
       try{
-        if(req.params.id&&!list().some(x=>x.id===req.params.id))return res.status(404).json({message:'备份不存在'});
+        if(req.params.id&&!req.path.includes('/webdav/remote/')&&!list().some(x=>x.id===req.params.id))
+          return res.status(404).json({message:'备份不存在'});
         await fn(req,res);
       }catch(error){
         if(!res.headersSent)res.status(500).json(error.detail||describe('prepare',classify(error,'prepare')));
@@ -114,6 +121,58 @@ function registerBackups(app,storage,auth){
     if(!dav.view().configured)return res.status(400).json({message:'请先配置 WebDAV'});
     try{res.json(await job(req.user,'upload',req.params.id));}
     catch(error){res.status(502).json(error.detail||describe('upload','DAV'));}
+  }));
+  app.get(url+'/webdav/remote',route(async(req,res)=>{
+    if(!dav.view().configured)return res.status(400).json({message:'请先配置 WebDAV'});
+    try{res.json({success:true,...await dav.list(req.user)});}
+    catch(error){res.status(502).json(describe(error.diagStage||'list',classify(error,error.diagStage||'list')));}
+  }));
+  app.post(url+'/webdav/remote/:id/download',route(async(req,res)=>{
+    if(!dav.view().configured)return res.status(400).json({message:'请先配置 WebDAV'});
+    try{
+      const download=await dav.download(req.user,req.params.id,dir);
+      const verified=await job(req.user,'verify',req.params.id);
+      res.json({success:true,download,summary:verified.summary});
+    }catch(error){
+      res.status(502).json(error.detail||describe(error.diagStage||'download',classify(error,error.diagStage||'download')));
+    }
+  }));
+  async function stageRestore(req,res,id){
+    if(req.body?.confirm!==true)
+      return res.status(400).json({message:'恢复会在重启时替换当前数据库，请确认后再暂存。'});
+    const owner=storage.db.prepare("SELECT * FROM users WHERE id=? AND role='owner' AND enabled=1").get(req.user.id);
+    if(!owner||!(await verifyPassword(req.body.currentPassword,owner.password_hash)))
+      return res.status(403).json({message:'当前密码错误'});
+    if(snapshotRestore.pendingState(storage.directory))
+      return res.status(409).json({message:'已有暂存恢复等待重启，请先取消或重启应用。'});
+    try{
+      const preview=await job(req.user,'preview',id);
+      const preRestore=await job(req.user,'manual');
+      const pending=snapshotRestore.stagePendingRestore(storage.directory,path.join(dir,id),id,req.user.id);
+      auth.audit(req.user,'backup.restore.staged','instance',id,{preRestoreBackupId:preRestore.id});
+      res.json({success:true,staged:true,restartRequired:true,pending,
+        preview:{summary:preview.summary,restored:preview.restored,ownerCheck:preview.ownerCheck},
+        preRestoreBackupId:preRestore.id,
+        message:'恢复已暂存：重启服务后将替换当前数据库。恢复后会话、邀请、分享链接与 WebDAV 配置会被清除，需重新登录并重新配置。'});
+    }catch(error){
+      try{auth.audit(req.user,'backup.restore.failed','instance',id,
+        {stage:error.diagStage||'restore',code:classify(error,error.diagStage||'restore')});}catch{}
+      res.status(502).json(error.detail||describe(error.diagStage||'restore',classify(error,error.diagStage||'restore')));
+    }
+  }
+  app.post(url+'/webdav/remote/:id/restore',route(async(req,res)=>{
+    if(!dav.view().configured)return res.status(400).json({message:'请先配置 WebDAV'});
+    try{await dav.download(req.user,req.params.id,dir);}
+    catch(error){return res.status(502).json(describe(error.diagStage||'download',classify(error,error.diagStage||'download')));}
+    await stageRestore(req,res,req.params.id);
+  }));
+  app.post(url+'/:id/restore',route(async(req,res)=>stageRestore(req,res,req.params.id)));
+  app.get(url+'/restore/pending',route((req,res)=>
+    res.json({success:true,pending:snapshotRestore.pendingState(storage.directory)})));
+  app.delete(url+'/restore/pending',route((req,res)=>{
+    const cancelled=snapshotRestore.cancelPendingRestore(storage.directory);
+    if(cancelled)auth.audit(req.user,'backup.restore.cancelled','instance',null);
+    res.json({success:true,cancelled});
   }));
   // Display the same eligibility times used by the scheduler. A busy worker can delay a tick.
   function plan(items,config,now){
@@ -194,6 +253,10 @@ function registerBackups(app,storage,auth){
   return {beforeUpgrade(actor){
     if(stopped||active)throw Error('Busy');
     return job(actor,'manual');
-  },tick,start(){timer=setInterval(tick,60000).unref();},stop(){stopped=true;clearInterval(timer);return active?.catch(()=>{});}};
+  },retry(actor,kind,id){
+    if(stopped||active)throw Object.assign(Error('Busy'),{code:'TASK_BUSY'});
+    if(kind==='upload')return job(actor,'upload',id);
+    return job(actor,'manual');
+  },davPending:()=>dav.pending(),busy:()=>!!active,tick,start(){timer=setInterval(tick,60000).unref();},stop(){stopped=true;clearInterval(timer);return active?.catch(()=>{});}};
 }
 module.exports={registerBackups};

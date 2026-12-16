@@ -1,6 +1,7 @@
 'use strict';
 const {verifyPassword}=require('./auth');
 const {randomUUID}=require('node:crypto');
+const {meta}=require('./settings-meta');
 const DAY=86400000, key='trash_retention_v1';
 const defaults={enabled:false,days:90};
 const valid=v=>typeof v?.enabled==='boolean'&&Number.isInteger(v.days)&&v.days>=30&&v.days<=3650;
@@ -17,8 +18,13 @@ function register(app,auth,check,readToken){
   const preview=new Map();
   const count=days=>db.prepare('SELECT count(*) n FROM mail_trash WHERE removed>0 AND removed<=?').get(Date.now()-days*DAY).n;
   function output(){
-    const {enabled,days,revision,previous,startAt,last}=read();
-    return {enabled,days,revision,previous,startAt,last,defaults};
+    const {enabled,days,revision,previous,startAt,last,updatedAt}=read();
+    const source=revision===0?'default':'site';
+    return {enabled,days,revision,previous,startAt,last,defaults,source,updatedAt:updatedAt||null,
+      // Cleanup only starts at startAt (24h after enabling); disabling and
+      // day-count changes apply immediately to future ticks.
+      meta:meta({source,defaults,updatedAt:updatedAt||null,
+        effect:enabled?'scheduled':'immediate',effectiveAt:enabled?startAt:(updatedAt||null)})};
   }
   app.get('/api/v1/trash-retention',(req,res)=>{
     const {enabled,days,startAt}=read();
@@ -67,7 +73,7 @@ function register(app,auth,check,readToken){
       }
       if(owner)auth.assertCurrent(owner,readToken(req));
       const saved={...value,revision:randomUUID(),previous:action==='undo'?null:{enabled:before.enabled,days:before.days},
-        startAt:value.enabled?Date.now()+DAY:null,last:before.last||null};
+        startAt:value.enabled?Date.now()+DAY:null,last:before.last||null,updatedAt:new Date().toISOString()};
       auth.setSetting(key,JSON.stringify(saved));
       auth.audit(req.user,'retention.'+action,'instance',null,{enabled:value.enabled,days:value.days});
       db.exec('COMMIT');preview.delete(req.user.id);

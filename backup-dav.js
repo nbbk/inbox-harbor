@@ -4,6 +4,13 @@ const fs=require('node:fs');
 const {pipeline}=require('node:stream/promises');
 const {createHash}=require('node:crypto');
 const {endpoint}=require('./imap');
+const {meta}=require('./settings-meta');
+const {classify}=require('./backup-diagnostics');
+const backupPattern=/^(manual|auto)-(\d{13})-[a-f0-9]{24}\.ihb$/;
+const MAX_REMOTE_BYTES=4*1024*1024*1024;
+function httpError(stage,status){
+  return Object.assign(Error('WebDAV HTTP '+status),{httpStatus:status,diagStage:stage});
+}
 
 function config(input){
   const {url,username,password,automatic}=input||{};
@@ -54,7 +61,7 @@ async function transfer(settings,file,id,lookup,request=https.request){
   put.destroy();
   // A previous conditional PUT may have succeeded before its verification failed.
   // Never replace the remote object. Accept a conflict only after exact readback.
-  if(![200,201,204,412].includes(put.statusCode))throw Error();
+  if(![200,201,204,412].includes(put.statusCode))throw httpError('upload',put.statusCode);
   if(put.statusCode===412){
     // The peer may reject the PUT before consuming the request body.
     local=createHash('sha256');
@@ -68,14 +75,92 @@ async function transfer(settings,file,id,lookup,request=https.request){
   const get=await send('GET');
   let size=0;
   try{
-    if(get.statusCode!==200)throw Error();
+    if(get.statusCode!==200)throw httpError('upload',get.statusCode);
     for await(const chunk of get){
       size+=chunk.length;
       if(size>stat.size)throw Error();
       remote.update(chunk);
     }
   }finally{get.destroy();}
-  if(size!==stat.size||remote.digest('hex')!==local.digest('hex'))throw Error();
+  if(size!==stat.size||remote.digest('hex')!==local.digest('hex'))
+    throw Object.assign(Error('Remote readback mismatch'),{diagStage:'upload',diagCode:'DAV_CONFLICT'});
+}
+async function davRequest(settings,method,suffix,extraHeaders,lookup,request=https.request,body){
+  const {url,username,password}=config(settings);
+  const u=new URL(url);
+  const pin=await endpoint(u.hostname,lookup);
+  const signal=AbortSignal.timeout(300000);
+  return new Promise((resolve,reject)=>{
+    const req=request({hostname:pin.host,...pin.tls,agent:false,path:u.pathname+suffix,signal,method,
+      headers:{Host:u.hostname,Authorization:'Basic '+Buffer.from(username+':'+password).toString('base64'),...extraHeaders}},resolve);
+    req.once('error',reject);
+    req.setTimeout(30000,()=>req.destroy(Error('Timeout')));
+    req.end(body);
+  });
+}
+// List backup packages in the configured remote directory (item 06).
+// Only names matching the local backup pattern are returned; anything else
+// in the directory is ignored rather than offered for restore.
+async function listRemote(settings,lookup,request){
+  const body='<?xml version="1.0" encoding="utf-8"?><propfind xmlns="DAV:"><prop><getcontentlength/><getlastmodified/><resourcetype/></prop></propfind>';
+  const res=await davRequest(settings,'PROPFIND','',
+    {Depth:'1','Content-Type':'application/xml; charset=utf-8','Content-Length':Buffer.byteLength(body)},lookup,request,body);
+  let text='';
+  try{
+    if(![200,207].includes(res.statusCode))throw httpError('list',res.statusCode);
+    for await(const chunk of res){
+      text+=chunk;
+      if(text.length>4*1024*1024)throw Object.assign(Error('Remote listing too large'),{diagStage:'list',diagCode:'FORMAT'});
+    }
+  }finally{res.destroy();}
+  const items=[];
+  for(const block of text.split(/<(?:[a-z0-9]+:)?response[ >]/i).slice(1)){
+    const href=/<(?:[a-z0-9]+:)?href>([^<]+)</i.exec(block)?.[1];
+    if(!href)continue;
+    let name;
+    try{name=decodeURIComponent(href.replace(/\/+$/,'').split('/').pop());}catch{continue;}
+    if(!backupPattern.test(name))continue;
+    const size=Number(/<(?:[a-z0-9]+:)?getcontentlength>(\d+)</i.exec(block)?.[1]);
+    const modified=/<(?:[a-z0-9]+:)?getlastmodified>([^<]+)</i.exec(block)?.[1];
+    const at=modified?Date.parse(modified):NaN;
+    items.push({id:name,bytes:Number.isSafeInteger(size)?size:null,
+      created:Number(backupPattern.exec(name)[2]),modifiedAt:Number.isNaN(at)?null:at});
+    if(items.length>=1000)break;
+  }
+  return items.sort((a,b)=>b.created-a.created);
+}
+// Download one remote package into `dest` (which must not exist yet),
+// verifying size cap and the IHB1 archive header before publishing it.
+async function downloadRemote(settings,id,dest,lookup,request){
+  if(!backupPattern.test(id))throw Object.assign(Error('Invalid backup id'),{diagStage:'download',diagCode:'FORMAT'});
+  const res=await davRequest(settings,'GET',id,{'Cache-Control':'no-cache'},lookup,request);
+  const part=dest+'.part-'+require('node:crypto').randomBytes(6).toString('hex');
+  try{
+    if(res.statusCode!==200)throw httpError('download',res.statusCode);
+    const hash=createHash('sha256');
+    let size=0;
+    const out=require('node:fs').createWriteStream(part,{flags:'wx',mode:0o600});
+    await pipeline(res,async function*(chunks){
+      for await(const chunk of chunks){
+        size+=chunk.length;
+        if(size>MAX_REMOTE_BYTES)throw Object.assign(Error('Remote backup too large'),{diagStage:'download',diagCode:'FORMAT'});
+        hash.update(chunk);
+        yield chunk;
+      }
+    },out);
+    const fd=fs.openSync(part,'r');
+    const head=Buffer.alloc(4);
+    try{fs.readSync(fd,head,0,4,0);}finally{fs.closeSync(fd);}
+    if(size<=48||head.toString('ascii')!=='IHB1')
+      throw Object.assign(Error('Invalid remote file'),{diagStage:'download',diagCode:'FORMAT'});
+    fs.renameSync(part,dest);
+    return {id,bytes:size,sha256:hash.digest('hex')};
+  }catch(error){
+    res.destroy();
+    fs.rmSync(part,{force:true});
+    if(!error.diagStage)error.diagStage='download';
+    throw error;
+  }
 }
 function service(storage,auth){
   const read=()=>{
@@ -84,12 +169,14 @@ function service(storage,auth){
   };
   function view(){
     const data=read();
-    if(!data)return {configured:false};
-    const {url,username,automatic,last}=data;
-    return {configured:true,url,username,automatic,last};
+    const defaults={configured:false,automatic:false};
+    if(!data)return {configured:false,meta:meta({source:'unset',defaults})};
+    const {url,username,automatic,last,updatedAt}=data;
+    return {configured:true,url,username,automatic,last,
+      meta:meta({source:'site',defaults,updatedAt:updatedAt||null})};
   }
   function save(input,actor){
-    const data=input?config(input):null;
+    const data=input?{...config(input),updatedAt:Date.now()}:null;
     auth.setSetting('backup_dav',data?storage.encrypt(data):'');
     auth.audit(actor,data?'backup.dav.save':'backup.dav.remove','instance');
     return view();
@@ -121,6 +208,31 @@ function service(storage,auth){
     if(data.last?.id===latestId && data.last.ok)return {state:'verified',at:data.last.at};
     return {state:'unknown'};
   }
-  return {view,save,upload,automaticState};
+  async function list(actor){
+    const data=read();
+    if(!data)throw Object.assign(Error('WebDAV not configured'),{diagStage:'list',diagCode:'DAV'});
+    const items=await module.exports.listRemote(data);
+    return {items};
+  }
+  async function download(actor,id,dir){
+    const data=read();
+    if(!data)throw Object.assign(Error('WebDAV not configured'),{diagStage:'download',diagCode:'DAV'});
+    const dest=require('node:path').join(dir,id);
+    if(fs.existsSync(dest))return {id,exists:true};
+    try{
+      const result=await module.exports.downloadRemote(data,id,dest);
+      auth.audit(actor,'backup.dav.downloaded','instance',id,{bytes:result.bytes});
+      return {...result,exists:false};
+    }catch(error){
+      try{auth.audit(actor,'backup.download.failed','instance',id,
+        {stage:error.diagStage||'download',code:classify(error,error.diagStage||'download')});}catch{}
+      throw error;
+    }
+  }
+  function pending(){
+    const data=read();
+    return data?.pending?.id?{id:data.pending.id,after:data.pending.after||null}:null;
+  }
+  return {view,save,upload,automaticState,list,download,pending};
 }
-module.exports={service,transfer,config};
+module.exports={service,transfer,config,listRemote,downloadRemote,backupPattern};
