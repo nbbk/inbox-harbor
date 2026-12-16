@@ -2575,3 +2575,31 @@ test('personal classification rules persist, update and delete without changing 
   await dialog.locator('.ih-org-bar').filter({hasText:'classification-test.example.org'}).getByText('删除',{exact:true}).click();
   await expect(dialog.getByText('classification-test.example.org → 社交')).toHaveCount(0);
 });
+
+test('Owner registration confirms opening and refuses stale changes',async({page})=>{
+  await unlock(page);
+  await page.locator('[data-page="admin"]').first().click();
+  const panel=page.locator('#ih-public-registration'),toggle=panel.locator('#ih-public-toggle');
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).not.toBeChecked();
+  page.once('dialog',d=>d.dismiss());
+  await toggle.evaluate(el=>el.click());
+  await expect(toggle).not.toBeChecked();
+  page.once('dialog',d=>d.accept());
+  await toggle.evaluate(el=>el.click());
+  await expect(panel).toContainText('当前开启');
+  await panel.getByText('恢复默认关闭').click();
+  await expect(panel).toContainText('当前关闭');
+  page.once('dialog',d=>d.dismiss());
+  await panel.getByText('撤销注册设置').click();
+  await expect(toggle).not.toBeChecked();
+  const path='/api/auth/settings/public-registration';
+  await page.route('**'+path,r=>r.fulfill({status:409,json:{code:'REGISTRATION_CONFLICT'}}),{times:1});
+  page.once('dialog',d=>d.accept());
+  await toggle.evaluate(el=>el.click());
+  await expect(panel).toContainText('本次未覆盖');
+  await expect(toggle).toBeDisabled();
+  await panel.getByText('重新读取注册设置',{exact:true}).click();
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).not.toBeChecked();
+});

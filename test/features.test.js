@@ -15,6 +15,29 @@ test('Owner features protect direct requests, notifications and existing share U
     assert.equal(res.status,status,method+' '+route);
     if(status===200)return res.json();
   }
+  const registration='/api/auth/settings/public-registration';
+  const updateRegistration=(body,status)=>call(mine,'PUT',registration,body,status);
+  const initial=await call(mine,'GET',registration);
+  assert.equal(initial.enabled,false);
+  await updateRegistration({enabled:'false',revision:initial.revision},400);
+  await updateRegistration({enabled:true},409);
+  __auth.setSetting('allow_public_registration','true');
+  const legacyReg=await call(mine,'GET',registration);
+  assert.equal(legacyReg.enabled,true);
+  await updateRegistration({enabled:false,revision:initial.revision},409);
+  const disabled=await updateRegistration({action:'reset',revision:legacyReg.revision});
+  assert.equal(disabled.enabled,false);
+  assert.equal((await call(mine,'GET','/api/auth/config')).allowPublicRegistration,false);
+  assert.deepEqual(await updateRegistration({action:'reset',revision:disabled.revision}),disabled);
+  assert.deepEqual(await updateRegistration({enabled:false,revision:disabled.revision}),disabled);
+  const reopened=await updateRegistration({action:'undo',revision:disabled.revision});
+  assert.equal(reopened.enabled,true);
+  assert.equal(reopened.previous,null);
+  await updateRegistration({enabled:false,revision:legacyReg.revision},409);
+  const inflight=__auth.register('interrupted@example.org',pass);
+  __auth.setSetting('allow_public_registration','false');
+  await assert.rejects(inflight,/未开放公开注册/);
+  assert.equal(__auth.db.prepare('SELECT id FROM users WHERE email=?').get('interrupted@example.org'),undefined);
   const upgrade='/api/v1/system/upgrade';
   await call('','GET',upgrade,undefined,401);
   await call('','POST',upgrade,{},401);
@@ -67,6 +90,8 @@ test('Owner features protect direct requests, notifications and existing share U
     await call(cookie,'PUT',template,entry,404);
     await call(cookie,'DELETE',template,{revision:0},404);
     if(role==='user')member=cookie;
+    await call(cookie,'GET','/api/auth/settings/public-registration',undefined,403);
+    await call(cookie,'PUT','/api/auth/settings/public-registration',{enabled:true},403);
     await call(cookie,'GET',url,undefined,403);
     await call(cookie,'PUT',url,body,403);
   }
