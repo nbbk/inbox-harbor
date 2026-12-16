@@ -4575,7 +4575,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     });
     box.addEventListener("audit-open",()=>fetchPage());
   }
-  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';
+  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle" disabled><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';
     s.querySelectorAll("h1,h2,p,.ih-switch-label,button").forEach(adminLabel);
     const invite=s.querySelector("#ih-invite-form");
     for(const [key,en] of [["email","Email (optional)"],["role","Role"],["ttlHours","Valid for (hours)"]]){
@@ -4679,7 +4679,58 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       if(!invite.accepted_at&&!invite.revoked_at){const cancel=element('button','ih-button ih-button-quiet','撤销');adminLabel(cancel);cancel.onclick=async()=>{await request(`/api/auth/invitations/${invite.id}`,{method:'DELETE'});loadUserAreas();};row.append(cancel);}inviteBox.append(row);});
     const form=document.getElementById('ih-invite-form');form.onsubmit=async e=>{e.preventDefault();try{const values=Object.fromEntries(new FormData(form));const out=await request('/api/auth/invitations',{method:'POST',body:JSON.stringify(values)});const url=`${location.origin}${location.pathname}?invite=${encodeURIComponent(out.token)}`;const result=document.getElementById('ih-invite-result');result.textContent=url;await navigator.clipboard?.writeText(url);loadUserAreas();}catch(error){alert(error.message);}};
     document.getElementById("ih-audit")?.dispatchEvent(new CustomEvent("audit-users",{detail:users.users}));
-    const publicBlock=document.getElementById('ih-public-registration');if(currentUser.role!=='owner')publicBlock.remove();else {const toggle=document.getElementById('ih-public-toggle');toggle.checked=authConfig.allowPublicRegistration;toggle.onchange=async()=>{const result=await request('/api/auth/settings/public-registration',{method:'PUT',body:JSON.stringify({enabled:toggle.checked})});authConfig.allowPublicRegistration=result.enabled;};}
+    const publicBlock=document.getElementById('ih-public-registration');
+    if(currentUser.role!=='owner')publicBlock?.remove();
+    else if(publicBlock&&!publicBlock.dataset.bound)bindRegistration(publicBlock);
+  }
+  function bindRegistration(panel){
+    panel.dataset.bound="1";
+    const path="/api/auth/settings/public-registration",epoch=sessionEpoch;
+    const toggle=panel.querySelector("#ih-public-toggle"),bar=element("div","ih-org-bar");
+    const summary=element("p","ih-muted"),status=element("p","ih-muted");
+    status.setAttribute("role","status");
+    const button=(zh,en)=>mailLabel(element("button","ih-button ih-button-quiet"),zh,en);
+    const reset=button("恢复默认关闭","Reset to off"),undo=button("撤销注册设置","Undo registration change"),reload=button("重新读取注册设置","Reload registration");
+    bar.append(reset,undo,reload);panel.append(summary,bar,status);
+    let state,busy=false;
+    const active=()=>panel.isConnected&&epoch===sessionEpoch&&currentUser?.role==="owner";
+    function render(data){
+      state=data;
+      toggle.checked=data.enabled;
+      authConfig.allowPublicRegistration=data.enabled;
+      const time=data.updatedAt?" · "+new Date(data.updatedAt).toLocaleString():"";
+      mailLabel(summary,(data.configured?"后台设置":"系统默认")+" · 当前"+(data.enabled?"开启":"关闭")+" · 默认关闭 · 立即生效，无需重启"+time,
+        (data.configured?"Configured":"Default")+" · "+(data.enabled?"On":"Off")+" · Off by default · Applies immediately without restart"+time);
+    }
+    async function sync(action="read"){
+      if(busy||!active())return;
+      const read=action==="read";
+      const enabled=read?null:action==="undo"?state.previous:action==="reset"?false:toggle.checked;
+      if(!read&&enabled&&!confirm(uiText("开启公开注册后，任何访问者都能自行创建账号。确定开启？","Anyone visiting this site will be able to create an account. Enable public registration?"))){
+        toggle.checked=state.enabled;return;
+      }
+      busy=true;
+      for(const node of [toggle,reset,undo,reload])node.disabled=true;
+      mailLabel(status,"处理中…","Working…");
+      try{
+        const data=await request(path,read?{}:{method:"PUT",body:JSON.stringify({action,enabled,revision:state.revision})});
+        if(!active())return;
+        render(data);
+        mailLabel(status,read?"":"已保存",read?"":"Saved");
+      }catch(error){
+        if(!active())return;
+        if(state)toggle.checked=state.enabled;
+        state=null;
+        mailLabel(summary,"当前状态待核实","Current status unknown");
+        const conflict=error.responseCode==="REGISTRATION_CONFLICT";
+        mailLabel(status,conflict?"设置已变化，本次未覆盖。请重新读取注册设置。":"无法确认当前设置，请重新读取注册设置。",
+          conflict?"Settings changed. Nothing overwritten. Reload registration.":"Could not verify settings. Reload registration.");
+      }finally{
+        busy=false;reload.disabled=false;
+        toggle.disabled=!state;reset.disabled=!state?.enabled;undo.disabled=typeof state?.previous!=="boolean";
+      }
+    }
+    toggle.onchange=()=>sync("save");reset.onclick=()=>sync("reset");undo.onclick=()=>sync("undo");reload.onclick=()=>sync();sync();
   }
   function connectors() {
     const s = element("section", "ih-page");
