@@ -48,6 +48,14 @@ async function drill(){
   execFileSync('sh',['scripts/update-linux.sh'],{stdio:['ignore','ignore','inherit']});
   assert.equal((await operations.inspect()).revision,newer);
   console.log('Source fast-forward and healthy update passed');
+  const source=await operations.inspect();
+  const drillRestore=require('./restore-login-drill');
+  const fixture=await drillRestore.seed();
+  const backup='manual-'+Date.now()+'-'+crypto.randomBytes(12).toString('hex')+'.ihb';
+  docker('exec',source.cid,'node','-e',
+    "const dir='/data/online-backups';require('fs').mkdirSync(dir,{recursive:true,mode:0o700});require('./snapshot').run({dir,key:Buffer.from(process.env.INBOXHARBOR_MASTER_KEY,'hex'),source:'/data/inboxharbor.db',file:dir+'/'+process.argv[1]}).catch(()=>process.exit(1))",backup);
+  await drillRestore.advance(fixture);
+  await drillRestore.roundTrip(fixture,source,backup,docker);
   compose('up','-d','--no-build','--wait','--wait-timeout','100');
   const old=await operations.inspect();
   for(const script of ['start-linux.sh','update-linux.sh']){
@@ -57,12 +65,6 @@ async function drill(){
     assert.equal((await operations.inspect()).cid,old.cid);
   }
   console.log('Source deployment health, revision and managed container guards passed');
-  const drillRestore=require('./restore-login-drill');
-  const fixture=await drillRestore.seed();
-  const backup='manual-'+Date.now()+'-'+crypto.randomBytes(12).toString('hex')+'.ihb';
-  docker('exec',old.cid,'node','-e',
-    "const dir='/data/online-backups';require('fs').mkdirSync(dir,{recursive:true,mode:0o700});require('./snapshot').run({dir,key:Buffer.from(process.env.INBOXHARBOR_MASTER_KEY,'hex'),source:'/data/inboxharbor.db',file:dir+'/'+process.argv[1]}).catch(()=>process.exit(1))",backup);
-  await drillRestore.advance(fixture);
   const target='b'.repeat(40);
   const digest='sha256:'+'c'.repeat(64);
   const states=[];
