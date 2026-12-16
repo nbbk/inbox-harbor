@@ -40,8 +40,8 @@ for(const width of [1440,390])test('public policies and owner legal settings at 
  const section=page.locator('#ih-legal-settings');
  await section.getByLabel('运营者名称',{exact:true}).fill('测试运营团队');
  await section.getByLabel('公开联系邮箱',{exact:true}).fill('contact@example.com');
- let payload;await page.route('**/api/v1/legal-settings',async route=>{payload=route.request().postDataJSON();await route.fulfill({json:{success:true,...payload,updatedAt:'2026-09-29T00:00:00Z'}});});
- await section.getByRole('button',{name:'保存公开运营信息'}).click();await expect(section.getByRole('status')).toContainText('已保存');expect(payload).toEqual({operatorName:'测试运营团队',contactEmail:'contact@example.com'});
+ let payload;await page.route('**/api/v1/legal-settings',async route=>{payload=route.request().postDataJSON();await route.fulfill({json:{success:true,...payload,defaults:{operatorName:'',contactEmail:'contact@example.com'},revision:'saved',previous:null,updatedAt:'2026-09-29T00:00:00Z'}});});
+ await section.getByRole('button',{name:'保存公开运营信息'}).click();await expect(section.getByRole('status')).toContainText('已保存');expect(payload).toEqual({action:'save',revision:expect.any(String),operatorName:'测试运营团队',contactEmail:'contact@example.com'});
  await expect(section.getByLabel('隐私权政策地址',{exact:true})).toHaveValue(/\/privacy$/);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth)).toBe(false);
  await page.screenshot({path:'test-results/legal-settings-'+width+'.png',fullPage:true});
