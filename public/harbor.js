@@ -274,7 +274,7 @@
     document.title = siteName;
     root.querySelectorAll(".ih-brand, .ih-lock h1").forEach(node => node.title = siteName);
     root.querySelectorAll("[data-site-name]").forEach(node => { node.textContent = siteName; });
-    root.querySelectorAll(".ih-mark img").forEach(image => { image.alt = siteName + " Logo"; });
+    root.querySelectorAll(".ih-mark img, .ih-logo-preview img").forEach(image => { image.alt = siteName + " Logo"; });
   }
   function brandMark() {
     const mark = element("span", "ih-mark");
@@ -950,10 +950,34 @@
     const emailLabel = element('label','ih-field-label','公开联系邮箱'); const emailInput = document.createElement('input'); emailInput.type='email'; emailInput.required=true; emailInput.maxLength=254; emailInput.value=branding.legal?.contactEmail||''; emailLabel.append(emailInput);
     const save=element('button','ih-button','保存公开运营信息'); save.type='submit'; const status=element('p','ih-section-copy'); status.setAttribute('role','status');
     form.append(ownerLabel,emailLabel,save,status);
-    form.onsubmit=async event=>{event.preventDefault();save.disabled=true;status.textContent='正在保存…';try{const out=await request('/api/v1/legal-settings',{method:'PUT',body:JSON.stringify({operatorName:ownerInput.value,contactEmail:emailInput.value})});branding.legal=out;ownerInput.value=out.operatorName;emailInput.value=out.contactEmail;status.textContent='已保存，公开页面已同步更新。';}catch(error){status.textContent=error.message;}finally{save.disabled=false;}};
+    mailLabel(section.firstChild,"公开运营信息","Public operator information");
+    mailLabel(section.children[1],section.children[1].textContent,"These details appear in the privacy policy and terms of service. Changes do not affect sign-in. Before opening the site or submitting for OAuth review, provide the real operator name and a working contact email.");
+    mailLabel(ownerLabel,"运营者名称","Operator name","first");
+    mailLabel(ownerInput,ownerInput.placeholder,"Person or organization","placeholder");
+    mailLabel(emailLabel,"公开联系邮箱","Public contact email","first");
+    mailLabel(save,save.textContent,"Save operator information");
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      ownerInput.disabled=emailInput.disabled=save.disabled=true;
+      mailLabel(status,"正在保存…","Saving…");
+      try{
+        const out=await request('/api/v1/legal-settings',{method:'PUT',body:JSON.stringify({operatorName:ownerInput.value,contactEmail:emailInput.value})});
+        if(!section.isConnected)return;
+        branding.legal=out;ownerInput.value=out.operatorName;emailInput.value=out.contactEmail;
+        mailLabel(status,"已保存，公开页面已同步更新。","Saved. Public pages updated.");
+      }catch(error){mailLabel(status,error.message,error.message);}
+      finally{ownerInput.disabled=emailInput.disabled=save.disabled=false;}
+    };
     section.append(form);
-    for(const [label,path] of [['应用首页','/'],['隐私权政策','/privacy'],['服务条款','/terms']]){const row=element('div','ih-simple-row');row.style.cssText='display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px';const link=element('a','',label);link.href=path;link.target='_blank';link.rel='noopener noreferrer';const field=document.createElement('input');field.readOnly=true;field.value=new URL(path,location.origin).href;field.setAttribute('aria-label',label+'地址');field.style.cssText='flex:1;min-width:180px;max-width:100%';const copy=element('button','ih-button ih-button-quiet','复制地址');copy.type='button';copy.setAttribute('aria-label','复制'+label+'地址');copy.onclick=async()=>{try{await navigator.clipboard.writeText(field.value);status.textContent=label+'地址已复制。';}catch{field.focus();field.select();status.textContent='请复制已选中的地址。';}};row.append(link,field,copy);section.append(row);}
+    for(const [label,path] of [['应用首页','/'],['隐私权政策','/privacy'],['服务条款','/terms']]){const row=element('div','ih-simple-row');row.style.cssText='display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px';const link=element('a','',label);link.href=path;link.target='_blank';link.rel='noopener noreferrer';const field=document.createElement('input');field.readOnly=true;field.value=new URL(path,location.origin).href;field.setAttribute('aria-label',label+'地址');field.style.cssText='flex:1;min-width:180px;max-width:100%';const copy=element('button','ih-button ih-button-quiet','复制地址');copy.type='button';copy.setAttribute('aria-label','复制'+label+'地址');
+      const en={"/":"Application home","/privacy":"Privacy policy","/terms":"Terms of service"}[path];
+      mailLabel(link,label,en);
+      mailLabel(field,label+"地址",en+" URL","aria-label");
+      mailLabel(copy,"复制地址","Copy URL");
+      mailLabel(copy,"复制"+label+"地址","Copy "+en+" URL","aria-label");
+      copy.onclick=async()=>{try{await navigator.clipboard.writeText(field.value);mailLabel(status,label+"地址已复制。",en+" URL copied.");}catch{field.focus();field.select();mailLabel(status,"请复制已选中的地址。","Copy the selected URL.");}};row.append(link,field,copy);section.append(row);}
     section.append(element('p','ih-section-copy','以上为当前访问域名的地址。请从正式 HTTPS 域名登录后复制，并用未登录窗口确认页面可访问，再填写到 Google Branding 或 Microsoft 应用信息中。'));
+    mailLabel(section.lastChild,section.lastChild.textContent,"These URLs use the current domain. Copy them from your production HTTPS site and verify they work while signed out before entering them in Google Branding or Microsoft app settings.");
     return section;
   }
 
@@ -1209,6 +1233,7 @@
   function mountNotice() {
     const banner = element("aside","ih-card");
     banner.setAttribute("aria-label","站内公告");
+    mailLabel(banner,"站内公告","Site announcement","aria-label");
     banner.style.cssText = "display:none;overflow-wrap:anywhere;white-space:pre-wrap;margin-bottom:16px";
     root.querySelector(".ih-head").after(banner);
     const editor = root.querySelector("#ih-notice-editor");
@@ -1224,6 +1249,11 @@
       const buttons = element("div","ih-board-row");
       buttons.append(save,reload);
       editor.append(element("h2","","站内公告"),element("p","ih-section-copy","所有登录用户刷新页面后可见。最多 500 字，纯文本，不要填写密码或其他敏感信息。清空内容后保存即可撤下。重新加载将放弃未保存的修改。"),input,buttons,status);
+      mailLabel(editor.firstChild,"站内公告","Site announcement");
+      mailLabel(editor.children[1],editor.children[1].textContent,"Signed-in users see this after refreshing. Up to 500 characters of plain text. Do not include secrets. Save empty text to withdraw. Reloading discards unsaved edits.");
+      mailLabel(input,"公告内容","Announcement text","aria-label");
+      mailLabel(save,"发布公告","Publish announcement");
+      mailLabel(reload,"重新加载公告","Reload announcement");
     }
     let revision;
     function display(data) {
@@ -1240,21 +1270,23 @@
       let hidden = false;
       try {hidden = localStorage.getItem(key)===String(data.revision);} catch {}
       banner.replaceChildren(element("strong","","站内公告"),element("p","",data.text),dismiss);
+      mailLabel(banner.firstChild,"站内公告","Site announcement");
+      mailLabel(dismiss,dismiss.textContent,"Dismiss this announcement");
       banner.style.display = data.text&&!hidden?"block":"none";
     }
-    input.oninput = () => { save.textContent = input.value.trim()?"发布公告":"撤下公告"; };
+    input.oninput = () => { mailLabel(save,input.value.trim()?"发布公告":"撤下公告",input.value.trim()?"Publish announcement":"Withdraw announcement"); };
     async function sync(write) {
       const text = input.value.trim();
-      if(write && !text && !confirm("确定撤下站内公告？"))return;
+      if(write && !text && !confirm(uiText("确定撤下站内公告？","Withdraw the site announcement?")))return;
       input.disabled = save.disabled = reload.disabled = true;
-      status.textContent = write?"正在保存…":"正在加载…";
+      mailLabel(status,write?"正在保存…":"正在加载…",write?"Saving…":"Loading…");
       try {
         const data = await request("/api/v1/notice",write?{method:"PUT",body:JSON.stringify({revision,text})}:{cache:"no-store"});
         if(!banner.isConnected)return;
         display(data);
-        status.textContent = data.text?"公告已发布":"暂无公告";
+        mailLabel(status,data.text?"公告已发布":"暂无公告",data.text?"Announcement published":"No announcement");
       } catch (error) {
-        status.textContent = error.message || "公告暂不可用，请重新加载。";
+        mailLabel(status,error.message || "公告暂不可用，请重新加载。",error.message||"Announcement unavailable. Reload to retry.");
       } finally {
         reload.disabled = false;
         input.disabled = save.disabled = revision===undefined;
@@ -4295,17 +4327,24 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     const nameActions = element("div", "ih-section-actions");
     const nameSave = element("button", "ih-button", "保存站点名称"); nameSave.type = "button";
     const nameReset = element("button", "ih-button ih-button-quiet", "恢复默认名称"); nameReset.type = "button";
+    mailLabel(section.firstChild,"站点品牌","Site branding");
+    mailLabel(section.children[1],section.children[1].textContent,"The site name appears on the sign-in page, sidebar and browser tab. Use 1–60 Unicode characters. Leave blank to restore the default.");
+    mailLabel(nameLabel,"站点名称","Site name","first");
+    mailLabel(nameInput,"站点名称","Site name","aria-label");
+    mailLabel(nameSave,nameSave.textContent,"Save site name");
+    mailLabel(nameReset,nameReset.textContent,"Restore default name");
     const validSiteName = (value) => { const trimmed = String(value ?? "").trim(); return trimmed === "" || ([...trimmed].length <= 60 && !/[\u0000-\u001F\u007F]/.test(trimmed)); };
-    nameInput.oninput = () => { if (!validSiteName(nameInput.value)) { nameStatus.textContent = "站点名称最多 60 个 Unicode 字符，且不能包含控制字符。"; nameSave.disabled = true; } else { nameStatus.textContent = ""; nameSave.disabled = false; } };
+    nameInput.oninput = () => { if (!validSiteName(nameInput.value)) { mailLabel(nameStatus,"站点名称最多 60 个 Unicode 字符，且不能包含控制字符。","Use no more than 60 Unicode characters without control characters."); nameSave.disabled = true; } else { mailLabel(nameStatus,"",""); nameSave.disabled = false; } };
     async function persistName(value) {
-      if (!validSiteName(value)) { nameStatus.textContent = "站点名称最多 60 个 Unicode 字符，且不能包含控制字符。"; return; }
-      nameSave.disabled = true; nameReset.disabled = true;
+      if (!validSiteName(value)) { mailLabel(nameStatus,"站点名称最多 60 个 Unicode 字符，且不能包含控制字符。","Use no more than 60 Unicode characters without control characters."); return; }
+      nameInput.disabled = nameSave.disabled = true; nameReset.disabled = true;
       try {
         const result = await request("/api/v1/branding", { method:"PUT", body:JSON.stringify({siteName:value}) });
-        branding = { ...branding, ...result };
-        nameInput.value = branding.siteName || "InboxHarbor"; applyBranding(); nameStatus.textContent = "站点名称已更新。";
-      } catch (error) { nameStatus.textContent = error.message; }
-      finally { nameSave.disabled = false; nameReset.disabled = false; }
+        if(!section.isConnected)return;
+        branding = { ...branding, siteName:result.siteName };
+        nameInput.value = branding.siteName || "InboxHarbor"; applyBranding(); mailLabel(nameStatus,"站点名称已更新。","Site name updated.");
+      } catch (error) { mailLabel(nameStatus,error.message,error.message); }
+      finally { nameInput.disabled = false; nameSave.disabled = !validSiteName(nameInput.value); nameReset.disabled = false; }
     }
     nameSave.onclick = () => persistName(nameInput.value);
     nameReset.onclick = () => persistName("");
@@ -4318,6 +4357,9 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     const actions = element("div", "ih-section-actions");
     const save = element("button", "ih-button", "保存 Logo"); save.type = "button"; save.disabled = true;
     const reset = element("button", "ih-button ih-button-quiet", "恢复默认 Logo"); reset.type = "button";
+    mailLabel(logoLabel,"上传 Logo","Upload logo","first");
+    mailLabel(save,"保存 Logo","Save logo");
+    mailLabel(reset,"恢复默认 Logo","Restore default logo");
     let candidate = branding.logoDataUrl, reading = 0;
     function showPreview(value) {
       preview.replaceChildren();
@@ -4327,21 +4369,22 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     input.onchange = async () => {
       const version = ++reading, file = input.files[0]; save.disabled = true;
       if (!file) return;
-      if (!["image/png","image/jpeg","image/webp"].includes(file.type) || file.size > 128 * 1024) { status.textContent = "请选择不超过 128 KB 的 PNG、JPEG 或 WebP 图片。"; input.value = ""; return; }
+      if (!["image/png","image/jpeg","image/webp"].includes(file.type) || file.size > 128 * 1024) { mailLabel(status,"请选择不超过 128 KB 的 PNG、JPEG 或 WebP 图片。","Choose a PNG, JPEG or WebP image up to 128 KB."); input.value = ""; return; }
       try {
         const value = await new Promise((resolve,reject) => { const reader = new FileReader(); reader.onload=()=>resolve(reader.result); reader.onerror=reject; reader.readAsDataURL(file); });
         const image = new Image(); image.src = value; await image.decode();
         if (version !== reading) return;
-        candidate = value; showPreview(candidate); save.disabled = false; status.textContent = "预览已更新，点击保存后全站生效。";
-      } catch { if (version === reading) status.textContent = "图片无法读取，请选择有效图片。"; }
+        candidate = value; showPreview(candidate); save.disabled = false; mailLabel(status,"预览已更新，点击保存后全站生效。","Preview updated. Save to apply site-wide.");
+      } catch { if (version === reading) mailLabel(status,"图片无法读取，请选择有效图片。","Could not read the image. Choose a valid image."); }
     };
     async function persistLogo(value) {
       ++reading; save.disabled = true; reset.disabled = true; input.disabled = true;
       try {
         const result = await request("/api/v1/branding", {method:"PUT",body:JSON.stringify({logoDataUrl:value})});
-        branding = { ...branding, ...result }; candidate = branding.logoDataUrl || ""; showPreview(candidate); refreshBrandMarks(); applyBranding(); input.value = "";
-        status.textContent = value ? "Logo 已保存，登录页和侧边栏已同步更新。" : "已恢复默认 IH 标志。";
-      } catch (error) { status.textContent = error.message; save.disabled = false; }
+        if(!section.isConnected)return;
+        branding = { ...branding, logoDataUrl:result.logoDataUrl }; candidate = branding.logoDataUrl || ""; showPreview(candidate); refreshBrandMarks(); applyBranding(); input.value = "";
+        mailLabel(status,value ? "Logo 已保存，登录页和侧边栏已同步更新。" : "已恢复默认 IH 标志。",value?"Logo saved. Sign-in page and sidebar updated.":"Default IH logo restored.");
+      } catch (error) { mailLabel(status,error.message,error.message); save.disabled = !candidate || candidate===branding.logoDataUrl; }
       finally { reset.disabled = false; input.disabled = false; }
     }
     save.onclick = () => persistLogo(candidate); reset.onclick = () => persistLogo("");
@@ -4585,6 +4628,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       const copy=element("p","",data[key].trim());
       copy.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere";
       card.append(element("h2","",title),copy);
+      mailLabel(card.firstChild,title,key==="member"?"Site instructions":"Owner operations notes");
       box.append(card);
     }
   }
@@ -4596,6 +4640,9 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     status.setAttribute("role","status");
     const reload=element("button","ih-button ih-button-quiet","加载帮助设置");
     panel.append(element("h2","","帮助管理"),element("p","ih-section-copy","说明显示在内置帮助之前，每栏最多 4000 字，支持换行。仅显示纯文本，请勿填写凭据或个人隐私。清空对应栏后发布即可撤下。"),reload,status,details);
+    mailLabel(panel.firstChild,"帮助管理","Manage help");
+    mailLabel(panel.children[1],panel.children[1].textContent,"Instructions appear above built-in help. Each section supports 4,000 characters of plain text and line breaks. Omit credentials and personal information. Clear a section and publish to remove it.");
+    mailLabel(reload,"加载帮助设置","Load help settings");
     const fields={};
     let revision;
     const values=()=>({member:fields.member.value,owner:fields.owner.value});
@@ -4604,29 +4651,32 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       const input=element("textarea");
       input.rows=6;input.maxLength=4000;input.style.width="100%";
       input.oninput=()=>{
-        status.textContent="修改尚未发布";
+        mailLabel(status,"修改尚未发布","Unpublished changes");
         helpContent(preview,values());
       };
       fields[key]=input;
       label.append(input);details.append(label);
+      mailLabel(label,title,key==="member"?"All signed-in users":"Owner only","first");
     }
     const save=element("button","ih-button","发布帮助");
     details.append(element("h3","","预览"),preview,save);
+    mailLabel(details.querySelector("h3"),"预览","Preview");
+    mailLabel(save,"发布帮助","Publish help");
     details.hidden=true;
     async function sync(write){
       reload.disabled=true;details.inert=true;
-      status.textContent=write?"发布中…":"加载中…";
+      mailLabel(status,write?"发布中…":"加载中…",write?"Publishing…":"Loading…");
       try{
         const data=await request("/api/v1/site-help",write?{method:"PUT",body:JSON.stringify({revision,...values()})}:{cache:"no-store"});
         if(!panel.isConnected)return;
-        if(!Number.isSafeInteger(data.revision)||typeof data.member!=="string"||typeof data.owner!=="string")throw Error("加载失败，请重新登录后再试");
+        if(!Number.isSafeInteger(data.revision)||typeof data.member!=="string"||typeof data.owner!=="string")throw Error(uiText("加载失败，请重新登录后再试","Could not load help. Sign in again and retry."));
         revision=data.revision;
         fields.member.value=data.member;fields.owner.value=data.owner;
         helpContent(preview,data);details.hidden=false;
-        reload.textContent="重新加载并放弃未发布修改";
-        status.textContent=write?"帮助已发布，重新进入使用说明即可查看":"已加载当前版本";
+        mailLabel(reload,"重新加载并放弃未发布修改","Reload and discard unpublished changes");
+        mailLabel(status,write?"帮助已发布，重新进入使用说明即可查看":"已加载当前版本",write?"Help published. Reopen Help to view it.":"Current version loaded");
         if(write&&root.querySelector("#ih-guide.active"))refreshGuide();
-      }catch(error){status.textContent=error.message;}
+      }catch(error){mailLabel(status,error.message,error.message);}
       finally{reload.disabled=false;details.inert=false;}
     }
     reload.onclick=()=>sync(false);
@@ -4645,7 +4695,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       const data=await request("/api/v1/site-help",{cache:"no-store"});
       if(box.isConnected&&seq===helpSequence)helpContent(box,data);
     }catch{
-      if(box.isConnected&&seq===helpSequence)box.textContent="站点补充说明暂不可用，可重新进入本页重试。";
+      if(box.isConnected&&seq===helpSequence)mailLabel(box,"站点补充说明暂不可用，可重新进入本页重试。","Site instructions are unavailable. Reopen this page to retry.");
     }
   }
   function guide() {
