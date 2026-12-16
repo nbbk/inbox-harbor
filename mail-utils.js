@@ -154,7 +154,7 @@ function includesText(value, query) {
 
 function prepareMail(mail,rules,junk){
   const value=publicMail(mail,rules);
-  const reason=junk?.(mail);
+  const reason=junk?.(mail)||(mail.folder==="junk"?"原邮箱垃圾箱":null);
   return reason?{...value,category:"垃圾邮件",junkReason:reason}:value;
 }
 
@@ -162,63 +162,68 @@ function queryMails(mails, query = {}, rules = [], junk=null) {
   return pagePrepared(mails.map(mail=>prepareMail(mail,rules,junk)),query);
 }
 
-function pagePrepared(mails,query){
+function parseMailQuery(query = {}) {
   const positiveInt = (value, fallback, max) => {
     const parsed = Number.parseInt(value, 10);
     return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, max) : fallback;
   };
-  const page = positiveInt(query.page, 1, Number.MAX_SAFE_INTEGER);
-  const pageSize = positiveInt(query.pageSize || query.limit, 50, 100);
-  const q = String(query.q || "").trim().toLowerCase();
-  const from = String(query.from || "").trim().toLowerCase();
-  const to = String(query.to || "").trim().toLowerCase();
-  const account = String(query.account || "").trim().toLowerCase();
-  const category = String(query.category || "").trim();
   const direction = String(query.direction || "").trim().toLowerCase();
-  const dateFrom = query.dateFrom ? new Date(query.dateFrom) : null;
-  const dateTo = query.dateTo
-    ? new Date(
-        /^\d{4}-\d{2}-\d{2}$/.test(String(query.dateTo))
-          ? `${query.dateTo}T23:59:59.999`
-          : query.dateTo,
-      )
-    : null;
-  const hasCode = ["true", "1"].includes(String(query.hasCode).toLowerCase())
-    ? true
-    : ["false", "0"].includes(String(query.hasCode).toLowerCase())
-      ? false
-      : null;
+  return {
+    page: positiveInt(query.page, 1, Number.MAX_SAFE_INTEGER),
+    pageSize: positiveInt(query.pageSize || query.limit, 50, 100),
+    q: String(query.q || "").trim().toLowerCase(),
+    from: String(query.from || "").trim().toLowerCase(),
+    to: String(query.to || "").trim().toLowerCase(),
+    account: String(query.account || "").trim().toLowerCase(),
+    category: String(query.category || "").trim(),
+    direction: ["inbox", "inbound"].includes(direction) ? "received" : direction,
+    dateFrom: query.dateFrom ? new Date(query.dateFrom) : null,
+    dateTo: query.dateTo
+      ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(query.dateTo)) ? `${query.dateTo}T23:59:59.999` : query.dateTo)
+      : null,
+    hasCode: ["true", "1"].includes(String(query.hasCode).toLowerCase()) ? true
+      : ["false", "0"].includes(String(query.hasCode).toLowerCase()) ? false : null,
+  };
+}
+// Metadata-only predicates (no subject/body/address needed). The pager uses
+// these to skip decrypting rows that cannot match a filtered query.
+function matchesMailMeta(mail, parsed) {
+  const mailDirection = mail.direction === "sent" ? "sent" : "received";
+  const receivedAt = new Date(mail.receivedAt || 0);
+  const mailHasCode = Boolean(mail.code && mail.code !== "未发现验证码");
+  if (mail.junkReason && parsed.category !== "垃圾邮件") return false;
+  if (parsed.category && mail.category !== parsed.category) return false;
+  if (parsed.direction && parsed.direction !== "all" && mailDirection !== parsed.direction) return false;
+  if (parsed.hasCode !== null && mailHasCode !== parsed.hasCode) return false;
+  if (parsed.dateFrom && !Number.isNaN(parsed.dateFrom.valueOf()) && receivedAt < parsed.dateFrom) return false;
+  if (parsed.dateTo && !Number.isNaN(parsed.dateTo.valueOf()) && receivedAt > parsed.dateTo) return false;
+  return true;
+}
+function matchesMailText(mail, parsed) {
+  if (parsed.q && ![mail.subject, mail.sender, mail.recipient, mail.account, mail.content, mail.preview, mail.code].some((v) => includesText(v, parsed.q))) return false;
+  if (parsed.from && !includesText(mail.sender, parsed.from)) return false;
+  if (parsed.to && !includesText(mail.recipient, parsed.to)) return false;
+  if (parsed.account && !includesText(mail.account, parsed.account)) return false;
+  return true;
+}
+function mailFacets(prepared) {
+  const facets = { 全部: prepared.filter((mail) => mail.direction !== "sent" && !mail.junkReason).length };
+  for (const mail of prepared) facets[mail.category] = (facets[mail.category] || 0) + 1;
+  return facets;
+}
+function pagePrepared(mails,query){
+  const parsed = parseMailQuery(query);
   const prepared = sortMailsNewestFirst(mails).sort(
     (a, b) => Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned)),
   );
-  const facets = { 全部: prepared.filter((mail) => mail.direction !== "sent" && !mail.junkReason).length };
-  for (const mail of prepared) facets[mail.category] = (facets[mail.category] || 0) + 1;
-  const normalizedDirection = ["inbox", "inbound"].includes(direction)
-    ? "received"
-    : direction;
-  const filtered = prepared.filter((mail) => {
-    const mailDirection = mail.direction === "sent" ? "sent" : "received";
-    const receivedAt = new Date(mail.receivedAt || 0);
-    const mailHasCode = Boolean(mail.code && mail.code !== "未发现验证码");
-    if (q && ![mail.subject, mail.sender, mail.recipient, mail.account, mail.content, mail.preview, mail.code].some((v) => includesText(v, q))) return false;
-    if (from && !includesText(mail.sender, from)) return false;
-    if (to && !includesText(mail.recipient, to)) return false;
-    if (account && !includesText(mail.account, account)) return false;
-    if (mail.junkReason && category!=="垃圾邮件")return false;
-    if (category && mail.category !== category) return false;
-    if (normalizedDirection && normalizedDirection !== "all" && mailDirection !== normalizedDirection) return false;
-    if (hasCode !== null && mailHasCode !== hasCode) return false;
-    if (dateFrom && !Number.isNaN(dateFrom.valueOf()) && receivedAt < dateFrom) return false;
-    if (dateTo && !Number.isNaN(dateTo.valueOf()) && receivedAt > dateTo) return false;
-    return true;
-  });
+  const filtered = prepared.filter((mail) => matchesMailMeta(mail, parsed) && matchesMailText(mail, parsed));
   const total = filtered.length;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const start = (page - 1) * pageSize;
+  const totalPages = Math.max(1, Math.ceil(total / parsed.pageSize));
+  const start = (parsed.page - 1) * parsed.pageSize;
   return {
-    mails: filtered.slice(start, start + pageSize),
-    pagination: { page, pageSize, total, totalPages },
-    facets,
+    mails: filtered.slice(start, start + parsed.pageSize),
+    pagination: { page: parsed.page, pageSize: parsed.pageSize, total, totalPages },
+    facets: mailFacets(prepared),
   };
 }
 
@@ -270,6 +275,6 @@ module.exports = {
   getGmailBody,
   isNakedCssBlock,
   publicMail,
-  queryMails, prepareMail, pagePrepared,
+  queryMails, prepareMail, pagePrepared, parseMailQuery, matchesMailMeta, matchesMailText, mailFacets,
   sortMailsNewestFirst,
 };

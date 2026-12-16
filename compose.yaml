@@ -19,9 +19,13 @@ services:
       INBOXHARBOR_RELEASE_PUBLIC_KEY: ${INBOXHARBOR_RELEASE_PUBLIC_KEY:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
       TRUST_PROXY: ${TRUST_PROXY:-}
+      NODE_OPTIONS: --max-old-space-size=${INBOXHARBOR_NODE_HEAP_MB:-512}
     volumes:
       - inboxharbor-data:/data
     restart: unless-stopped
+    # Low-spec guardrails (item 34); raise via .env on larger hosts.
+    mem_limit: ${INBOXHARBOR_MEM_LIMIT:-768m}
+    cpus: ${INBOXHARBOR_CPUS:-1.0}
 
 volumes:
   inboxharbor-data:

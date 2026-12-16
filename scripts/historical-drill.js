@@ -58,7 +58,7 @@ async function verify(people, first) {
     await once(server,'listening');
     const base = 'http://127.0.0.1:' + server.address().port;
     const db = api.__storage.db;
-    assert.equal(version(db),9);
+    assert.equal(version(db),10);
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
     assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
     for (const {id,email,password,address,account,message,name} of people) {
@@ -104,6 +104,6 @@ async function run() {
       input:JSON.stringify(people),stdio:['pipe','inherit','inherit'],timeout:45000
     });
   }
-  console.log('Historical schema 8 to 9, delivery deduplication, two tenant logins, mail and draft restart passed');
+  console.log('Historical schema 8 to 10, delivery deduplication, two tenant logins, mail and draft restart passed');
 }
 run().catch(error=>{console.error(error.message);process.exit(1);});

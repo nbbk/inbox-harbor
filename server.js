@@ -56,6 +56,18 @@ const {
 } = require("./mail-sync");
 
 const app = express();
+// Item 26: every JSON error also carries a stable code; the front end maps
+// it to English while `message` keeps the detailed Chinese text.
+const ihErrors=require("./public/error-messages.js");
+app.use((req,res,next)=>{
+  const json=res.json.bind(res);
+  res.json=(body)=>{
+    if(body&&typeof body==="object"&&!body.code&&!body.reason&&(res.statusCode>=400||body.success===false))
+      body={...body,code:ihErrors.classify(res.statusCode,body.message||body.error?.label)};
+    return json(body);
+  };
+  next();
+});
 if(process.env.TRUST_PROXY==='true')app.set('trust proxy',1);
 const PORT = process.env.PORT || 5555;
 const HOST = process.env.HOST || "127.0.0.1";
@@ -114,7 +126,7 @@ app.get("/shared/legacy/:id", (req, res) => {
   const safe = publicMail(mail);
   res.send("<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>" + escapeHtml(safe.subject || "邮件") + "</title><body style=\"margin:0;background:#f4f8fa;padding:24px;font-family:Arial;color:#17324d\"><main style=\"max-width:760px;margin:auto;background:#fff;border:1px solid #dbe7ec;border-radius:14px;padding:28px\"><div style=\"color:#147ea8;font-weight:700\">InboxHarbor · 共享邮件</div><h1>" + escapeHtml(safe.subject || "无主题") + "</h1><p><b>" + escapeHtml(safe.sender || "未知发件人") + "</b><br>所属账户：" + escapeHtml(safe.account || "未知账户") + "<br>接收时间：" + escapeHtml(safe.receivedAt || "") + "</p><hr><h3>邮件正文</h3><div style=\"white-space:pre-wrap;line-height:1.8\">" + escapeHtml(safe.content) + "</div></main></body>");
 });
-app.use(express.static(path.join(__dirname, "public")));
+app.use(require("./static-assets").createStatic(path.join(__dirname, "public"))); // gzip + ETag (item 34)
 
 const DATA_FILE = path.join(DATA_DIR, "data.json");
 const storage = new Storage(DATA_DIR);
@@ -2512,7 +2524,7 @@ function mergeFetchedMails(acc, dataStore, fetched, bootstrap) {
         (msgidKey && (existingMessageIds.has(msgidKey) || clearedSet.has(require('./mail-trash').digest(msgidKey)))) ||
         clearedSet.has(identity.sourceId) || clearedSet.has(identity.sourceKey) || clearedSet.has(fingerprint) || clearedSet.has(require('./mail-trash').digest(fingerprint))) continue;
     dataStore.mails.unshift(mail);
-    if (!bootstrap) newMails.push(mail);
+    if (!bootstrap && mail.folder!=="junk") newMails.push(mail); // junk-folder mail never notifies
     existingSourceKeys.add(identity.sourceKey);
     existingFps.add(fingerprint);
     if (msgidKey) existingMessageIds.add(msgidKey);

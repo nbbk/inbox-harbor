@@ -62,6 +62,7 @@
     const banner=document.getElementById("ih-network");
     if(banner)banner.hidden=true;
     if(failedList?.manual&&mailState.interval&&mayRefresh(true))void failedList();
+    void flushWriteQueue();
     scheduleRefresh(1000);
   });
   if(window.isSecureContext&&"serviceWorker" in navigator){
@@ -205,8 +206,62 @@
     catalog = {}; config = { includeFullBody:false, shareLinkDays:30, channels:[] };
   }
   const esc = (value) => String(value || "");
+
+  // Items 26/27/31: language-aware dates, unified toast feedback (dangerous
+  // confirmations keep a dialog via confirmAction), and the offline write
+  // queue. `english` is declared later, so read the stored language here.
+  const isEnglish=()=>{try{return localStorage.getItem("inboxharbor.language")==="en";}catch{return false;}};
+  const fmtDateTime=value=>{const d=new Date(value);return Number.isNaN(d.getTime())?"":d.toLocaleString(isEnglish()?"en":"zh-CN");};
+  const fmtDate=value=>{const d=new Date(value);return Number.isNaN(d.getTime())?"":d.toLocaleDateString(isEnglish()?"en":"zh-CN");};
+  const fmtTime=value=>{const d=new Date(value);return Number.isNaN(d.getTime())?"":d.toLocaleTimeString(isEnglish()?"en":"zh-CN");};
+  function toast(message,kind="info"){
+    let box=document.getElementById("ih-toasts");
+    if(!box){box=element("div","ih-toasts");box.id="ih-toasts";box.setAttribute("aria-live","polite");document.body.append(box);}
+    const item=element("div","ih-toast ih-toast-"+kind,String(message||""));
+    item.setAttribute("role",kind==="error"?"alert":"status");
+    const close=element("button","ih-toast-close","×");close.type="button";
+    close.setAttribute("aria-label",isEnglish()?"Dismiss":"关闭提示");
+    close.onclick=()=>item.remove();
+    item.append(close);box.append(item);
+    while(box.children.length>4)box.firstChild.remove();
+    setTimeout(()=>item.remove(),kind==="error"?8000:4500);
+  }
+  const toastError=error=>toast(error?.message||String(error||""),"error");
+  // Single entry for consequential confirmations; keeps a modal dialog.
+  const confirmAction=message=>window.confirm(message);
+  // Error/status text also goes through toast so feedback is consistent;
+  // inline status nodes remain for progress/success context in dialogs.
+  function statusError(status,error){
+    const message=error?.message||String(error||"");
+    if(status)status.textContent=message;
+    toast(message,"error");
+  }
+  const writeQueue=()=>{
+    if(!currentUser||!window.IH_WRITE_QUEUE)return null;
+    try{return window.IH_WRITE_QUEUE.createQueue(localStorage,"inboxharbor.write-queue."+currentUser.id);}catch{return null;}
+  };
+  let flushingQueue=false;
+  async function flushWriteQueue(){
+    const queue=writeQueue();
+    if(!queue||flushingQueue||navigator.onLine===false)return;
+    if(!queue.list().length)return;
+    flushingQueue=true;
+    try{
+      const result=await window.IH_WRITE_QUEUE.flush(queue,async entry=>{
+        const r=await fetch(entry.url,{method:entry.method,credentials:"same-origin",
+          headers:{"Content-Type":"application/json",...(currentUser?{"X-InboxHarbor-User":currentUser.id}:{})},
+          body:entry.body||undefined});
+        if(r.status===401)throw new Error("unauthorized");
+        return {status:r.status};
+      });
+      if(result.done)toast(isEnglish()?result.done+" queued change(s) applied.":"已自动重试并完成 "+result.done+" 项暂存操作。","success");
+      if(result.dropped)toast(isEnglish()?result.dropped+" queued change(s) were rejected; please check the current state.":"有 "+result.dropped+" 项暂存操作被拒绝，请核对当前状态。","error");
+      if(result.done&&document.querySelector("#ih-overview.active"))void loadMailPage(mailState.page||1,"auto").catch(()=>{});
+    }catch{}finally{flushingQueue=false;}
+  }
   function request(url, opts = {}) {
     const epoch = sessionEpoch;
+    const method=(opts.method||"GET").toUpperCase();
     return fetch(url, {
       ...opts,
       headers: {
@@ -217,18 +272,40 @@
       credentials: "same-origin",
     }).then(async (r) => {
       const text = await r.text();
-      if (epoch !== sessionEpoch) throw new Error("会话已切换，请使用当前页面。");
+      if (epoch !== sessionEpoch) throw new Error(isEnglish()?"The session changed. Please use the current page.":"会话已切换，请使用当前页面。");
       let body = {};
       try {
         body = text ? JSON.parse(text) : {};
       } catch {
-        body = { message: `服务返回异常（HTTP ${r.status}）` };
+        body = { message: isEnglish()?"Unexpected server response (HTTP "+r.status+")":`服务返回异常（HTTP ${r.status}）` };
       }
       if (!r.ok) {
         if (r.status === 401 && (body.sessionChanged||!url.startsWith("/api/auth/"))) lock(!body.sessionChanged);
-        throw Object.assign(new Error([body.message || body.error?.label || "请求失败", body.error?.hint].filter(Boolean).join("：")),{responseCode:body.code,publishedId:body.publishedId});
+        // Item 26: render the stable error code in the UI language; never
+        // show a raw Chinese server message in English mode.
+        const code=body.code||window.IH_ERRORS?.classify(r.status,body.message);
+        const message=window.IH_ERRORS?window.IH_ERRORS.text(code,isEnglish(),body.message):(body.message||"Request failed");
+        const hint=body.error?.hint&&!(isEnglish()&&window.IH_ERRORS?.hasCjk(body.error.hint))?body.error.hint:"";
+        throw Object.assign(new Error([message,hint].filter(Boolean).join(isEnglish()?": ":"：")),{responseCode:code,publishedId:body.publishedId,status:r.status});
       }
+      if(isEnglish()&&body.message&&window.IH_ERRORS?.hasCjk(body.message))
+        body={...body,message:window.IH_ERRORS.text(body.code||window.IH_ERRORS.classify(200,body.message),true)};
       return body;
+    }).catch(error=>{
+      // Item 31: network-level failure of an idempotent write is queued
+      // for automatic retry on reconnect (see write-queue.js contract).
+      const networkFailure=error instanceof TypeError||navigator.onLine===false;
+      if(networkFailure&&epoch===sessionEpoch&&window.IH_WRITE_QUEUE?.queueable(method,url,opts.body)){
+        const queue=writeQueue();
+        if(queue&&queue.enqueue(method,url,opts.body)){
+          const queued=new Error(window.IH_ERRORS?window.IH_ERRORS.text("QUEUED_OFFLINE",isEnglish()):"Queued offline");
+          queued.queued=true;
+          throw queued;
+        }
+      }
+      if(error instanceof TypeError)
+        throw Object.assign(new Error(window.IH_ERRORS?window.IH_ERRORS.text("NETWORK",isEnglish()):error.message),{cause:error});
+      throw error;
     });
   }
   window.addEventListener("storage",event=>{
@@ -391,7 +468,7 @@
         const dirty=differences(values).length>0;
         const discard=dirty&&action!=="save"?uiText("将放弃未保存的修改。\n","Unsaved changes will be discarded.\n"):"";
         if(action==="read"){
-          if(discard&&!confirm(discard+uiText("重新读取开关？","Reload features?")))return;
+          if(discard&&!confirmAction(discard+uiText("重新读取开关？","Reload features?")))return;
         }else{
           const target=action==="undo"?saved.previous:action==="reset"?saved.defaults:values;
           const list=target?differences(target).map(([zh,en])=>uiText(zh,en)).join("\n"):uiText("旧版服务未提供变更明细","Change details unavailable on this server");
@@ -401,7 +478,7 @@
           if(target&&target.notifications&&target.automation&&(!saved.values.automation||!saved.values.notifications))warning+=uiText("\n已有通知重试将恢复。","\nPending notification retries will resume.");
           if(target&&!saved.values.sharing&&target.sharing)warning+=uiText("\n有效的旧分享链接将重新开放。","\nValid existing share links will work again.");
           if(!target)warning+=uiText("\n可能停止待发预约或重新开放旧分享链接。","\nPending deliveries may stop or existing links may reopen.");
-          if(!confirm(discard+heading+"\n"+list+warning))return;
+          if(!confirmAction(discard+heading+"\n"+list+warning))return;
         }
       }
       fields.disabled=true;buttons.forEach(b=>b.disabled=true);
@@ -413,10 +490,10 @@
         mailLabel(summary,(revision?"来源 · 站点已保存配置":"来源 · 系统默认")+" · "+count+" 项与默认值不同 · 保存立即生效，无需重启",
           (revision?"Source · Saved site settings":"Source · System defaults")+" · "+count+" different from defaults · Applies immediately without restart");
         for(const [key] of options)fields.elements[key].checked=data.values[key];
-        status.textContent=(action==="read"?"已读取":"已保存")+" · 版本 "+revision+(data.updatedAt?" · "+new Date(data.updatedAt).toLocaleString():" · 系统默认");
-        mailLabel(status,status.textContent,(action==="read"?"Loaded":"Saved")+" · Revision "+revision+(data.updatedAt?" · "+new Date(data.updatedAt).toLocaleString():" · System defaults"));
+        status.textContent=(action==="read"?"已读取":"已保存")+" · 版本 "+revision+(data.updatedAt?" · "+fmtDateTime(data.updatedAt):" · 系统默认");
+        mailLabel(status,status.textContent,(action==="read"?"Loaded":"Saved")+" · Revision "+revision+(data.updatedAt?" · "+fmtDateTime(data.updatedAt):" · System defaults"));
         applyFeatures();
-      }catch(error){mailLabel(status,error.message,error.message);}
+      }catch(error){statusError(status,error);}
       finally{fields.disabled=revision===undefined;buttons.forEach((b,i)=>b.disabled=i!==3&&revision===undefined||i===2&&!canUndo);preview();}
     }
     ["save","reset","undo","read"].forEach((name,i)=>buttons[i].onclick=()=>run(name));
@@ -452,13 +529,13 @@
         address.value=data.url||"";user.value=data.username||"";automatic.checked=!!data.automatic;
         if(method!=="GET")box.parentElement?.querySelector("#ih-backups")?.dispatchEvent(new Event("schedule-stale"));
         mailLabel(status,!data.configured?"未配置异地备份":data.last?
-          (data.last.ok?"最近上传校验通过":"最近上传或校验失败")+" · "+new Date(data.last.at).toLocaleString()+" · "+data.last.id:
+          (data.last.ok?"最近上传校验通过":"最近上传或校验失败")+" · "+fmtDateTime(data.last.at)+" · "+data.last.id:
           "配置已保存，尚未验证。请在备份列表选择一份上传。",
           !data.configured?"Off-site backups not configured":data.last?
-            (data.last.ok?"Last upload verified":"Last upload or verification failed")+" · "+new Date(data.last.at).toLocaleString()+" · "+data.last.id:
+            (data.last.ok?"Last upload verified":"Last upload or verification failed")+" · "+fmtDateTime(data.last.at)+" · "+data.last.id:
             "Configuration saved but unverified. Select a backup to upload from the list.");
         status.style.overflowWrap="anywhere";
-      }catch(error){mailLabel(status,error.message,error.message);}
+      }catch(error){statusError(status,error);}
       finally{box.querySelectorAll("button,input").forEach(x=>x.disabled=false);}
     }
     // Batch C: remote backup list/download/staged-restore and master-key rotation.
@@ -479,7 +556,7 @@
         const cancel=element("button","ih-button ih-button-quiet",uiText("取消暂存恢复","Cancel staged restore"));
         cancel.type="button";
         cancel.onclick=async()=>{
-          if(!confirm(uiText("取消已暂存的恢复？当前数据库保持不变。","Cancel the staged restore? The current database stays unchanged.")))return;
+          if(!confirmAction(uiText("取消已暂存的恢复？当前数据库保持不变。","Cancel the staged restore? The current database stays unchanged.")))return;
           await request("/api/v1/system/backups/restore/pending",{method:"DELETE"});
           showPending();
         };
@@ -503,7 +580,7 @@
             }catch(error){mailLabel(status,error.message,error.message);}finally{dl.disabled=false;}};
           const rs=element("button","ih-button ih-button-quiet",uiText("恢复此备份","Restore this backup"));rs.type="button";
           rs.onclick=async()=>{
-            if(!confirm(uiText("恢复会在重启服务时替换当前数据库（恢复前会自动生成一份当前备份）。会话、邀请、分享链接与 WebDAV 配置会被清除。继续？",
+            if(!confirmAction(uiText("恢复会在重启服务时替换当前数据库（恢复前会自动生成一份当前备份）。会话、邀请、分享链接与 WebDAV 配置会被清除。继续？",
               "Restoring replaces the current database on restart (a backup of the current state is taken first). Sessions, invitations, share links and WebDAV settings are cleared. Continue?")))return;
             const currentPassword=prompt(uiText("请输入当前 Owner 密码确认恢复","Enter the current Owner password to confirm the restore"));
             if(!currentPassword)return;
@@ -528,7 +605,7 @@
       }catch{}
     }
     rotateBtn.onclick=async()=>{
-      if(!confirm(uiText("轮换会先生成一份当前备份，再把数据库内全部加密数据改用新主密钥。已有备份仍需旧主密钥解密，请先单独保管旧密钥。继续？",
+      if(!confirmAction(uiText("轮换会先生成一份当前备份，再把数据库内全部加密数据改用新主密钥。已有备份仍需旧主密钥解密，请先单独保管旧密钥。继续？",
         "Rotation first takes a backup, then re-encrypts all stored secrets under a new master key. Existing backups still need the old key; store it separately first. Continue?")))return;
       const currentPassword=prompt(uiText("请输入当前 Owner 密码确认轮换","Enter the current Owner password to confirm rotation"));
       if(!currentPassword)return;
@@ -542,7 +619,7 @@
     };
     showPending();showKey();
     save.onclick=()=>run("PUT");refresh.onclick=()=>run("GET");
-    remove.onclick=()=>{if(confirm(uiText("移除本站 WebDAV 配置？远端已有文件会保留。","Remove WebDAV settings from this site? Existing remote files will be kept.")))run("DELETE");};
+    remove.onclick=()=>{if(confirmAction(uiText("移除本站 WebDAV 配置？远端已有文件会保留。","Remove WebDAV settings from this site? Existing remote files will be kept.")))run("DELETE");};
     run("GET");
     return box;
   }
@@ -585,7 +662,7 @@
       timing.replaceChildren();
       if(!s)return;
       const line=(zh,en)=>timing.append(mailLabel(element("p",""),zh,en));
-      const date=at=>new Date(at).toLocaleString();
+      const date=at=>fmtDateTime(at);
       line(s.lastAt?"最近自动备份 · "+date(s.lastAt):"暂无本地自动备份",
            s.lastAt?"Latest automatic backup · "+date(s.lastAt):"No local automatic backups");
       if(s.nextAt===null)line("已保存计划 · 自动备份关闭","Saved schedule · Automatic backups off");
@@ -605,13 +682,13 @@
       history.hidden=!rows.length;
       history.replaceChildren(element("summary","","近期备份失败记录（"+rows.length+"）"));
       mailLabel(history.firstChild,history.firstChild.textContent,"Recent backup failures ("+rows.length+")");
-      for(const row of rows)history.append(element("p","ih-muted",new Date(row.at).toLocaleString()+" · "+row.kind+" · "+row.message));
+      for(const row of rows)history.append(element("p","ih-muted",fmtDateTime(row.at)+" · "+row.kind+" · "+row.message));
     }
     function showPreview(data){
       const {current,summary,restored}=data;
-      report.replaceChildren(element("h3","","恢复预览 · "+new Date(Number(data.id.split("-")[1])).toLocaleString()),
+      report.replaceChildren(element("h3","","恢复预览 · "+fmtDateTime(Number(data.id.split("-")[1]))),
         element("p","","已在临时副本演练，当前实例未切换。以下为记录数量，相同数量也可能包含不同数据。"));
-      mailLabel(report.firstChild,report.firstChild.textContent,"Restore preview · "+new Date(Number(data.id.split("-")[1])).toLocaleString());
+      mailLabel(report.firstChild,report.firstChild.textContent,"Restore preview · "+fmtDateTime(Number(data.id.split("-")[1])));
       mailLabel(report.lastChild,report.lastChild.textContent,"Rehearsed on a temporary copy. The live instance is unchanged. Equal counts may represent different data.");
       if(!restored.owners||current.schemaVersion!==summary.schemaVersion)
         report.append(mailLabel(element("strong",""),"请勿直接切换：快照缺少启用的 Owner 或数据库版本不一致。","Do not switch. The snapshot has no enabled owner or its database schema differs."));
@@ -679,7 +756,7 @@
       meta=data.policy;currentPlan=data.settings;
       interval.value=String(currentPlan.intervalHours);keep.value=currentPlan.keep;
       dirty=false;draft.hidden=true;conflict=false;
-      const when=meta?.updatedAt?" · "+new Date(meta.updatedAt).toLocaleString():"";
+      const when=meta?.updatedAt?" · "+fmtDateTime(meta.updatedAt):"";
       mailLabel(origin,(meta?.source==="default"?"系统默认":"站点已保存计划")+" · 版本 "+(meta?.revision??0)+when+"。默认关闭，保留 7 份。无需重启，下次调度检查生效。",
         (meta?.source==="default"?"System defaults":"Saved site schedule")+" · Revision "+(meta?.revision??0)+when+". Defaults to off, keeping 7 copies. Applies on the next scheduler check without restart.");
     }
@@ -700,9 +777,9 @@
           link.href=url+"/"+encodeURIComponent(item.id)+"/download";
           const preview=element("button","ih-button ih-button-quiet","恢复预览");preview.type="button";preview.onclick=()=>run("preview",item.id);
           const upload=element("button","ih-button ih-button-quiet","上传到 WebDAV");upload.type="button";
-          upload.onclick=()=>{if(confirm(uiText("将这份加密备份上传到已保存的 WebDAV 目录？","Upload this encrypted backup to the saved WebDAV directory?")))run("upload",item.id);};
-          row.append(element("span","",(item.id.startsWith("auto-")?"自动":"手动")+" · "+new Date(item.created).toLocaleString()+" · "+Math.ceil(item.bytes/1024)+" KiB"),check,preview,link,upload);
-          mailLabel(row.firstChild,row.firstChild.textContent,(item.id.startsWith("auto-")?"Automatic":"Manual")+" · "+new Date(item.created).toLocaleString()+" · "+Math.ceil(item.bytes/1024)+" KiB");
+          upload.onclick=()=>{if(confirmAction(uiText("将这份加密备份上传到已保存的 WebDAV 目录？","Upload this encrypted backup to the saved WebDAV directory?")))run("upload",item.id);};
+          row.append(element("span","",(item.id.startsWith("auto-")?"自动":"手动")+" · "+fmtDateTime(item.created)+" · "+Math.ceil(item.bytes/1024)+" KiB"),check,preview,link,upload);
+          mailLabel(row.firstChild,row.firstChild.textContent,(item.id.startsWith("auto-")?"Automatic":"Manual")+" · "+fmtDateTime(item.created)+" · "+Math.ceil(item.bytes/1024)+" KiB");
           mailLabel(check,check.textContent,"Verify");
           mailLabel(preview,preview.textContent,"Restore preview");
           mailLabel(link,link.textContent,"Download encrypted file");
@@ -711,14 +788,14 @@
         }
     }
     async function run(action,id){
-      if(action==="reload"&&dirty&&!confirm(uiText("放弃未保存修改，读取最新备份计划？","Discard unsaved edits and reload the backup schedule?")))return;
+      if(action==="reload"&&dirty&&!confirmAction(uiText("放弃未保存修改，读取最新备份计划？","Discard unsaved edits and reload the backup schedule?")))return;
       if(["reset","undo","save"].includes(action)){
         const target=action==="reset"?meta.defaults:action==="undo"?meta.previous:{intervalHours:Number(interval.value),keep:Number(keep.value)};
         if(!target)return;
         if(action==="save"&&!keep.checkValidity()){keep.reportValidity();return;}
         if(action!=="save"||target.keep<currentPlan.keep||(!target.intervalHours&&currentPlan.intervalHours)){
           const zh=target.intervalHours?"每 "+target.intervalHours+" 小时":"关闭自动备份";
-          if(!confirm(uiText((dirty&&action!=="save"?"将放弃未保存修改。":"")+"应用计划 · "+zh+"，保留 "+target.keep+" 份？撤销计划无法找回已轮换删除的文件。",
+          if(!confirmAction(uiText((dirty&&action!=="save"?"将放弃未保存修改。":"")+"应用计划 · "+zh+"，保留 "+target.keep+" 份？撤销计划无法找回已轮换删除的文件。",
             (dirty&&action!=="save"?"Unsaved edits will be discarded. ":"")+"Apply schedule · "+frequency[target.intervalHours]+", keep "+target.keep+"? Undo cannot restore files already removed by rotation.")))return;
         }
       }
@@ -764,7 +841,7 @@
         renderBackupItems(data);
         mailLabel(status,message||(data.busy?"任务执行中，请稍后刷新":data.items.length?"共 "+data.items.length+" 份备份":"还没有备份"),messageEn||(data.busy?"Task running. Refresh later.":data.items.length?"Backups: "+data.items.length:"No backups yet"));
       }catch(error){
-        mailLabel(status,error.message,error.message);
+        statusError(status,error);
         if(error.responseCode==="SCHEDULE_CHANGED"){warnConflict();mailLabel(status,"保存未完成，计划版本已变化。","Not saved. Schedule revision changed.");}
         if(["verify","preview","create","upload"].includes(action)){
           const published=action==="create"&&typeof error.publishedId==="string";
@@ -820,7 +897,7 @@
         if(!box.isConnected)return;
         const {runtime,disk,data,sync,generatedAt,warnings}=result.report;
         const d=data.deliveries;
-        mailLabel(status,"采样时间 "+new Date(generatedAt).toLocaleString()+" · v"+result.report.version+" · 数据库结构版本 "+data.schema,"Sampled "+new Date(generatedAt).toLocaleString()+" · v"+result.report.version+" · Schema "+data.schema);
+        mailLabel(status,"采样时间 "+fmtDateTime(generatedAt)+" · v"+result.report.version+" · 数据库结构版本 "+data.schema,"Sampled "+fmtDateTime(generatedAt)+" · v"+result.report.version+" · Schema "+data.schema);
         for(const key of warnings)output.append(mailLabel(element("p",""),messages[key]||key,messagesEn[key]||key));
         const grid=element("div","");
         grid.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:12px";
@@ -898,11 +975,11 @@
     function paint(data){
       state=data;enabled.checked=data.enabled;days.value=data.days;
       q('[data-task=undo]').disabled=!data.previous;
-      const last=data.last?" · 最近记录 "+new Date(data.last.at).toLocaleString()+"，该批清除 "+data.last.removed+" 封":"";
-      q('[data-current]').textContent=(data.enabled?"当前保留 "+data.days+" 天，最早开始时间 "+new Date(data.startAt).toLocaleString():"当前无限期保留")+last;
-      const lastEn=data.last?" · Last run "+new Date(data.last.at).toLocaleString()+" · Removed: "+data.last.removed:"";
+      const last=data.last?" · 最近记录 "+fmtDateTime(data.last.at)+"，该批清除 "+data.last.removed+" 封":"";
+      q('[data-current]').textContent=(data.enabled?"当前保留 "+data.days+" 天，最早开始时间 "+fmtDateTime(data.startAt):"当前无限期保留")+last;
+      const lastEn=data.last?" · Last run "+fmtDateTime(data.last.at)+" · Removed: "+data.last.removed:"";
       const current=q("[data-current]");
-      mailLabel(current,current.textContent,(data.enabled?"Current retention: "+data.days+" days. Earliest start: "+new Date(data.startAt).toLocaleString():"Currently kept indefinitely")+lastEn);
+      mailLabel(current,current.textContent,(data.enabled?"Current retention: "+data.days+" days. Earliest start: "+fmtDateTime(data.startAt):"Currently kept indefinitely")+lastEn);
     }
     async function run(task){
       if(busy)return;
@@ -922,7 +999,7 @@
           const password=await confirmPassword(uiText("确认自动清理回收站","Confirm automatic trash cleanup"),uiText(impact+"启用 24 小时后，所有用户满 "+sample.days+" 天的回收站邮件将分批永久清除，之后新到期的邮件也将清除。无法撤回。",impactEn+"Starting after 24 hours, messages in all users’ trash for at least "+sample.days+" days will be permanently deleted in batches. Future expired items will also be deleted. This cannot be undone."),uiText("确认启用","Confirm activation"));
           if(!password||epoch!==sessionEpoch||!panel.isConnected)return;
           Object.assign(input,{currentPassword:password,confirm:true,ticket:sample.ticket});
-        }else if(task!=="save"&&!confirm(uiText("确认恢复为不自动清理？已清除的邮件无法撤回。","Restore indefinite retention? Deleted messages cannot be recovered.")))return;
+        }else if(task!=="save"&&!confirmAction(uiText("确认恢复为不自动清理？已清除的邮件无法撤回。","Restore indefinite retention? Deleted messages cannot be recovered.")))return;
         paint(await request(url,{method:"PUT",body:JSON.stringify(input)}));
         mailLabel(status,"已保存。撤销仅恢复设置，无法找回已清除的数据。","Saved. Undo restores settings only. Deleted data cannot be recovered.");
       }catch(e){mailLabel(status,e.message,e.message);}
@@ -975,7 +1052,7 @@
     const url="/api/v1/system/sync";
     function update(data,full){
       const m=data.metrics,last=m.last;
-      const time=x=>new Date(x).toLocaleString();
+      const time=x=>fmtDateTime(x);
       const problems={scan:"扫描失败",notify:"通知处理失败",retry:"通知重试异常"};
       q("[data-report]").textContent=(data.values.enabled?"自动收信已开启":"自动收信已暂停")+" · 当前并发 "+m.active+" · "+(m.checkedAt?"最近检查 "+time(m.checkedAt):"等待首次检查")+
         (last?"。上次有任务或异常的轮次 "+time(last.startedAt)+"，共 "+last.total+" 个，完成 "+last.finished+" 个，失败或状态变化 "+last.failed+" 个，耗时 "+last.durationMs+" 毫秒。"+last.issues.map(i=>problems[i]).join("、"):"。本次启动后暂无任务记录。");
@@ -1005,14 +1082,14 @@
     async function run(action){
       if(busy)return;
       const write=["save","reset","undo"].includes(action);
-      if(write&&action!=="save"&&!confirm(uiText("确认"+(action==="undo"?"撤销上次修改":"恢复默认设置")+"？将影响全站后台收信。",(action==="undo"?"Undo the last change?":"Restore default settings?")+" This affects automatic fetching site-wide.")))return;
+      if(write&&action!=="save"&&!confirmAction(uiText("确认"+(action==="undo"?"撤销上次修改":"恢复默认设置")+"？将影响全站后台收信。",(action==="undo"?"Undo the last change?":"Restore default settings?")+" This affects automatic fetching site-wide.")))return;
       const values={enabled:fields.enabled.checked,concurrency:fields.concurrency.valueAsNumber,minSeconds:fields.minSeconds.valueAsNumber,maxRetrySeconds:fields.maxRetrySeconds.valueAsNumber};
       busy=true;fieldset.disabled=true;
       try{
         const data=await request(url,write?{method:"PUT",body:JSON.stringify({action,revision,values,imapIdleEnabled:fields.imapIdleEnabled.checked,idleMaxSeconds:fields.idleMaxSeconds.valueAsNumber})}:{});
         mailLabel(status,write?"已保存，无需重启。":"",write?"Saved. No restart required.":"");
         update(data,action!=="refresh"||revision===undefined);
-      }catch(error){mailLabel(status,error.message,error.message);}
+      }catch(error){statusError(status,error);}
       finally{busy=false;fieldset.disabled=revision===undefined;}
     }
     form.onsubmit=e=>{e.preventDefault();run("save");};
@@ -1050,9 +1127,9 @@
         mailLabel(current,"运行版本 v" + data.version + " · " + (data.revision ? data.revision.slice(0,12) : "未记录构建提交"),"Running v"+data.version+" · "+(data.revision?data.revision.slice(0,12):"No build commit recorded"));
         if (check) {
           const labels = {current:"与主分支一致",available:"与主分支不同，请核对变更后再升级",unknown:"无法比较，请使用新版部署脚本重新构建",unavailable:"无法获取版本，请检查服务器网络或稍后重试"};
-          result.textContent = (data.latest ? "main " + data.latest.slice(0,12) + " · " : "") + labels[data.status] + " · " + new Date(data.checkedAt).toLocaleString();
+          result.textContent = (data.latest ? "main " + data.latest.slice(0,12) + " · " : "") + labels[data.status] + " · " + fmtDateTime(data.checkedAt);
           const states={current:"Matches main",available:"Differs from main. Review changes before upgrading.",unknown:"Cannot compare. Rebuild with the latest deployment script.",unavailable:"Cannot retrieve version. Check server connectivity or try later."};
-          mailLabel(result,result.textContent,(data.latest?"main "+data.latest.slice(0,12)+" · ":"")+(states[data.status]||"Unknown")+" · "+new Date(data.checkedAt).toLocaleString());
+          mailLabel(result,result.textContent,(data.latest?"main "+data.latest.slice(0,12)+" · ":"")+(states[data.status]||"Unknown")+" · "+fmtDateTime(data.checkedAt));
         }
       } catch {
         if (!check) mailLabel(current,"运行版本未知","Running version unknown");
@@ -1117,7 +1194,7 @@
       if(phase==="failed"&&Object.hasOwn(advice,data.failure))tip=advice[data.failure];
       if(phase==="emergency")tip=["停止重复升级，保留原卷、备份和回滚镜像。","Stop retrying. Preserve the original volume, backup and rollback image."];
       if(offline)tip=retry?["状态未确认，"+delay+" 秒后重新查询。","Status unconfirmed. Retrying in "+delay+" seconds."]:["状态未确认，请稍后手动刷新升级状态。","Status unconfirmed. Refresh upgrade status manually later."];
-      const time=data.at?" · "+new Date(data.at).toLocaleString():"";
+      const time=data.at?" · "+fmtDateTime(data.at):"";
       mailLabel(progress,[phases[phase]||"状态未知",tip[0]].filter(Boolean).join(" · ")+time,
         [phasesEn[phase]||"Unknown status",tip[1]].filter(Boolean).join(" · ")+time);
       controls();
@@ -1126,7 +1203,7 @@
     refresh.onclick=()=>{misses=0;readUpgrade();};
     install.onclick=async()=>{
       if(!password.value||!target||!ready||submitting)return;
-      if(!confirm(uiText("将创建加密备份并切换至 "+target.tag+"。服务会短暂中断，失败时仅回退镜像。已单独保管主密钥？","Create an encrypted backup and switch to "+target.tag+"? Expect a brief interruption. Failure rolls back only the image. Have you stored the master key separately?")))return;
+      if(!confirmAction(uiText("将创建加密备份并切换至 "+target.tag+"。服务会短暂中断，失败时仅回退镜像。已单独保管主密钥？","Create an encrypted backup and switch to "+target.tag+"? Expect a brief interruption. Failure rolls back only the image. Have you stored the master key separately?")))return;
       const body=JSON.stringify({digest:target.digest,password:password.value});
       clearTimeout(poll);++statusSequence;misses=0;refresh.disabled=true;
       password.value="";submitting=true;controls();
@@ -1171,7 +1248,7 @@
           mailLabel(link,link.textContent,"Release details ↗");
           link.href=releases.href+"/tag/"+encodeURIComponent(data.tag);
           link.target="_blank";link.rel="noopener noreferrer";
-          release.append(element("p","ih-muted",[data.publishedAt?new Date(data.publishedAt).toLocaleDateString():"",data.sha?.slice(0,12)].filter(Boolean).join(" · ")),link);
+          release.append(element("p","ih-muted",[data.publishedAt?fmtDate(data.publishedAt):"",data.sha?.slice(0,12)].filter(Boolean).join(" · ")),link);
           const notes=element("p","",data.notes||"暂无更新说明");
           if(!data.notes)mailLabel(notes,"暂无更新说明","No release notes");
           notes.style.whiteSpace="pre-wrap";release.append(notes);
@@ -1189,18 +1266,18 @@
         if(data.queryOnly)warnings.push("数据库连接处于只读查询模式");
         if(sufficient!==true)warnings.push(sufficient===false?"数据卷空间不足":"无法确认数据卷空间");
         if(!data.lastCheck)warnings.push("未找到成功备份或校验记录");
-        report.replaceChildren(element("h3","","本机预检 · "+new Date(data.checkedAt).toLocaleString()),
+        report.replaceChildren(element("h3","","本机预检 · "+fmtDateTime(data.checkedAt)),
           element("p","",warnings.length?"请先处理："+warnings.join("；"):"当前环境基础检查通过"),
           element("p","","Node.js "+data.node+" · 数据库结构版本 "+data.schema),
           element("p","","数据卷可用空间 "+size(free)+" · 备份预计至少需要 "+size(required)),
-          element("p","","最近备份或校验记录："+(data.lastCheck?new Date(data.lastCheck).toLocaleString():"无")),
+          element("p","","最近备份或校验记录："+(data.lastCheck?fmtDateTime(data.lastCheck):"无")),
           element("p","ih-muted","历史记录不能保证文件仍可恢复。请先生成并校验新备份，另存主密钥。此处未检查镜像磁盘、目标签名和迁移兼容性。"));
         const warningText={"当前服务需要 Node.js 24 或更新版本":"Node.js 24 or newer required","数据库连接处于只读查询模式":"Database connection is query-only","数据卷空间不足":"Insufficient data volume space","无法确认数据卷空间":"Data volume capacity unknown","未找到成功备份或校验记录":"No successful backup or verification recorded"};
-        const lines=["Local preflight · "+new Date(data.checkedAt).toLocaleString(),
+        const lines=["Local preflight · "+fmtDateTime(data.checkedAt),
           warnings.length?"Resolve first: "+warnings.map(w=>warningText[w]||w).join(", "):"Basic environment checks passed",
           "Node.js "+data.node+" · Schema "+data.schema,
           "Data volume free: "+(free==null?"Unknown":size(free))+" · Estimated backup minimum: "+(required==null?"Unknown":size(required)),
-          "Last backup or verification: "+(data.lastCheck?new Date(data.lastCheck).toLocaleString():"None"),
+          "Last backup or verification: "+(data.lastCheck?fmtDateTime(data.lastCheck):"None"),
           "Past checks cannot guarantee recovery. Create and verify a fresh backup and store the master key separately. Image disk space, target signature and migration compatibility were not checked here."];
         lines.forEach((en,i)=>mailLabel(report.children[i],report.children[i].textContent,en));
         const go=element("button","ih-button ih-button-quiet","前往加密备份");
@@ -1244,9 +1321,9 @@
     async function sync(action){
       if(busy||(!state&&action!=='read'))return;
       const read=action==='read';
-      if(read&&state&&!confirm(uiText('重新读取会替换当前草稿，继续？','Reload and discard current edits?')))return;
+      if(read&&state&&!confirmAction(uiText('重新读取会替换当前草稿，继续？','Reload and discard current edits?')))return;
       const target=action==='undo'?state.previous:action==='reset'?state.defaults:null;
-      if(target&&!confirm(uiText('以下信息将立即公开并替换当前草稿，继续？','Publish these details and replace current edits?')+'\n'+(target.operatorName||uiText('本站运营者（Owner）','Site owner'))+'\n'+target.contactEmail))return;
+      if(target&&!confirmAction(uiText('以下信息将立即公开并替换当前草稿，继续？','Publish these details and replace current edits?')+'\n'+(target.operatorName||uiText('本站运营者（Owner）','Site owner'))+'\n'+target.contactEmail))return;
       busy=true;
       for(const el of [ownerInput,emailInput,save,reset,undo,reload])el.disabled=true;
       mailLabel(status,'处理中…','Working…');
@@ -1258,13 +1335,13 @@
         const {operatorName,contactEmail,updatedAt}=out;
         branding.legal={operatorName,contactEmail,updatedAt};
         ownerInput.value=operatorName;emailInput.value=contactEmail;
-        const time=updatedAt?' · '+new Date(updatedAt).toLocaleString():'';
+        const time=updatedAt?' · '+fmtDateTime(updatedAt):'';
         mailLabel(info,(updatedAt?'后台设置':'系统默认')+' · 默认联系邮箱 '+out.defaults.contactEmail+' · 立即生效'+time,
           (updatedAt?'Configured':'Default')+' · Default email '+out.defaults.contactEmail+' · Applies immediately'+time);
         mailLabel(status,read?'':'已保存，公开页面已同步更新。',read?'':'Saved. Public pages updated.');
       }catch(error){
         if(error.responseCode==='LEGAL_CONFLICT')mailLabel(status,'运营信息已变化，草稿已保留。请核对后重新读取。','Information changed. Draft retained. Review before reloading.');
-        else mailLabel(status,error.message,error.message);
+        else statusError(status,error);
       }finally{
         busy=false;reload.disabled=false;
         ownerInput.disabled=emailInput.disabled=save.disabled=reset.disabled=!state;
@@ -1336,7 +1413,7 @@
           input.after(otp);otp.required=true;otp.focus();button.disabled=false;return;
         }
         currentUser = result.user; try { localStorage.setItem("inboxharbor.active-user", currentUser.id); } catch {} restorePreferences(); render();
-      } catch (error) { alert(error.message); if(otp.isConnected){otp.value="";otp.focus();} button.disabled = false; }
+      } catch (error) { toastError(error); if(otp.isConnected){otp.value="";otp.focus();} button.disabled = false; }
     };
     const actions = element("div", "ih-auth-actions");
     const action = (label, handler) => {
@@ -1442,9 +1519,9 @@
     root.append(box); box.showModal(); copy.focus();
   }
   function renderBootstrap(){renderAuthForm("初始化收件港","用启动终端显示的本机管理口令，创建唯一 Owner。",async values=>{const created=await request("/api/auth/bootstrap",{method:"POST",headers:{Authorization:`Bearer ${values.recovery}`},body:JSON.stringify({email:values.email,password:values.password})});displayRecoveryCodes(created.user.recoveryCodes);const result=await request("/api/auth/login",{method:"POST",body:JSON.stringify({email:values.email,password:values.password})});currentUser=result.user; try { localStorage.setItem("inboxharbor.active-user", currentUser.id); } catch {} authConfig.ownerInitialized=true; restorePreferences(); render();},true);}
-  function renderRecoveryReset(){renderAuthForm("恢复访问","输入邮箱、一次性恢复码和新密码。使用后会退出所有设备并解除双重验证，请登录后重新绑定。",async values=>{await request('/api/auth/recovery/reset',{method:'POST',body:JSON.stringify({email:values.email,code:values.recovery,newPassword:values.password})});alert('密码已重置，请登录');renderLock();},true);}
+  function renderRecoveryReset(){renderAuthForm("恢复访问","输入邮箱、一次性恢复码和新密码。使用后会退出所有设备并解除双重验证，请登录后重新绑定。",async values=>{await request('/api/auth/recovery/reset',{method:'POST',body:JSON.stringify({email:values.email,code:values.recovery,newPassword:values.password})});toast(uiText('密码已重置，请登录','Password reset. Please sign in.'),"success");renderLock();},true);}
   function renderRegistration(inviteToken=""){renderAuthForm(inviteToken?"接受邀请":"创建账号",inviteToken?"设置你的登录邮箱和密码。":"公开注册已由管理员开启。",async values=>{const endpoint=inviteToken?"/api/auth/invitations/accept":"/api/auth/register";const created=await request(endpoint,{method:"POST",body:JSON.stringify(inviteToken?{token:inviteToken,email:values.email,password:values.password}:{email:values.email,password:values.password})});displayRecoveryCodes(created.user.recoveryCodes);const result=await request("/api/auth/login",{method:"POST",body:JSON.stringify({email:values.email,password:values.password})});currentUser=result.user; try { localStorage.setItem("inboxharbor.active-user", currentUser.id); } catch {} restorePreferences(); render();});}
-  function renderAuthForm(title,description,submit,needsRecovery=false){root.innerHTML="";const box=element("div","ih-lock"),card=element("div");card.append(brandMark(),element("h1","",title),element("p","",description));const form=element("form","ih-auth-form");const email=document.createElement("input");email.type="email";email.placeholder="邮箱地址";email.required=true;const password=document.createElement("input");password.type="password";password.placeholder="至少 12 位密码";password.minLength=12;password.required=true;form.append(email,password);let recovery;if(needsRecovery){recovery=document.createElement("input");recovery.type="password";recovery.placeholder=title==="恢复访问"?"一次性恢复码":"本机管理口令（仅首次使用）";recovery.required=true;form.append(recovery);}const button=element("button","ih-button ih-auth-primary","继续");form.append(button);form.onsubmit=async e=>{e.preventDefault();button.disabled=true;try{await submit({email:email.value,password:password.value,recovery:recovery?.value});}catch(error){alert(error.message);button.disabled=false;}};const back=element("button","ih-button ih-button-quiet","返回登录");back.type="button";back.onclick=renderLock;form.append(back);card.append(form);box.append(card);root.append(box);}
+  function renderAuthForm(title,description,submit,needsRecovery=false){root.innerHTML="";const box=element("div","ih-lock"),card=element("div");card.append(brandMark(),element("h1","",title),element("p","",description));const form=element("form","ih-auth-form");const email=document.createElement("input");email.type="email";email.placeholder="邮箱地址";email.required=true;const password=document.createElement("input");password.type="password";password.placeholder="至少 12 位密码";password.minLength=12;password.required=true;form.append(email,password);let recovery;if(needsRecovery){recovery=document.createElement("input");recovery.type="password";recovery.placeholder=title==="恢复访问"?"一次性恢复码":"本机管理口令（仅首次使用）";recovery.required=true;form.append(recovery);}const button=element("button","ih-button ih-auth-primary","继续");form.append(button);form.onsubmit=async e=>{e.preventDefault();button.disabled=true;try{await submit({email:email.value,password:password.value,recovery:recovery?.value});}catch(error){toastError(error);button.disabled=false;}};const back=element("button","ih-button ih-button-quiet","返回登录");back.type="button";back.onclick=renderLock;form.append(back);card.append(form);box.append(card);root.append(box);}
   function element(tag, cls, text) {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -1582,7 +1659,7 @@
     input.oninput = () => { mailLabel(save,input.value.trim()?"发布公告":"撤下公告",input.value.trim()?"Publish announcement":"Withdraw announcement"); };
     async function sync(write) {
       const text = input.value.trim();
-      if(write && !text && !confirm(uiText("确定撤下站内公告？","Withdraw the site announcement?")))return;
+      if(write && !text && !confirmAction(uiText("确定撤下站内公告？","Withdraw the site announcement?")))return;
       input.disabled = save.disabled = reload.disabled = true;
       mailLabel(status,write?"正在保存…":"正在加载…",write?"Saving…":"Loading…");
       try {
@@ -1767,7 +1844,7 @@
           if(url.protocol!=="https:"||url.username||url.password)continue;
           const link=element("a","",uiText("打开验证链接 · ","Open verification link · ")+url.host+" ↗");
           link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";
-          link.onclick=e=>{if(!confirm(uiText("将离开本站并访问 ","You are leaving this site to visit ")+url.origin+uiText("。仅在你刚刚发起操作并确认域名时继续。",". Continue only if you initiated the request and recognize the domain.")))e.preventDefault();};
+          link.onclick=e=>{if(!confirmAction(uiText("将离开本站并访问 ","You are leaving this site to visit ")+url.origin+uiText("。仅在你刚刚发起操作并确认域名时继续。",". Continue only if you initiated the request and recognize the domain.")))e.preventDefault();};
           body.append(link,element("br",""));
         }
         body.append(element("p","",data.content||uiText("无正文","No message body")));
@@ -1783,7 +1860,7 @@
       for(const item of rows){
         const card=element("article","ih-card ih-code-card");
         const head=element("div","ih-code-line");
-        head.append(element("strong","",item.platform),element("time","ih-muted",new Date(item.receivedAt).toLocaleString()));
+        head.append(element("strong","",item.platform),element("time","ih-muted",fmtDateTime(item.receivedAt)));
         if(item.custom)head.append(element("span","ih-muted","个人规则"));
         if(item.custom)mailLabel(head.lastChild,"个人规则","Personal rule");
         card.append(head,element("div","ih-muted",item.account));
@@ -1805,8 +1882,8 @@
             setTimeout(()=>{if(copy.isConnected){caption();copy.disabled=dead(item);}},1500);
           };
           row.append(value,reveal,copy);card.append(row);
-          const note=element("div","ih-muted",dead(item)?"预计已过期":item.expiresAt?"预计到期 "+new Date(item.expiresAt).toLocaleString():"邮件未明确有效时长");
-          mailLabel(note,note.textContent,dead(item)?"Likely expired":item.expiresAt?"Estimated expiry "+new Date(item.expiresAt).toLocaleString():"No explicit validity period");
+          const note=element("div","ih-muted",dead(item)?"预计已过期":item.expiresAt?"预计到期 "+fmtDateTime(item.expiresAt):"邮件未明确有效时长");
+          mailLabel(note,note.textContent,dead(item)?"Likely expired":item.expiresAt?"Estimated expiry "+fmtDateTime(item.expiresAt):"No explicit validity period");
           if(item.expiresAt&&!dead(item))note.dataset.until=item.expiresAt;
           card.append(note);
         }
@@ -1827,7 +1904,7 @@
         select.replaceChildren(mailLabel(new Option("全部邮箱",""),"全部邮箱","All mailboxes"));
         for(const a of result.accounts)select.add(new Option(a.address,a.id));
         select.value=chosen;
-        items=result.items;loaded=new Date().toLocaleTimeString();draw();
+        items=result.items;loaded=fmtTime();draw();
       }catch{
         if(seq!==generation)return;
         items=[];list.replaceChildren();mailLabel(status,"读取失败，请切换邮箱或重试。","Load failed. Change mailbox or try again.");
@@ -1939,7 +2016,7 @@
     scheduleRefresh();
   }
   function handleAuthorizationError(error) {
-    alert(error.message);
+    toastError(error);
     if (/未配置.*(CLIENT|OAuth)|请填写.*Client/i.test(error.message)) {
       show(currentUser?.role === "owner" ? "connectors" : "accounts");
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -1991,7 +2068,7 @@
       b.onclick=async()=>{
         if(busy)return;
         busy=true;b.disabled=true;
-        try{await fn();}catch(e){status.textContent=e.message;}
+        try{await fn();}catch(e){statusError(status,e);}
         finally{busy=false;b.disabled=false;}
       };
       return b;
@@ -2028,7 +2105,7 @@
         row.style.overflowWrap="anywhere";
         row.append(element("strong","",item.subject||"无主题"));
         if(item.dueAt){
-          row.append(element("p","ih-muted",(item.dueAt<=data.serverTime?"已到期 · ":"待提醒 · ")+new Date(item.dueAt).toLocaleString()+" "+(item.account||"")));
+          row.append(element("p","ih-muted",(item.dueAt<=data.serverTime?"已到期 · ":"待提醒 · ")+fmtDateTime(item.dueAt)+" "+(item.account||"")));
           if(!mail){
             bar.append(action("查看邮件",async()=>{
               const value=await request(reminderPath+"/"+encodeURIComponent(item.mailId)+"/mail");
@@ -2043,7 +2120,7 @@
         row.append(bar);list.append(row);
       }
     }
-    load().catch(e=>status.textContent=e.message);
+    load().catch(e=>statusError(status,e));
   }
   function globalSearch(){
     if(!currentUser||document.querySelector("dialog[open]"))return;
@@ -2080,7 +2157,7 @@
             dialog.close();
             if(item.type==="alias")aliasDirectory(account,null,item.title);else editAccounts([account]);
           }
-        }catch(e){if(generation===seq)status.textContent=e.message;}
+        }catch(e){if(generation===seq)statusError(status,e);}
         finally{b.disabled=false;}
       };
       list.append(b);
@@ -2104,7 +2181,7 @@
           out.items.forEach(row);
         }while(cursor&&list.childElementCount-start<20);
         status.textContent=list.childElementCount?"已显示 "+list.childElementCount+" 条"+(cursor?"，可继续查找":"，搜索完成"):"没有匹配结果";
-      }catch(e){if(generation===seq)status.textContent=e.message;}
+      }catch(e){if(generation===seq)statusError(status,e);}
       finally{if(generation===seq){more.hidden=!cursor;submit.textContent="开始搜索";}}
     }
     box.querySelector("form").onsubmit=e=>{e.preventDefault();if(submit.textContent!=="停止搜索")reset();run();};
@@ -2187,8 +2264,8 @@
         if (![d.totalMails,d.totalCodes,d.totalAccounts,d.activeAccounts,d.invalidAccounts,d.syncFailures,d.notificationFailures].every(x=>Number.isSafeInteger(x)&&x>=0)) throw Error();
         fill(modules.mail,"邮件统计",[["本地邮件",d.totalMails],["含验证码的邮件（含历史）",d.totalCodes],["失败的通知记录",d.notificationFailures]]);
         const time = Date.parse(d.lastSuccessfulSyncAt);
-        fill(modules.health,"账户与同步",[["活跃账户 / 全部",d.activeAccounts+" / "+d.totalAccounts],["失效账户",d.invalidAccounts],["同步失败账户",d.syncFailures],["最近成功同步",Number.isFinite(time)?new Date(time).toLocaleString():"暂无记录"]]);
-        const updated=new Date().toLocaleTimeString(),issue=d.syncFailures||d.invalidAccounts;
+        fill(modules.health,"账户与同步",[["活跃账户 / 全部",d.activeAccounts+" / "+d.totalAccounts],["失效账户",d.invalidAccounts],["同步失败账户",d.syncFailures],["最近成功同步",Number.isFinite(time)?fmtDateTime(time):"暂无记录"]]);
+        const updated=fmtTime(),issue=d.syncFailures||d.invalidAccounts;
         mailLabel(status,"更新于 "+updated+(issue?" · 请到邮箱账户检查连接。":""),"Updated "+updated+(issue?" · Check connections in Mail accounts.":""));
       } catch {
         modules.mail.replaceChildren();
@@ -2247,7 +2324,7 @@
         const edit=element("button","ih-button ih-button-quiet",uiText("编辑","Edit"));
         edit.onclick=()=>{if(busy)return;type.value=rule.type;input.value=rule.value;category.value=rule.category;hint();input.focus();};
         const del=element("button","ih-button ih-button-danger",uiText("删除","Delete"));
-        del.onclick=()=>{if(!busy&&confirm(uiText("删除此分类规则？","Delete this rule?")+" "+rule.value))run("DELETE",rule);};
+        del.onclick=()=>{if(!busy&&confirmAction(uiText("删除此分类规则？","Delete this rule?")+" "+rule.value))run("DELETE",rule);};
         row.append(label,edit,del);list.append(row);
       }
     }
@@ -2264,7 +2341,7 @@
         else rules=rules.filter(r=>r.id!==data.id);
         draw();
         status.textContent=method==="GET"?"":uiText("分类规则已更新","Category rules updated");
-      }catch(error){status.textContent=error.message;if(method==="GET")form.hidden=true;}
+      }catch(error){statusError(status,error);if(method==="GET")form.hidden=true;}
       finally{busy=false;fields.disabled=false;list.inert=false;}
     }
     form.onsubmit=e=>{e.preventDefault();run("POST",{type:type.value,value:input.value.trim(),category:category.value});};
@@ -2304,7 +2381,7 @@
         status.textContent="待确认："+(mail.junkReason?"始终允许 ":"拦截 ")+from+" 的全部邮件。请核对后保存。";
         fields[key].focus();
       }
-    }).catch(e=>status.textContent=e.message);
+    }).catch(e=>statusError(status,e));
     box.onsubmit=async e=>{
       e.preventDefault();
       if(save.disabled)return;
@@ -2315,7 +2392,7 @@
         await request(path,{method:"PUT",body:JSON.stringify(data)});
         dialog.close();
         if(document.querySelector("#ih-overview.active"))await loadMailPage(1);
-      }catch(error){save.disabled=false;status.textContent=error.message;}
+      }catch(error){save.disabled=false;statusError(status,error);}
     };
   }
   // Bind only application-owned labels. No traversal of mail content or user input.
@@ -2451,8 +2528,8 @@
 
   function formatMailTime(value) {
     const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return "时间未知";
-    return new Intl.DateTimeFormat("zh-CN", {
+    if (Number.isNaN(date.getTime())) return uiText("时间未知","Unknown time");
+    return new Intl.DateTimeFormat(isEnglish()?"en":"zh-CN", {
       month: "2-digit",
       day: "2-digit",
       hour: "2-digit",
@@ -2500,7 +2577,7 @@
   }
   function validBatchSize(ids){
     if(ids.length<=200)return true;
-    alert(uiText("最多选择 200 封，请分批操作。","Select up to 200 messages at a time."));return false;
+    toast(uiText("最多选择 200 封，请分批操作。","Select up to 200 messages at a time."));return false;
   }
   function otherPageCount(ids){
     const visible=new Set(visibleMails().map(m=>m.id));
@@ -2510,7 +2587,7 @@
     const ids = [...new Set(mailState.selectedIds)];
     if (!ids.length || batchBusy || !validBatchSize(ids)) return;
     const other=otherPageCount(ids);
-    if(other&&!confirm(uiText("对 "+ids.length+" 封邮件执行“"+action+"”？其中 "+other+" 封在其他页。",action+" for "+ids.length+" messages, including "+other+" on other pages?")))return;
+    if(other&&!confirmAction(uiText("对 "+ids.length+" 封邮件执行“"+action+"”？其中 "+other+" 封在其他页。",action+" for "+ids.length+" messages, including "+other+" on other pages?")))return;
     batchBusy=true;
     const epoch=sessionEpoch;
     renderBatchToolbar(mailState.mails);
@@ -2522,7 +2599,7 @@
       mailState.mails = mailState.mails.map(mail => changed.get(mail.id) || mail);
       mailState.selectedIds = [];
       await loadMailPage(state.isPinned?1:mailState.page || 1);
-    } catch (error) { if(epoch===sessionEpoch){alert(error.message);renderMailCenter();} }
+    } catch (error) { if(epoch===sessionEpoch){toastError(error);renderMailCenter();} }
     finally { if(epoch===sessionEpoch){batchBusy=false;renderBatchToolbar(mailState.mails);} }
   }
   function renderBatchToolbar(filtered) {
@@ -2909,9 +2986,9 @@
             await request("/api/share-links/"+encodeURIComponent(out.id)+"/revoke",{method:"POST"});
             input.remove();copy.remove();revoke.remove();status.textContent="链接已撤销";
             refreshShares();
-          }catch(e){status.textContent=e.message;revoke.disabled=false;}
+          }catch(e){statusError(status,e);revoke.disabled=false;}
         };
-        status.textContent="到期时间 "+new Date(out.expiresAt).toLocaleString()+" · "+(out.maxAccesses?"最多访问 "+out.maxAccesses+" 次":"不限次数")+"。地址只显示一次，可在个人中心撤销。";
+        status.textContent="到期时间 "+fmtDateTime(out.expiresAt)+" · "+(out.maxAccesses?"最多访问 "+out.maxAccesses+" 次":"不限次数")+"。地址只显示一次，可在个人中心撤销。";
         const actions=element("div","ih-dialog-actions");
         actions.append(copy,revoke);
         box.replaceChildren(box.firstElementChild,status,input,actions);
@@ -2934,7 +3011,7 @@
       for(const link of data.links||[]){
         const row=element("div","ih-simple-row"),expiry=Date.parse(link.expiresAt);
         const status=link.revokedAt?"已撤销":!Number.isFinite(expiry)?"状态未知":expiry<=(Number.isFinite(data.serverTime)?data.serverTime:Date.now())?"已过期":link.max_accesses&&link.access_count>=link.max_accesses?"次数已用完":"有效";
-        const date=Number.isFinite(expiry)?new Date(expiry).toLocaleString("zh-CN"):"有效期未知";
+        const date=Number.isFinite(expiry)?fmtDateTime(expiry):"有效期未知";
         const label=element("span","",(link.mailSubject||"邮件")+" · "+date+" · "+status+" · 已访问 "+(link.access_count||0)+" / "+(link.max_accesses||"不限"));
         const stateEn={"已撤销":"Revoked","状态未知":"Unknown","已过期":"Expired","次数已用完":"View limit reached","有效":"Active"};
         mailLabel(label,label.textContent,(link.mailSubject||"Mail")+" · "+(Number.isFinite(expiry)?new Date(expiry).toLocaleString("en"):"Unknown expiry")+" · "+stateEn[status]+" · Views: "+(link.access_count||0)+" / "+(link.max_accesses||"Unlimited"));
@@ -3032,7 +3109,7 @@
       Object.assign(mail, result.mail);
       renderMailCenter();
       await loadMailPage(mailState.page,"manual");
-      }catch(error){if(category.isConnected){category.disabled=false;category.value=mail.category;alert(error.message);}}
+      }catch(error){if(category.isConnected){category.disabled=false;category.value=mail.category;toastError(error);}}
     };
     const star = element("button", "ih-button ih-button-quiet", mail.isStarred ? "取消收藏" : "收藏");
     star.onclick = () => updateMailState(mail, { isStarred: !mail.isStarred });
@@ -3171,7 +3248,7 @@
               button.style.cssText="max-width:100%;white-space:normal;overflow-wrap:anywhere;height:auto";
               button.disabled=!file.available;
               button.onclick=async()=>{
-                if(!confirm("确认下载 "+file.name+"？请勿打开来源不明的文件。"))return;
+                if(!confirmAction("确认下载 "+file.name+"？请勿打开来源不明的文件。"))return;
                 const epoch=sessionEpoch;
                 load.disabled=button.disabled=true;
                 info.textContent="正在下载…";
@@ -3218,7 +3295,7 @@
       if (rerender&&Object.hasOwn(changes,"isPinned"))await loadMailPage(changes.isPinned?1:mailState.page||1,"manual");
       else if (rerender) renderMailCenter();
     } catch (error) {
-      alert(error.message);
+      toastError(error);
     }
   }
 
@@ -3228,9 +3305,9 @@
   }
   async function moveToTrash(ids,single=false){
     if(batchBusy||!ids.length)return;
-    if(ids.length>100){alert(uiText("移入回收站每次最多 100 封，请分批处理。","Move up to 100 messages to trash at a time."));return;}
+    if(ids.length>100){toast(uiText("移入回收站每次最多 100 封，请分批处理。","Move up to 100 messages to trash at a time."));return;}
     const other=otherPageCount(ids);
-    if(!confirm(uiText("将 "+ids.length+" 封邮件移至本站回收站？"+(other?"其中 "+other+" 封在其他页。":"")+"已有分享链接将失效，提醒将取消。仅删除 InboxHarbor 本地副本，不会删除 Gmail / Microsoft 等原邮箱中的邮件，也不会更改原邮箱标签。",
+    if(!confirmAction(uiText("将 "+ids.length+" 封邮件移至本站回收站？"+(other?"其中 "+other+" 封在其他页。":"")+"已有分享链接将失效，提醒将取消。仅删除 InboxHarbor 本地副本，不会删除 Gmail / Microsoft 等原邮箱中的邮件，也不会更改原邮箱标签。",
       "Move "+ids.length+" messages to local trash? "+(other?other+" are on other pages. ":"")+"Share links will expire and reminders will be cancelled. Provider mail and labels are unchanged.")))return;
     const epoch=sessionEpoch;
     batchBusy=true;renderBatchToolbar(mailState.mails);
@@ -3253,7 +3330,7 @@
         }catch(error){banner.textContent=error.message;}
       };
       await loadMailPage(mailState.page,"manual");
-    }catch(error){if(epoch===sessionEpoch)alert(error.message);}
+    }catch(error){if(epoch===sessionEpoch)toastError(error);}
     finally{if(epoch===sessionEpoch){batchBusy=false;renderBatchToolbar(mailState.mails);}}
   }
   function openTrash(){
@@ -3296,23 +3373,23 @@
           const row=element("label","ih-draft-row"),check=element("input","");
           check.type="checkbox";check.value=item.id;check.onchange=selected;
           row.style.cssText="display:block;padding:12px 0;overflow-wrap:anywhere;cursor:pointer";
-          row.append(check,element("strong","",item.subject||"无主题"),element("p","ih-muted", [item.account,item.sender,"移入于 "+new Date(item.removed).toLocaleString()].filter(Boolean).join(" · ")));
+          row.append(check,element("strong","",item.subject||"无主题"),element("p","ih-muted", [item.account,item.sender,"移入于 "+fmtDateTime(item.removed)].filter(Boolean).join(" · ")));
           list.append(row);
         }
         prev.disabled=page<=1;next.disabled=page>=data.pages;all.disabled=!data.items.length;selected();
-      }catch(error){status.textContent=error.message;}
+      }catch(error){statusError(status,error);}
       finally{box.inert=false;}
     }
     async function apply(action){
       const ids=selected();
-      if(!ids.length||action==="purge"&&!confirm("永久删除所选 "+ids.length+" 封本站邮件？此操作不可撤销，原邮箱不受影响。"))return;
+      if(!ids.length||action==="purge"&&!confirmAction("永久删除所选 "+ids.length+" 封本站邮件？此操作不可撤销，原邮箱不受影响。"))return;
       box.inert=true;
       try{
         await trashAction(action,ids);
         document.getElementById("ih-trash-undo")?.replaceChildren();
         if(action==="restore")await loadMailPage(mailState.page,"manual");
         if(dialog.isConnected)await loadTrash(page);
-      }catch(error){status.textContent=error.message;}
+      }catch(error){statusError(status,error);}
       finally{box.inert=false;}
     }
     prev.onclick=()=>loadTrash(page-1);next.onclick=()=>loadTrash(page+1);
@@ -3354,19 +3431,19 @@
             try{
               const data=await request(url);
               if(dialog.open){dialog.close();openCompose(null,"draft",data);}
-            }catch(error){status.textContent=error.message;edit.disabled=false;}
+            }catch(error){statusError(status,error);edit.disabled=false;}
           };
           remove.onclick=async()=>{
-            if(!confirm(uiText("永久删除这份本站草稿？","Permanently delete this draft from this site?")))return;
+            if(!confirmAction(uiText("永久删除这份本站草稿？","Permanently delete this draft from this site?")))return;
             remove.disabled=true;
             try{await request(url,{method:"DELETE",body:JSON.stringify({revision:item.revision})});await loadDrafts();}
-            catch(error){status.textContent=error.message;remove.disabled=false;}
+            catch(error){statusError(status,error);remove.disabled=false;}
           };
           buttons.append(edit,remove);
-          row.append(element("strong","",item.subject||uiText("未填写主题","No subject")),element("p","ih-muted",(item.to||uiText("未填写收件人","No recipient"))+" · "+new Date(item.updatedAt).toLocaleString()),buttons);
+          row.append(element("strong","",item.subject||uiText("未填写主题","No subject")),element("p","ih-muted",(item.to||uiText("未填写收件人","No recipient"))+" · "+fmtDateTime(item.updatedAt)),buttons);
           list.append(row);
         }
-      }catch(error){status.textContent=error.message;}
+      }catch(error){statusError(status,error);}
     }
     loadDrafts();
   }
@@ -3401,7 +3478,7 @@
     for(const a of mailState.accounts)account.append(new Option(a.username,a.id));
     dialog.append(box);document.body.append(dialog);
     let data,dirty=false,busy=false;
-    const dismiss=()=>{if(!busy&&(!dirty||confirm(uiText("放弃未保存的条目修改？","Discard unsaved changes to this entry?"))))dialog.close();};
+    const dismiss=()=>{if(!busy&&(!dirty||confirmAction(uiText("放弃未保存的条目修改？","Discard unsaved changes to this entry?"))))dialog.close();};
     close.onclick=dismiss;
     dialog.oncancel=e=>{e.preventDefault();dismiss();};
     dialog.onclose=()=>dialog.remove();
@@ -3423,7 +3500,7 @@
       dirty=false;remove.disabled=!item;layout();
     }
     pick.onchange=()=>{
-      if(dirty&&!confirm(uiText("放弃未保存的条目修改？","Discard unsaved changes to this entry?"))){pick.value=selected;return;}
+      if(dirty&&!confirmAction(uiText("放弃未保存的条目修改？","Discard unsaved changes to this entry?"))){pick.value=selected;return;}
       status.textContent="";edit();
     };
     kind.onchange=layout;
@@ -3431,7 +3508,7 @@
     async function sync(method){
       if(busy)return;
       const deleting=method==="DELETE",reading=method==="GET";
-      if(deleting&&!confirm(uiText("确认删除该条目？已插入的文字会保留。","Delete this entry? Text already inserted will remain.")))return;
+      if(deleting&&!confirmAction(uiText("确认删除该条目？已插入的文字会保留。","Delete this entry? Text already inserted will remain.")))return;
       const payload=reading?null:{revision:data.revision,kind:kind.value,name:name.value,body:body.value,
         subject:kind.value==="template"?subject.value:"",accountId:kind.value==="signature"?account.value:""};
       busy=true;box.inert=true;
@@ -3443,7 +3520,7 @@
         edit();
         status.textContent=reading?uiText("共 "+data.items.length+" 条","Entries · "+data.items.length):deleting?uiText("已删除","Deleted"):uiText("已保存","Saved");
         onSaved?.(data);
-      }catch(error){status.textContent=error.message;}
+      }catch(error){statusError(status,error);}
       finally{busy=false;box.inert=false;if(!data){save.disabled=remove.disabled=pick.disabled=true;}}
     }
     save.onclick=()=>sync(selected?"PUT":"POST");remove.onclick=()=>sync("DELETE");
@@ -3502,22 +3579,22 @@
         const state={pending:uiText("等待发送","Pending"),blocked:uiText("已停止，请检查发信设置后重新预约","Stopped. Check sending settings and schedule again."),sending:uiText("发送中","Sending"),uncertain:uiText("结果未知，请先核对原邮箱已发送目录","Outcome unknown. Check Sent in the original mailbox first."),expired:uiText("已过期","Expired")}[item.state];
         const row=element("article");
         row.style.overflowWrap="anywhere";
-        row.append(element("h3","",item.subject),element("p","",item.sender+" → "+item.to),element("p","",new Date(item.due).toLocaleString()+" · "+state));
+        row.append(element("h3","",item.subject),element("p","",item.sender+" → "+item.to),element("p","",fmtDateTime(item.due)+" · "+state));
         if(item.state!=="sending"){
           const cancel=element("button","ih-button ih-button-quiet",item.state==="pending"?uiText("取消并转草稿","Cancel and move to drafts"):uiText("转为草稿","Move to drafts"));
           cancel.onclick=async()=>{
-            if(!confirm((item.state==="uncertain"?uiText("此信可能已发出，请核对后再操作。","This message may have been sent. Check first. "):"")+uiText("移入草稿箱并停止预约？","Move to drafts and cancel scheduling?")))return;
+            if(!confirmAction((item.state==="uncertain"?uiText("此信可能已发出，请核对后再操作。","This message may have been sent. Check first. "):"")+uiText("移入草稿箱并停止预约？","Move to drafts and cancel scheduling?")))return;
             cancel.disabled=true;
             try{
               await request("/api/v1/outbox/"+encodeURIComponent(item.id)+"/cancel",{method:"POST",body:JSON.stringify({state:item.state})});
               row.remove();status.textContent=uiText("已移入草稿箱","Moved to drafts");
-            }catch(e){status.textContent=e.message;cancel.disabled=false;}
+            }catch(e){statusError(status,e);cancel.disabled=false;}
           };
           row.append(cancel);
         }
         box.append(row);
       }
-    }catch(e){status.textContent=e.message;}
+    }catch(e){statusError(status,e);}
   }
   function openCompose(source=null,mode="new",draft=null) {
     if(!featureOn("sending")&&!draft)return;
@@ -3604,7 +3681,7 @@
         const include=element("button","ih-button ih-button-quiet",uiText("附上可能含敏感信息的原文","Include potentially sensitive original text"));
         include.type="button";
         include.onclick=()=>{
-          if(body.value.length+quote.length>body.maxLength){alert(uiText("正文过长，请自行摘录","Message too long. Copy only the parts you need."));return;}
+          if(body.value.length+quote.length>body.maxLength){toast(uiText("正文过长，请自行摘录","Message too long. Copy only the parts you need."));return;}
           body.value+=quote;include.remove();changed();
         };
         help.before(include);
@@ -3661,7 +3738,7 @@
         method:existing?"PUT":"POST",body:JSON.stringify({...payload,revision:existing?.revision})
       }).then(result=>{
         draft=result;saved=snapshot;copy.hidden=true;
-        notice.textContent=dirty()?uiText("有未保存修改","Unsaved changes"):uiText("草稿已保存 · ","Draft saved · ")+new Date(result.updatedAt).toLocaleTimeString();
+        notice.textContent=dirty()?uiText("有未保存修改","Unsaved changes"):uiText("草稿已保存 · ","Draft saved · ")+fmtTime(result.updatedAt);
       }).catch(error=>{
         notice.textContent=error.message;
         if(existing)copy.hidden=false;
@@ -3696,7 +3773,7 @@
     };
     function dismiss(){
       if(busy||pending)return;
-      if(dirty()&&!confirm(uiText("仍有未保存的修改，放弃这些修改并关闭？","Discard unsaved changes and close?")))return;
+      if(dirty()&&!confirmAction(uiText("仍有未保存的修改，放弃这些修改并关闭？","Discard unsaved changes and close?")))return;
       close();
     }
     form.querySelector(".ih-dialog-close").onclick = dismiss;
@@ -3719,8 +3796,8 @@
         const sender=eligible.find(a=>a.id===select.value);
         const recipientList=form.elements.to.value.split(/[,;，；]/).map(v=>v.trim()).filter(Boolean);
         if(!sender||!recipientList.length||recipientList.some(v=>!singleAddress(v))){help.textContent=uiText("请核对发件账户与收件人","Check the sender and recipients.");return;}
-        const when=due?new Date(due).toLocaleString()+" "+Intl.DateTimeFormat().resolvedOptions().timeZone:"";
-        if(!confirm(uiText((due?"预约于 "+when+"，":"")+"确认从 "+sender.username+" 发往 "+form.elements.to.value+"？请检查主题和正文中的敏感内容。",
+        const when=due?fmtDateTime(due)+" "+Intl.DateTimeFormat().resolvedOptions().timeZone:"";
+        if(!confirmAction(uiText((due?"预约于 "+when+"，":"")+"确认从 "+sender.username+" 发往 "+form.elements.to.value+"？请检查主题和正文中的敏感内容。",
           (due?"Schedule for "+when+"? ":"")+"Send from "+sender.username+" to "+form.elements.to.value+"? Check the subject and message for sensitive content.")))return;
       }
       busy=true;clearTimeout(timer);
@@ -3750,7 +3827,7 @@
           writePreferences();
         }
         close();
-        alert(result.message || uiText("邮件已发送","Message sent"));
+        toast(result.message || uiText("邮件已发送","Message sent"),"success");
       } catch (error) {
         form.querySelector(".ih-dialog-help").textContent = error.message;
         busy=false;form.inert=false;
@@ -3770,7 +3847,7 @@
     }
   }
   function aliasDirectory(account,mail,initial=""){
-    if(!allAccounts.length)return alert("请先添加邮箱账户");
+    if(!allAccounts.length){toast(uiText("请先添加邮箱账户","Add a mail account first."),"error");return;}
     const dialog=element("dialog","ih-dialog"),box=element("section","ih-dialog-card");
     dialog.id="ih-aliases";
     box.innerHTML='<div class="ih-dialog-head"><h2>别名与网站</h2><button class="ih-dialog-close" aria-label="关闭">×</button></div><p>仅用于本站记录，不创建邮箱或转发规则。请核实收件人和注册网站，发件域名可能不同。请勿填写密码。解绑邮箱时一并清除。</p><label class="ih-field-label">所属邮箱<select name="account"></select></label><label class="ih-field-label">别名或收件地址<input name="alias" maxlength="254" autocomplete="off"></label><label class="ih-field-label">网站域名（可选）<input name="website" placeholder="example.org" maxlength="253" autocomplete="off"></label><label class="ih-field-label">备注（可选）<input name="note" maxlength="100" autocomplete="off"></label><div class="ih-dialog-actions"><button class="ih-button">确认保存关联</button><button class="ih-button ih-button-quiet">清空输入</button></div><p role="status"></p><label class="ih-field-label">搜索当前邮箱的别名、网站或备注<input type="search"></label><div class="ih-simple-list"></div>';
@@ -3793,7 +3870,7 @@
         label.style.overflowWrap="anywhere";row.style.flexWrap="wrap";
         const edit=element("button","ih-button ih-button-quiet","编辑"),drop=element("button","ih-button ih-button-quiet","移除");
         edit.onclick=()=>{if(!busy){fill(item,i);alias.focus();}};
-        drop.onclick=()=>{if(!busy&&confirm("移除 "+item.alias+" "+item.website+" 的本站记录？"))sync(entries.filter((_,j)=>j!==i));};
+        drop.onclick=()=>{if(!busy&&confirmAction("移除 "+item.alias+" "+item.website+" 的本站记录？"))sync(entries.filter((_,j)=>j!==i));};
         row.append(label,edit,drop);list.append(row);
       });
       if(!list.childElementCount)list.textContent=term?"没有匹配记录":"暂无记录";
@@ -3811,7 +3888,7 @@
         if(next){fill();search.value="";}
         status.textContent=(next?"已保存 · ":"")+"共 "+entries.length+" 条";
         render();
-      }catch(e){status.textContent=e.message;}
+      }catch(e){statusError(status,e);}
       finally{
         busy=false;
         for(const el of [select,alias,site,note,reset])el.disabled=false;
@@ -4149,7 +4226,7 @@
     s.querySelector("#ih-history-refresh").onclick=()=>loadNotificationHistory(historyPage);
     s.querySelector("#ih-rules-save").onclick=saveNotificationRules;
     s.querySelector("#ih-rules-add").onclick=()=>{ addNotificationRule(); };
-    s.querySelector("#ih-rules-reload").onclick = () => { if (confirm(uiText("重新加载会替换尚未保存的规则，是否继续？","Reload and discard unsaved rules?"))) loadNotificationRules(true); };
+    s.querySelector("#ih-rules-reload").onclick = () => { if (confirmAction(uiText("重新加载会替换尚未保存的规则，是否继续？","Reload and discard unsaved rules?"))) loadNotificationRules(true); };
     s.querySelector("#ih-rules-save").disabled = true;
     s.querySelector("#ih-rules-add").disabled = true;
     return s;
@@ -4295,7 +4372,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     if(rules.some(rule=>!rule.channelIds.length)){mailLabel(status,"每条规则至少选择一个已保存的通知渠道。","Select at least one saved channel for every rule.");return;}
     button.disabled=true;mailLabel(status,"正在保存…","Saving…");
     try {const result=await request("/api/v1/notification-rules",{method:"PUT",body:JSON.stringify({rules,quietHours,dedupeMinutes})});if(!button.isConnected)return;paintNotificationRules(result.policy);mailLabel(status,"规则已保存。","Rules saved.");}
-    catch(error){if(status.isConnected)mailLabel(status,error.message,error.message);}
+    catch(error){if(status.isConnected)statusError(status,error);}
     finally{button.disabled=false;}
   }
   async function loadNotificationHistory(page = 1) {
@@ -4389,7 +4466,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         mailLabel(submit,data.enabled?"确认关闭双重验证":"获取绑定密钥",data.enabled?"Confirm disabling two-factor authentication":"Get setup key");
         mailLabel(status,data.enabled?"已启用。关闭需要当前密码和一组未使用的动态码。":"未启用。请准备好验证器应用。",data.enabled?"Enabled. Enter your current password and an unused code to disable.":"Not enabled. Have your authenticator app ready.");
         manage.hidden=true;form.hidden=false;pass.focus();
-      }catch(error){manage.disabled=false;mailLabel(status,error.message,error.message);}
+      }catch(error){manage.disabled=false;statusError(status,error);}
     };
     form.onsubmit=async e=>{
       e.preventDefault();if(submit.disabled)return;
@@ -4428,7 +4505,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         if(expired){
           reset();
           mailLabel(status,"绑定超时，请先查看双重验证状态。","Setup timed out. Check two-factor status before retrying.");
-        }else mailLabel(status,error.message,error.message);
+        }else statusError(status,error);
       }finally{if(seq===sequence){submit.disabled=false;cancel.disabled=false;}}
     };
     return panel;
@@ -4455,7 +4532,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         const item=element("div","ih-simple-row");
         const info=element("div");
         info.style.cssText="min-width:0;overflow-wrap:anywhere";
-        const time=value=>new Date(value).toLocaleString();
+        const time=value=>fmtDateTime(value);
         info.append(element("strong","",row.device+(row.current?" · 当前登录":"")),
           element("p","ih-muted","登录于 "+time(row.createdAt)+" · 最近访问 "+time(row.lastSeenAt)+" · 到期 "+time(row.expiresAt)));
         mailLabel(info.firstChild,info.firstChild.textContent,row.device+(row.current?" · Current session":""));
@@ -4472,7 +4549,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       others.disabled=!rows.some(row=>!row.current);
     }
     async function update(id,message){
-      if(refresh.disabled||!panel.isConnected||id&&!confirm(message))return;
+      if(refresh.disabled||!panel.isConnected||id&&!confirmAction(message))return;
       refresh.disabled=others.disabled=true;
       list.replaceChildren();
       mailLabel(status,id?"正在撤销…":"正在读取登录记录…",id?"Signing out…":"Loading sessions…");
@@ -4589,11 +4666,11 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         if(!recovery.isConnected)return;
         displayRecoveryCodes(result.recoveryCodes);
         renderRecoveryNotice();
-      }catch(error){if(recovery.isConnected)alert(error.message);}
+      }catch(error){if(recovery.isConnected)toastError(error);}
       finally{recovery.disabled=false;}
     };
     s.querySelector(".ih-profile-grid").after(appearancePanel(),installPanel(),totpPanel(),devicePanel());
-    if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');mailLabel(danger,danger.textContent,"Permanently delete my account");danger.id='ih-delete-account';danger.type='button';s.append(danger);danger.onclick=async()=>{const currentPassword=await confirmPassword(uiText("注销账户","Delete account"),uiText("将永久删除 InboxHarbor 账户及本站数据。","Permanently delete your account and data on this site."),uiText("继续注销","Continue deletion"));if(!currentPassword)return;if(!confirm(uiText('你的 InboxHarbor 账户、本站邮件归档、通知和共享链接将被永久删除。Gmail / Microsoft 等原邮箱账户、邮件及标签不受影响。',"This permanently deletes your account, local mail archive, notifications and shared links. Your original mail accounts, messages and labels are unaffected.")))return;try{await request('/api/auth/me',{method:'DELETE',body:JSON.stringify({currentPassword})});lock();}catch(error){alert(error.message);}};}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});alert(uiText('密码已更新，请重新登录',"Password updated. Sign in again."));lock();}catch(error){alert(error.message);}};
+    if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');mailLabel(danger,danger.textContent,"Permanently delete my account");danger.id='ih-delete-account';danger.type='button';s.append(danger);danger.onclick=async()=>{const currentPassword=await confirmPassword(uiText("注销账户","Delete account"),uiText("将永久删除 InboxHarbor 账户及本站数据。","Permanently delete your account and data on this site."),uiText("继续注销","Continue deletion"));if(!currentPassword)return;if(!confirmAction(uiText('你的 InboxHarbor 账户、本站邮件归档、通知和共享链接将被永久删除。Gmail / Microsoft 等原邮箱账户、邮件及标签不受影响。',"This permanently deletes your account, local mail archive, notifications and shared links. Your original mail accounts, messages and labels are unaffected.")))return;try{await request('/api/auth/me',{method:'DELETE',body:JSON.stringify({currentPassword})});lock();}catch(error){toastError(error);}};}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});toast(uiText('密码已更新，请重新登录',"Password updated. Sign in again."),"success");lock();}catch(error){toastError(error);}};
     s.querySelector('#ih-logout-all').onclick=async()=>{await request('/api/auth/logout-all',{method:'POST'});lock();}; return s;
   }
     const adminWords={
@@ -4654,7 +4731,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       adminLabel(remove);
         remove.type="button";
         remove.onclick=()=>{
-          if(g.members.length&&!confirm(uiText("移除组后成员将恢复个人配额，确定继续？","Remove this group and restore personal limits for its members?")))return;
+          if(g.members.length&&!confirmAction(uiText("移除组后成员将恢复个人配额，确定继续？","Remove this group and restore personal limits for its members?")))return;
           data.groups.splice(i,1);draw();mailLabel(status,"修改尚未保存","Unsaved changes");
         };
         row.append(remove);form.append(row);
@@ -4769,9 +4846,9 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
           const text=element("div");
           text.style.cssText="min-width:0;overflow-wrap:anywhere";
           text.append(element("strong","",Object.hasOwn(labels,event.action)?labels[event.action]+" · "+event.action:event.action),
-            element("div","ih-muted",new Date(event.created_at).toLocaleString()+" · "+identity));
+            element("div","ih-muted",fmtDateTime(event.created_at)+" · "+identity));
           if(Object.hasOwn(eventsEn,event.action))mailLabel(text.firstChild,text.firstChild.textContent,eventsEn[event.action]+" · "+event.action);
-          if(!event.actor_email)mailLabel(text.lastChild,text.lastChild.textContent,new Date(event.created_at).toLocaleString()+" · "+(event.actor_kind==="deleted"?"Deleted user":"System or anonymous action"));
+          if(!event.actor_email)mailLabel(text.lastChild,text.lastChild.textContent,fmtDateTime(event.created_at)+" · "+(event.actor_kind==="deleted"?"Deleted user":"System or anonymous action"));
           row.append(text);list.append(row);
         }
         next=data.next;
@@ -4875,7 +4952,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         update("logoDataUrl",result);
         branding = { ...branding, logoDataUrl:result.logoDataUrl }; candidate = branding.logoDataUrl || ""; showPreview(candidate); refreshBrandMarks(); applyBranding(); input.value = "";
         mailLabel(status,result.logoDataUrl ? "Logo 已保存，登录页和侧边栏已同步更新。" : "已恢复默认 IH 标志。",result.logoDataUrl?"Logo saved. Sign-in page and sidebar updated.":"Default IH logo restored.");
-      } catch (error) { mailLabel(status,error.message,error.message); save.disabled = !candidate || candidate===branding.logoDataUrl; }
+      } catch (error) { statusError(status,error); save.disabled = !candidate || candidate===branding.logoDataUrl; }
       finally { reset.disabled = false; input.disabled = false; lockField("logoDataUrl",false); }
     }
     save.onclick = () => persistLogo(candidate); reset.onclick = () => persistLogo("");
@@ -4888,11 +4965,11 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       bar.append(undo,reload);
       controls[k]={info,undo,reload};
       undo.onclick=()=>{
-        if(!confirm(uiText("恢复上次保存前的"+zh+"？当前草稿将被替换。","Restore the previous "+en+" and discard current edits?")))return;
+        if(!confirmAction(uiText("恢复上次保存前的"+zh+"？当前草稿将被替换。","Restore the previous "+en+" and discard current edits?")))return;
         if(k==="siteName")persistName("",true);else persistLogo("",true);
       };
       reload.onclick=()=>{
-        if(confirm(uiText("重新读取将替换此项未保存的内容，继续？","Reload and discard unsaved changes to this field?")))readFields([k]);
+        if(confirmAction(uiText("重新读取将替换此项未保存的内容，继续？","Reload and discard unsaved changes to this field?")))readFields([k]);
       };
       return info;
     }
@@ -4907,7 +4984,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     function update(k,result){
       const c=controls[k],meta=result.fields[k];
       c.meta=meta;
-      const time=meta.updatedAt?" · "+new Date(meta.updatedAt).toLocaleString():"";
+      const time=meta.updatedAt?" · "+fmtDateTime(meta.updatedAt):"";
       const defaults=k==="siteName"?"InboxHarbor":"IH";
       mailLabel(c.info,(meta.configured?"后台设置":"系统默认")+" · 默认 "+defaults+" · 保存后立即生效"+time,
         (meta.configured?"Configured":"Default")+" · Default "+defaults+" · Applies immediately"+time);
@@ -4958,10 +5035,10 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     }
     if(!(currentUser.role==='owner'||currentUser.role==='admin'))return;
     const [users,invites]=await Promise.all([request('/api/auth/users'),request('/api/auth/invitations')]);const userBox=document.getElementById('ih-users');if(!userBox)return;userBox.replaceChildren();users.users.forEach(user=>{const row=element('div','ih-simple-row');row.append(element('span','',`${user.email} · ${user.role} · ${user.enabled?'启用':'已停用'}`));mailLabel(row.firstChild,row.firstChild.textContent,user.email+" · "+user.role+" · "+(user.enabled?"Enabled":"Disabled"));
-      if(user.role!=='owner'){const toggle=element('button','ih-button ih-button-quiet',user.enabled?'停用':'启用');adminLabel(toggle);toggle.onclick=async()=>{await request(`/api/auth/users/${user.id}`,{method:'PATCH',body:JSON.stringify({enabled:!user.enabled})});loadUserAreas();};row.append(toggle);if(currentUser.role==='owner'){const role=element('select');role.append(new Option('成员','user'),new Option('管理员','admin'));memberRoles(role);mailLabel(role,user.email+" 的角色","Role for "+user.email,"aria-label");role.value=user.role;role.onchange=async()=>{await request(`/api/auth/users/${user.id}`,{method:'PATCH',body:JSON.stringify({role:role.value})});loadUserAreas();};const erase=element('button','ih-button ih-button-danger','删除');adminLabel(erase);erase.onclick=async()=>{const currentPassword=await confirmPassword(uiText("删除成员","Delete member"),uiText(`将永久删除 ${user.email} 及其站内数据。请输入 Owner 密码。`,"Permanently delete "+user.email+" and their site data. Enter the owner password."),uiText("继续删除","Continue deletion"));if(!currentPassword||!confirm(uiText(`永久删除 ${user.email} 及其全部数据？`,"Permanently delete "+user.email+" and all their data?")))return;try{await request(`/api/auth/users/${user.id}`,{method:'DELETE',body:JSON.stringify({currentPassword})});loadUserAreas();}catch(error){alert(error.message);}};row.append(role,erase);}}userBox.append(row);});
+      if(user.role!=='owner'){const toggle=element('button','ih-button ih-button-quiet',user.enabled?'停用':'启用');adminLabel(toggle);toggle.onclick=async()=>{await request(`/api/auth/users/${user.id}`,{method:'PATCH',body:JSON.stringify({enabled:!user.enabled})});loadUserAreas();};row.append(toggle);if(currentUser.role==='owner'){const role=element('select');role.append(new Option('成员','user'),new Option('管理员','admin'));memberRoles(role);mailLabel(role,user.email+" 的角色","Role for "+user.email,"aria-label");role.value=user.role;role.onchange=async()=>{await request(`/api/auth/users/${user.id}`,{method:'PATCH',body:JSON.stringify({role:role.value})});loadUserAreas();};const erase=element('button','ih-button ih-button-danger','删除');adminLabel(erase);erase.onclick=async()=>{const currentPassword=await confirmPassword(uiText("删除成员","Delete member"),uiText(`将永久删除 ${user.email} 及其站内数据。请输入 Owner 密码。`,"Permanently delete "+user.email+" and their site data. Enter the owner password."),uiText("继续删除","Continue deletion"));if(!currentPassword||!confirmAction(uiText(`永久删除 ${user.email} 及其全部数据？`,"Permanently delete "+user.email+" and all their data?")))return;try{await request(`/api/auth/users/${user.id}`,{method:'DELETE',body:JSON.stringify({currentPassword})});loadUserAreas();}catch(error){toastError(error);}};row.append(role,erase);}}userBox.append(row);});
     const inviteBox=document.getElementById('ih-invites');inviteBox.replaceChildren();invites.invitations.forEach(invite=>{const row=element('div','ih-simple-row');row.append(element('span','',`${invite.email||'通用邀请'} · ${invite.role} · ${invite.accepted_at?'已接受':invite.revoked_at?'已撤销':'有效'}`));mailLabel(row.firstChild,row.firstChild.textContent,(invite.email||"Open invitation")+" · "+invite.role+" · "+(invite.accepted_at?"Accepted":invite.revoked_at?"Revoked":"Active"));
       if(!invite.accepted_at&&!invite.revoked_at){const cancel=element('button','ih-button ih-button-quiet','撤销');adminLabel(cancel);cancel.onclick=async()=>{await request(`/api/auth/invitations/${invite.id}`,{method:'DELETE'});loadUserAreas();};row.append(cancel);}inviteBox.append(row);});
-    const form=document.getElementById('ih-invite-form');form.onsubmit=async e=>{e.preventDefault();try{const values=Object.fromEntries(new FormData(form));const out=await request('/api/auth/invitations',{method:'POST',body:JSON.stringify(values)});const url=`${location.origin}${location.pathname}?invite=${encodeURIComponent(out.token)}`;const result=document.getElementById('ih-invite-result');result.textContent=url;await navigator.clipboard?.writeText(url);loadUserAreas();}catch(error){alert(error.message);}};
+    const form=document.getElementById('ih-invite-form');form.onsubmit=async e=>{e.preventDefault();try{const values=Object.fromEntries(new FormData(form));const out=await request('/api/auth/invitations',{method:'POST',body:JSON.stringify(values)});const url=`${location.origin}${location.pathname}?invite=${encodeURIComponent(out.token)}`;const result=document.getElementById('ih-invite-result');result.textContent=url;await navigator.clipboard?.writeText(url);loadUserAreas();}catch(error){toastError(error);}};
     document.getElementById("ih-audit")?.dispatchEvent(new CustomEvent("audit-users",{detail:users.users}));
     const publicBlock=document.getElementById('ih-public-registration');
     if(currentUser.role!=='owner')publicBlock?.remove();
@@ -4982,7 +5059,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       state=data;
       toggle.checked=data.enabled;
       authConfig.allowPublicRegistration=data.enabled;
-      const time=data.updatedAt?" · "+new Date(data.updatedAt).toLocaleString():"";
+      const time=data.updatedAt?" · "+fmtDateTime(data.updatedAt):"";
       mailLabel(summary,(data.configured?"后台设置":"系统默认")+" · 当前"+(data.enabled?"开启":"关闭")+" · 默认关闭 · 立即生效，无需重启"+time,
         (data.configured?"Configured":"Default")+" · "+(data.enabled?"On":"Off")+" · Off by default · Applies immediately without restart"+time);
     }
@@ -4990,7 +5067,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       if(busy||!active())return;
       const read=action==="read";
       const enabled=read?null:action==="undo"?state.previous:action==="reset"?false:toggle.checked;
-      if(!read&&enabled&&!confirm(uiText("开启公开注册后，任何访问者都能自行创建账号。确定开启？","Anyone visiting this site will be able to create an account. Enable public registration?"))){
+      if(!read&&enabled&&!confirmAction(uiText("开启公开注册后，任何访问者都能自行创建账号。确定开启？","Anyone visiting this site will be able to create an account. Enable public registration?"))){
         toggle.checked=state.enabled;return;
       }
       busy=true;
@@ -5346,7 +5423,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         mailLabel(reload,"重新加载并放弃未发布修改","Reload and discard unpublished changes");
         mailLabel(status,write?"帮助已发布，重新进入使用说明即可查看":"已加载当前版本",write?"Help published. Reopen Help to view it.":"Current version loaded");
         if(write&&root.querySelector("#ih-guide.active"))refreshGuide();
-      }catch(error){mailLabel(status,error.message,error.message);}
+      }catch(error){statusError(status,error);}
       finally{reload.disabled=false;details.inert=false;}
     }
     reload.onclick=()=>sync(false);
@@ -5371,12 +5448,16 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
   function guide() {
     const s = element("section", "ih-page");
     s.id = "ih-guide";
+    const en = isEnglish();
     if(currentUser?.role!=="owner"){
-      s.innerHTML='<div class="ih-section-head"><div><h1>邮箱使用帮助</h1><p class="ih-section-copy">管理自己的邮箱和通知，无需配置全站连接器。</p></div></div><div class="ih-guide-grid"><section class="ih-card"><h2>添加与授权邮箱</h2><ol><li>到“邮箱账户”查看 Google、Microsoft 连接状态。</li><li>点击“添加邮箱”，填写地址并选择对应平台。</li><li>点击该邮箱的“授权”，登录与此邮箱地址一致的服务商账号，并完成同意。</li><li>Microsoft 会显示设备代码，请在官方验证页面输入。</li></ol><p>若平台尚未配置，请联系站点 Owner。不要向管理员发送邮箱密码、验证码或令牌。</p></section><section class="ih-card"><h2>阅读与整理邮件</h2><p>在概览中按邮箱、发件人、日期、未读或收藏筛选邮件。勾选邮件或选择当前页后，可以批量标记已读、未读和收藏；这些标记仅作用于本站。</p><p>验证码可一键复制，是否有效以发件方为准。</p></section><section class="ih-card"><h2>设置自己的通知</h2><p>在“通知渠道”保存个人渠道，再配置邮箱、发件人、关键词规则。免打扰按所选时区暂缓通知，结束后自动投递。渠道测试会立即发送。</p><p>到通知历史查看失败原因和重试安排。</p></section><section class="ih-card"><h2>授权异常与账户安全</h2><p>网络异常可重试同步；授权失效可重新授权。全站连接器未配置或配置有误时，请联系站点 Owner。</p><p>在个人中心保存恢复码、管理共享链接；不再使用邮箱时可撤销授权。开启发信权限后需要重新授权。</p></section></div>';
+      s.innerHTML = en
+        ? '<div class="ih-section-head"><div><h1>Mail help</h1><p class="ih-section-copy">Manage your own mailboxes and notifications. Site connectors are handled by the owner.</p></div></div><div class="ih-guide-grid"><section class="ih-card"><h2>Add and authorize a mailbox</h2><ol><li>Open "Mail accounts" to see Google and Microsoft connection status.</li><li>Choose "Add mailbox", enter the address, and pick its provider.</li><li>Choose "Authorize" for that mailbox and sign in with the matching provider account.</li><li>Microsoft shows a device code; enter it on the official verification page.</li></ol><p>If a provider is not configured yet, contact the site owner. Never send your mail password, codes, or tokens to an administrator.</p></section><section class="ih-card"><h2>Read and organize mail</h2><p>Filter by mailbox, sender, date, unread, or starred on the overview. Select messages or the current page to batch-mark read, unread, or starred; these marks apply only on this site.</p><p>Verification codes can be copied in one tap; validity is up to the sender.</p></section><section class="ih-card"><h2>Your notifications</h2><p>Save a personal channel under "Notification channels", then set mailbox, sender, and keyword rules. Quiet hours pause delivery in your time zone and resume automatically. Channel tests send immediately.</p><p>Check notification history for failure reasons and retry schedules.</p></section><section class="ih-card"><h2>Weak networks and offline changes</h2><p>If the connection drops while marking mail read/starred, changing a category, or deleting local copies, the change is queued on this device and retried automatically when you reconnect. Sending mail is never queued: if sending is unconfirmed, check Sent mail before retrying.</p></section><section class="ih-card"><h2>Authorization problems and account safety</h2><p>Retry sync after network errors; re-authorize when access expires. If a site connector is missing or misconfigured, contact the site owner.</p><p>Keep recovery codes in your profile, manage share links there, and revoke access when you stop using a mailbox. Enabling sending requires authorizing again.</p></section></div>'
+        : '<div class="ih-section-head"><div><h1>邮箱使用帮助</h1><p class="ih-section-copy">管理自己的邮箱和通知，无需配置全站连接器。</p></div></div><div class="ih-guide-grid"><section class="ih-card"><h2>添加与授权邮箱</h2><ol><li>到“邮箱账户”查看 Google、Microsoft 连接状态。</li><li>点击“添加邮箱”，填写地址并选择对应平台。</li><li>点击该邮箱的“授权”，登录与此邮箱地址一致的服务商账号，并完成同意。</li><li>Microsoft 会显示设备代码，请在官方验证页面输入。</li></ol><p>若平台尚未配置，请联系站点 Owner。不要向管理员发送邮箱密码、验证码或令牌。</p></section><section class="ih-card"><h2>阅读与整理邮件</h2><p>在概览中按邮箱、发件人、日期、未读或收藏筛选邮件。勾选邮件或选择当前页后，可以批量标记已读、未读和收藏；这些标记仅作用于本站。</p><p>验证码可一键复制，是否有效以发件方为准。</p></section><section class="ih-card"><h2>设置自己的通知</h2><p>在“通知渠道”保存个人渠道，再配置邮箱、发件人、关键词规则。免打扰按所选时区暂缓通知，结束后自动投递。渠道测试会立即发送。</p><p>到通知历史查看失败原因和重试安排。</p></section><section class="ih-card"><h2>弱网与离线暂存</h2><p>断网时标记已读、收藏、改分类或删除本站副本，操作会暂存在本机，联网后自动重试。发信永不排队：发信结果未确认时，请先检查已发送邮件再重试。</p></section><section class="ih-card"><h2>授权异常与账户安全</h2><p>网络异常可重试同步；授权失效可重新授权。全站连接器未配置或配置有误时，请联系站点 Owner。</p><p>在个人中心保存恢复码、管理共享链接；不再使用邮箱时可撤销授权。开启发信权限后需要重新授权。</p></section></div>';
       return s;
     }
-    s.innerHTML =
-      '<div class="ih-section-head"><div><h1>使用与更新</h1><p class="ih-section-copy">项目目录以实际部署为准，部署指南示例为 /opt/inbox-harbor。已启用受控升级时，优先在后台安装签名版本，不要混用普通源码更新。</p></div></div><div class="ih-guide-grid"><section class="ih-card"><h2>受控升级（推荐）</h2><p>启用独立升级服务后，在“管理后台 → 系统版本”检查更新并安装签名版本；升级只替换应用镜像。未启用时，先按运维手册的“受控升级”一节配置独立服务与发布公钥。</p><pre class="ih-command">systemctl status inboxharbor-updater</pre><p class="ih-muted">受控升级启用后，不要再用普通源码更新方式更新同一实例，以免绕过签名校验与回滚。</p></section><section class="ih-card"><h2>首次 Docker 手动启动</h2><pre class="ih-command">cd /opt/inbox-harbor\ndocker compose build --pull\ndocker compose up -d\ndocker compose ps\ndocker compose exec -T inboxharbor npm run credentials</pre><p class="ih-muted">不需要在宿主机安装 Node.js；程序会自动生成管理口令。</p></section><section class="ih-card"><h2>更新前核对</h2><p>升级前先在后台创建手动备份并下载校验，确认主密钥可独立取回，再记录当前版本。普通源码更新仅适用于未启用独立升级服务的部署，具体步骤见运维手册，不要与受控升级混用。</p></section><section class="ih-card"><h2>非 Docker 临时运行</h2><pre class="ih-command">cd /opt/inbox-harbor\nnode --version\nnpm ci --omit=dev\nnpm start</pre><p class="ih-muted">Node 必须为 v24 或更高；关闭终端后程序会停止，生产环境建议使用 Docker。</p></section></div>';
+    s.innerHTML = en
+      ? '<div class="ih-section-head"><div><h1>Use and updates</h1><p class="ih-section-copy">The project directory depends on your deployment; the guide example is /opt/inbox-harbor. With controlled upgrades enabled, install signed releases from the admin console and do not mix in plain source updates.</p></div></div><div class="ih-guide-grid"><section class="ih-card"><h2>Controlled upgrades (recommended)</h2><p>After enabling the separate upgrade service, check for updates under "Admin → System version" and install the signed release; upgrades replace only the app image. If it is not enabled, follow the controlled-upgrade section of the operations manual to set up the service and release public key first.</p><pre class="ih-command">systemctl status inboxharbor-updater</pre><p class="ih-muted">Once controlled upgrades are on, do not update the same instance from source, or signature checks and rollback are bypassed.</p></section><section class="ih-card"><h2>First Docker start</h2><pre class="ih-command">cd /opt/inbox-harbor\ndocker compose build --pull\ndocker compose up -d\ndocker compose ps\ndocker compose exec -T inboxharbor npm run credentials</pre><p class="ih-muted">Node.js is not needed on the host; the app generates its admin token automatically.</p></section><section class="ih-card"><h2>IMAP IDLE watching</h2><p>IMAP IDLE watching is on by default for healthy IMAP accounts (inbox and junk folder) and can be turned off under "Admin → Automatic fetching". Polling remains the fallback when IDLE is unavailable.</p></section><section class="ih-card"><h2>Before upgrading</h2><p>Create a manual backup in the admin console and download-verify it, confirm the master key can be retrieved separately, and note the current version. Plain source updates are only for deployments without the upgrade service; see the operations manual and do not mix the two.</p></section><section class="ih-card"><h2>Running without Docker</h2><pre class="ih-command">cd /opt/inbox-harbor\nnode --version\nnpm ci --omit=dev\nnpm start</pre><p class="ih-muted">Node v24 or newer is required; closing the terminal stops the app. Docker is recommended for production.</p></section></div>'
+      : '<div class="ih-section-head"><div><h1>使用与更新</h1><p class="ih-section-copy">项目目录以实际部署为准，部署指南示例为 /opt/inbox-harbor。已启用受控升级时，优先在后台安装签名版本，不要混用普通源码更新。</p></div></div><div class="ih-guide-grid"><section class="ih-card"><h2>受控升级（推荐）</h2><p>启用独立升级服务后，在“管理后台 → 系统版本”检查更新并安装签名版本；升级只替换应用镜像。未启用时，先按运维手册的“受控升级”一节配置独立服务与发布公钥。</p><pre class="ih-command">systemctl status inboxharbor-updater</pre><p class="ih-muted">受控升级启用后，不要再用普通源码更新方式更新同一实例，以免绕过签名校验与回滚。</p></section><section class="ih-card"><h2>首次 Docker 手动启动</h2><pre class="ih-command">cd /opt/inbox-harbor\ndocker compose build --pull\ndocker compose up -d\ndocker compose ps\ndocker compose exec -T inboxharbor npm run credentials</pre><p class="ih-muted">不需要在宿主机安装 Node.js；程序会自动生成管理口令。</p></section><section class="ih-card"><h2>IMAP IDLE 监听</h2><p>IMAP IDLE 监听默认开启（收件箱与垃圾箱），可在“管理后台 → 全站自动收信”关闭。IDLE 不可用时仍按轮询取件。</p></section><section class="ih-card"><h2>更新前核对</h2><p>升级前先在后台创建手动备份并下载校验，确认主密钥可独立取回，再记录当前版本。普通源码更新仅适用于未启用独立升级服务的部署，具体步骤见运维手册，不要与受控升级混用。</p></section><section class="ih-card"><h2>非 Docker 临时运行</h2><pre class="ih-command">cd /opt/inbox-harbor\nnode --version\nnpm ci --omit=dev\nnpm start</pre><p class="ih-muted">Node 必须为 v24 或更高；关闭终端后程序会停止，生产环境建议使用 Docker。</p></section></div>';
     return s;
   }
   async function firstSync(account) {
@@ -5444,7 +5525,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
 
     } catch (err) {
       if (epoch !== sessionEpoch) return;
-      alert(err.message);
+      toastError(err);
       if (/口令/.test(err.message)) lock();
     }
   }
@@ -5473,7 +5554,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       const deadline =
         Date.now() +
         Math.min(Number(r.expiresIn || 600) * 1000, 10 * 60 * 1000);
-      alert(uiText(`Microsoft 授权页面已打开。\n请在页面输入设备代码：${r.userCode}`,`The Microsoft authorization page is open. Enter this device code: ${r.userCode}`));
+      toast(uiText(`Microsoft 授权页面已打开。\n请在页面输入设备代码：${r.userCode}`,`The Microsoft authorization page is open. Enter this device code: ${r.userCode}`));
       await new Promise((resolve, reject) => {
         const poll = async () => {
           if (popup.closed) {
@@ -5571,7 +5652,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         const status = element("small","ih-inline-feedback"); status.setAttribute("role","status"); test.parentElement.querySelector(".ih-inline-feedback")?.remove(); test.parentElement.append(status);
         test.disabled=true; mailLabel(test,"测试中…","Testing…");mailLabel(status,"正在发送测试通知…","Sending test notification…");
         try { const result=await request(`/api/v1/notifications/${type}/test`,{method:"POST",body:JSON.stringify({config:values,serviceId:card.dataset.serviceId})}); mailLabel(status,result.message||"测试请求已接受。",result.message&&!/^测试请求已接受。?$/.test(result.message)?result.message:"Test request accepted."); status.className="ih-inline-feedback success"; }
-        catch(error) { mailLabel(status,error.message,error.message); status.className="ih-inline-feedback error"; }
+        catch(error) { statusError(status,error); status.className="ih-inline-feedback error"; }
         finally { test.disabled=false; mailLabel(test,"测试","Test"); if(test.isConnected)loadNotificationHistory(1); }
       };
       const privacy=element("label","ih-field-label","通知内容");
@@ -5638,7 +5719,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     const exposed=channels.filter(c=>c.disclosure!=="private");
     if(exposed.length){
       const names=exposed.map(c=>catalog[c.type].name+"（"+(c.disclosure==="link"?"摘要及免登录全文链接":"摘要")+"）").join("、");
-      if(!confirm(uiText("以下渠道将收到邮件信息，包括待重试通知："+names+"。账户、发件人、主题及摘要可能包含验证码。免登录链接持有者可查看全文。确认保存？","These channels will receive mail details, including pending retries: "+exposed.map(c=>catalog[c.type].name+(c.disclosure==="link"?" (summary and public link)":" (summary)")).join(", ")+". Account, sender, subject and summary may contain verification codes. Anyone with a public link can read the full message. Save changes?")))return;
+      if(!confirmAction(uiText("以下渠道将收到邮件信息，包括待重试通知："+names+"。账户、发件人、主题及摘要可能包含验证码。免登录链接持有者可查看全文。确认保存？","These channels will receive mail details, including pending retries: "+exposed.map(c=>catalog[c.type].name+(c.disclosure==="link"?" (summary and public link)":" (summary)")).join(", ")+". Account, sender, subject and summary may contain verification codes. Anyone with a public link can read the full message. Save changes?")))return;
       for(const channel of exposed)channel.confirmDisclosure=true;
     }
     try {
@@ -5650,10 +5731,10 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
           channels,
         }),
       });
-      alert(uiText("通知设置已保存","Notification settings saved"));
+      toast(uiText("通知设置已保存","Notification settings saved"),"success");
       load();
     } catch (e) {
-      alert(e.message);
+      toastError(e);
     }
   }
   let healthCount=0,healthTimer,healthVersion=0;
@@ -5687,7 +5768,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     box.append(label,inspect,clear);
     async function view(onlyIssues){
       const selected=()=>root.querySelector("#ih-accounts-list")?.selectionKey?.()||"";
-      if(selected()&&!confirm(uiText("切换列表会清除已勾选的邮箱，继续吗？","Clear the current mailbox selection?")))return;
+      if(selected()&&!confirmAction(uiText("切换列表会清除已勾选的邮箱，继续吗？","Clear the current mailbox selection?")))return;
       const sequence=activeLoadSequence,epoch=sessionEpoch,selection=selected(),origin=root.querySelector(".ih-page.active");
       inspect.disabled=clear.disabled=true;
       try{
@@ -5778,13 +5859,13 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
           input.checked &&
           account.status === "active"
         ) {
-          alert(
+          toast(
             uiText("发信权限已开启，请点击“授权”重新完成 OAuth，授权平台才会授予发信范围。","Sending enabled. Select Authorize again to grant OAuth permission to send mail."),
           );
         }
       } catch (error) {
         input.checked = !input.checked;
-        alert(error.message);
+        toastError(error);
       } finally {
         input.disabled = false;
       }
@@ -5805,7 +5886,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     mailLabel(button,button.textContent,"Save push services");
     let revision;
     async function run(save){
-      if(save&&!confirm(uiText("变更地址会暂停对应渠道。所有用户需重新填写该渠道的配置并启用，确认继续？","Changing an address pauses the corresponding channel. All users must reconfigure and enable it again. Continue?")))return;
+      if(save&&!confirmAction(uiText("变更地址会暂停对应渠道。所有用户需重新填写该渠道的配置并启用，确认继续？","Changing an address pauses the corresponding channel. All users must reconfigure and enable it again. Continue?")))return;
       button.disabled=true;fields.forEach(x=>x.disabled=true);
       try{
         const input=Object.fromEntries(fields.map(x=>[x.name,x.value.trim()]));
@@ -5836,7 +5917,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       save.disabled=input.disabled=true;
       mailLabel(status,"正在保存…","Saving…");
       try{await request("/api/v1/imap-servers",{method:"PUT",body:JSON.stringify({rules:input.value})});mailLabel(status,"服务器设置已保存。","Server settings saved.");;}
-      catch(error){mailLabel(status,error.message,error.message);}
+      catch(error){statusError(status,error);}
       finally{save.disabled=input.disabled=false;}
     };
     return box;
@@ -5875,7 +5956,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         }
         status.textContent=uiText("可导入 "+counts.ready+" · 重复 "+counts.duplicate+" · 错误 "+counts.error,"Ready "+counts.ready+" · Duplicates "+counts.duplicate+" · Errors "+counts.error);
         save.disabled=!counts.ready;save.textContent=uiText("导入 "+counts.ready+" 个邮箱","Import accounts ("+counts.ready+")");
-      }catch(error){if(seq===sequence)status.textContent=error.message;}
+      }catch(error){if(seq===sequence)statusError(status,error);}
     };
     save.onclick=async()=>{
       file.disabled=close.disabled=save.disabled=true;
@@ -5885,7 +5966,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         groupFilter="";providerFilter=statusFilter="all";searchQuery="";accountPage=1;
         mailLabel(document.getElementById("ih-fetch-summary"),"已导入 "+out.count+" 个邮箱，请逐一完成授权或连接。","Imported "+out.count+" accounts. Authorize or connect each one separately.");
         await load();
-      }catch(error){status.textContent=error.message;file.value="";file.disabled=close.disabled=false;}
+      }catch(error){statusError(status,error);file.value="";file.disabled=close.disabled=false;}
     };
     dialog.append(box);root.append(dialog);dialog.showModal();
   }
@@ -5940,7 +6021,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         const data=await request("/api/accounts/imap",{method:"POST",body:JSON.stringify(payload)});
         if(verifyOnly){status.textContent=uiText("连接成功，尚未保存。","Connected successfully. Nothing has been saved yet.");return;}
         password.value="";dialog.close();await load(data.accountId);
-      }catch(error){status.textContent=error.message;}
+      }catch(error){statusError(status,error);}
       finally{busy=false;controls.forEach(n=>n.disabled=false);}
     };
     dialog.append(form);root.append(dialog);dialog.showModal();
@@ -5973,7 +6054,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         ),
       ];
       if (!emails.length) {
-        alert(uiText("请至少输入一个邮箱地址。","Enter at least one email address."));
+        toast(uiText("请至少输入一个邮箱地址。","Enter at least one email address."));
         return;
       }
       const submit = form.querySelector("[type=submit]");
@@ -5994,7 +6075,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       if (failed.length) {
         submit.disabled = false;
         submit.textContent = uiText("添加账户","Add accounts");
-        alert(
+        toast(
           uiText(`成功 ${emails.length - failed.length} 个，失败 ${failed.length} 个：${failed[0].reason.message}`,`${emails.length-failed.length} added, ${failed.length} failed: ${failed[0].reason.message}`),
         );
         return;
@@ -6075,7 +6156,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       box.querySelectorAll(".ih-org-details button").forEach(el=>el.disabled=!!box.batchSize);
       if(box.batchSize)mailLabel(count,"正在处理 "+box.batchSize+" 个邮箱…","Processing "+box.batchSize+" accounts…");
     };
-    const limit=()=>alert(uiText("一次最多选择 100 个邮箱，请分批操作。","Select up to 100 accounts per batch."));
+    const limit=()=>toast(uiText("一次最多选择 100 个邮箱，请分批操作。","Select up to 100 accounts per batch."),"error");
     master.onchange=()=>{
       if(master.checked&&picks.size+items.length-here()>100){update();limit();return;}
       for(const a of items)if(master.checked)picks.add(a.id);else picks.delete(a.id);
@@ -6101,7 +6182,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         const rows=selected(), ids=rows.map(a=>a.id);
         if(box.batchSize||!ids.length||ids.length>100||!bar.isConnected)return;
         const other=ids.length-here();
-        if(other>0&&!confirm(uiText("将对 "+ids.length+" 个邮箱执行“"+button.textContent+"”，其中 "+other+" 个在其他页。继续吗？",button.textContent+" for "+ids.length+" accounts, including "+other+" on other pages?")))return;
+        if(other>0&&!confirmAction(uiText("将对 "+ids.length+" 个邮箱执行“"+button.textContent+"”，其中 "+other+" 个在其他页。继续吗？",button.textContent+" for "+ids.length+" accounts, including "+other+" on other pages?")))return;
         if(action==="group")return editAccounts(rows);
         box.batchSize=ids.length;update();
         mailLabel(count,"正在处理 "+ids.length+" 个邮箱…","Processing "+ids.length+" accounts…");
@@ -6127,7 +6208,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
             await load();
             mailLabel(status,fetchMail?"同步成功 "+out.succeededCount+" 个，失败 "+out.failedCount+" 个，跳过 "+out.skippedCount+" 个":"已检测 "+out.checkedCount+" 个邮箱，结果见账户状态。",fetchMail?"Sync results: "+out.succeededCount+" succeeded, "+out.failedCount+" failed, "+out.skippedCount+" skipped.":"Accounts checked: "+out.checkedCount+". See account status for results.");
           }
-        }catch(error){mailLabel(status,error.message,error.message);}
+        }catch(error){statusError(status,error);}
         finally{box.batchSize=0;box.refreshBatch?.();}
       };
       bar.append(button);
@@ -6292,11 +6373,11 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       const healthState = health.state || (a.syncStatus === "failed" ? "network" : a.lastSyncAt ? "normal" : "unsynced");
       const healthLabel = health.label || ({normal:"同步正常",network:"网络异常",authorization:"需要重新授权",permission:"权限不足",paused:"同步已暂停",unsynced:"尚未同步",configuration:"连接器未配置",sync_failed:"同步失败",syncing:"同步中",unsupported:"历史账户"}[healthState] || "状态未知");
       const checked = element("div", "ih-last-checked");
-      checked.append(element("b", "", healthLabel), element("small", "", health.lastSyncedAt ? `最近同步：${new Date(health.lastSyncedAt).toLocaleString()}` : "最近同步：尚未同步"), element("small", "", health.nextSyncAt ? `下次同步：${new Date(health.nextSyncAt).toLocaleString()}` : "下次同步：未安排"), element("small", "", health.hint || a.lastSyncError || ""));
+      checked.append(element("b", "", healthLabel), element("small", "", health.lastSyncedAt ? `最近同步：${fmtDateTime(health.lastSyncedAt)}` : "最近同步：尚未同步"), element("small", "", health.nextSyncAt ? `下次同步：${fmtDateTime(health.nextSyncAt)}` : "下次同步：未安排"), element("small", "", health.hint || a.lastSyncError || ""));
     const healthEn={normal:"Sync healthy",network:"Network error",authorization:"Reauthorization required",permission:"Insufficient permissions",paused:"Sync paused",unsynced:"Not synced yet",configuration:"Connector not configured",sync_failed:"Sync failed",syncing:"Syncing",unsupported:"Legacy account"};
       mailLabel(checked.children[0],healthLabel,healthEn[healthState]||healthLabel);
-      mailLabel(checked.children[1],checked.children[1].textContent,"Last sync: "+(health.lastSyncedAt?new Date(health.lastSyncedAt).toLocaleString():"Never"));
-      mailLabel(checked.children[2],checked.children[2].textContent,"Next sync: "+(health.nextSyncAt?new Date(health.nextSyncAt).toLocaleString():"Not scheduled"));
+      mailLabel(checked.children[1],checked.children[1].textContent,"Last sync: "+(health.lastSyncedAt?fmtDateTime(health.lastSyncedAt):"Never"));
+      mailLabel(checked.children[2],checked.children[2].textContent,"Next sync: "+(health.nextSyncAt?fmtDateTime(health.nextSyncAt):"Not scheduled"));
       if(a.idleDelaySeconds>0&&healthState==="normal")checked.append(mailLabel(element("small",""),"空闲降频 · "+a.idleDelaySeconds+" 秒","Idle interval · "+a.idleDelaySeconds+" s"));
       if (a.oauthLinkPaused) {
         checked.append(mailLabel(element("small",""),"新授权已暂停，请联系站点管理员。","New authorizations are paused. Contact the site owner."));
@@ -6318,7 +6399,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
           const item = (result.results || []).find(row => row.accountId === a.id);
           fetchButton.title = item?.health?.hint || "";
           await load();
-        } catch (error) { alert(error.message); }
+        } catch (error) { toastError(error); }
         finally { fetchButton.disabled = false; mailLabel(fetchButton,"取件","Fetch"); }
       };
       const auth = element("button", "ih-button", "授权");
@@ -6340,7 +6421,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     bindAccountWord(del);
       del.type = "button";
       del.onclick = async () => {
-        if (!confirm(uiText(`删除 ${a.username} 的 InboxHarbor 连接？\n移除本站连接、授权信息及别名与网站记录，已归档邮件仍保留。不会删除 Gmail / Microsoft 等原邮箱账户、邮件，也不会更改原邮箱标签。`,`Remove the connection for ${a.username}?\nThis removes the local connection, credentials, aliases and website records. Archived messages remain. The original mail account, messages and labels will not change.`))) return;
+        if (!confirmAction(uiText(`删除 ${a.username} 的 InboxHarbor 连接？\n移除本站连接、授权信息及别名与网站记录，已归档邮件仍保留。不会删除 Gmail / Microsoft 等原邮箱账户、邮件，也不会更改原邮箱标签。`,`Remove the connection for ${a.username}?\nThis removes the local connection, credentials, aliases and website records. Archived messages remain. The original mail account, messages and labels will not change.`))) return;
         del.disabled = true;
         try {
           await request(`/api/accounts/${encodeURIComponent(a.id)}`, {
@@ -6349,7 +6430,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
           await load();
         } catch (error) {
           del.disabled = false;
-          alert(error.message);
+          toastError(error);
         }
       };
       const revoke = element("button", "ih-button ih-button-quiet", "撤销授权");
@@ -6357,7 +6438,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       revoke.type = "button";
       revoke.disabled = a.status !== "active";
       revoke.onclick = async () => {
-        if (!confirm(uiText(`撤销 ${a.username} 的 OAuth 授权？之后需要重新授权才能取件。`,`Revoke OAuth access for ${a.username}? You will need to authorize again to fetch mail.`))) return;
+        if (!confirmAction(uiText(`撤销 ${a.username} 的 OAuth 授权？之后需要重新授权才能取件。`,`Revoke OAuth access for ${a.username}? You will need to authorize again to fetch mail.`))) return;
         await request(`/api/accounts/${encodeURIComponent(a.id)}/revoke`, { method: "POST" });
         await load();
       };

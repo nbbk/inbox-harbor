@@ -138,14 +138,15 @@ async function verify(a,rules){
   await inbox(a,()=>true,rules);
   if(a.sendEnabled) await smtp(a,null,undefined,rules);
 }
-async function readBatch(a,client,box,extract){
+async function readBatch(a,client,box,extract,folder="INBOX"){
   const validity=String(box.uidValidity), last=Number(box.uidNext)-1;
   if(!/^\d+$/.test(validity)||!Number.isSafeInteger(last)||last<0) throw Error();
-  const bootstrap=a.syncCursor?.validity!==validity;
+  const saved=a.syncCursor?.folders?.[folder]||(folder==="INBOX"&&a.syncCursor?.validity?a.syncCursor:null);
+  const bootstrap=saved?.validity!==validity;
   const out={bootstrap,complete:true,cursor:{validity,uid:last},mails:[]};
-  if(!box.exists || (!bootstrap && last<=a.syncCursor.uid)) return out;
-  const range=bootstrap? Math.max(1,box.exists-14)+":"+box.exists : (a.syncCursor.uid+1)+":"+Math.min(last,a.syncCursor.uid+499);
-  const end=bootstrap?last:Math.min(last,a.syncCursor.uid+499);
+  if(!box.exists || (!bootstrap && last<=saved.uid)) return out;
+  const range=bootstrap? Math.max(1,box.exists-14)+":"+box.exists : (saved.uid+1)+":"+Math.min(last,saved.uid+499);
+  const end=bootstrap?last:Math.min(last,saved.uid+499);
   const fetched=(await client.fetchAll(range,{uid:true,size:true,envelope:true,internalDate:true},{uid:!bootstrap})).filter(r=>r.uid<=end).sort((a,b)=>a.uid-b.uid);
   // A server may repeat a row within one FETCH response; keep one per UID.
   const rows=[...new Map(fetched.map(r=>[r.uid,r])).values()];
@@ -172,16 +173,39 @@ async function readBatch(a,client,box,extract){
       if(parsed.replyTo)replies=parsed.replyTo.value||[];
       attachments=parsed.attachments.map(x=>({name:x.filename,size:x.size,contentType:x.contentType}));
     } else body="邮件超过 3 MiB，请在原邮箱查看正文及附件。";
-    const id="imap_"+validity+"_"+row.uid;
+    const id=(folder==="JUNK"?"imap_junk_":"imap_")+validity+"_"+row.uid;
     const {code,codeType,links}=extract(subject,body,body);
-    out.mails.push({id,threadRefs,messageId,inReplyTo,references,providerMessageId:id,account:a.username,provider:"imap",sender,...(replies?{replyTo:replies.length===1?replies[0]?.address||"":""}:{}),recipient:a.username,subject,content:body,
+    out.mails.push({id,threadRefs,messageId,inReplyTo,references,providerMessageId:id,account:a.username,provider:"imap",...(folder==="JUNK"?{folder:"junk"}:{}),sender,...(replies?{replyTo:replies.length===1?replies[0]?.address||"":""}:{}),recipient:a.username,subject,content:body,
       preview:body.slice(0,150),receivedAt:new Date(row.internalDate||Date.now()).toISOString(),code,codeType,links,attachments,hasAttachments:attachments.length>0});
   }
   return out;
 }
-const fetchMail=(a,extract,rules)=>inbox(a,(client,box)=>readBatch(a,client,box,extract),rules);
+async function junkBox(client){
+  if(typeof client.list!=="function")return null;
+  const boxes=await client.list().catch(()=>[]);
+  const junk=boxes.find(box=>box.specialUse==="\\Junk");
+  return junk?client.mailboxOpen(junk.path,{readOnly:true}):null;
+}
+// Item 14: sync INBOX plus the server junk folder (verification codes often
+// land there), each with its own UID cursor. Junk failures never fail the
+// INBOX sync; junk mail is stored as junk and does not notify (server merge).
+const fetchMail=(a,extract,rules)=>inbox(a,async(client,box)=>{
+  const inboxResult=await readBatch(a,client,box,extract,"INBOX");
+  const folders={INBOX:inboxResult.cursor};
+  let mails=inboxResult.mails,complete=inboxResult.complete;
+  try{
+    const junk=await junkBox(client);
+    if(junk){
+      const junkResult=await readBatch(a,client,junk,extract,"JUNK");
+      folders.JUNK=junkResult.cursor;
+      mails=mails.concat(junkResult.mails);
+      complete=complete&&junkResult.complete;
+    }
+  }catch{/* junk is best-effort */}
+  return {bootstrap:inboxResult.bootstrap,complete,cursor:{folders},mails};
+},rules);
 async function readAttachments(client,box,source){
-  const match=/^imap_(\d+)_(\d+)$/.exec(source);
+  const match=/^imap_(?:junk_)?(\d+)_(\d+)$/.exec(source);
   if(!match||String(box.uidValidity)!==match[1])throw Error();
   const uid=match[2];
   const info=await client.fetchOne(uid,{size:true,uid:true},{uid:true});
@@ -191,5 +215,12 @@ async function readAttachments(client,box,source){
   const parsed=await simpleParser(raw.source,{skipTextToHtml:true,skipImageLinks:true});
   return parsed.attachments.map(x=>({id:x.checksum,name:x.filename,size:x.content.length,load:async()=>x.content}));
 }
-const attachments=(a,source,rules)=>inbox(a,(client,box)=>readAttachments(client,box,source),rules);
+const attachments=(a,source,rules)=>inbox(a,async(client,box)=>{
+  if(/^imap_junk_/.test(source)){
+    const junk=await junkBox(client);
+    if(!junk)throw Error();
+    return readAttachments(client,junk,source);
+  }
+  return readAttachments(client,box,source);
+},rules);
 module.exports={attachments,readAttachments,validate,parseRules,parseEndpointToken,endpointConfig,endpoint,verify,fetchMail,smtp,readBatch,presets};

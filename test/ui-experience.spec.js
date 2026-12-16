@@ -518,8 +518,8 @@ test("Owner updates sync settings, refreshes metrics without losing edits and un
   await expect(concurrency).toBeEnabled();
   const idle=panel.locator('[name=idleMaxSeconds]');
   const watch=panel.locator('[name=imapIdleEnabled]');
-  await expect(watch).not.toBeChecked();
-  await watch.check();
+  await expect(watch).toBeChecked();
+  await watch.uncheck();
   const previousIdle=await idle.inputValue();
   await idle.fill('1800');
   const previous=await concurrency.inputValue();
@@ -532,13 +532,13 @@ test("Owner updates sync settings, refreshes metrics without losing edits and un
     await expect(panel.getByRole('button',{name:label,exact:true})).toBeVisible();
     await expect(concurrency).toHaveValue(next);
     await expect(idle).toHaveValue('1800');
-    await expect(watch).toBeChecked();
+    await expect(watch).not.toBeChecked();
     expect(updates).toEqual([]);
   }
   await panel.getByText("保存同步设置").click();
   await expect(panel.getByRole("status")).toContainText("已保存");
   await page.reload();
-  await expect(idle).toHaveValue("1800");await expect(watch).toBeChecked();
+  await expect(idle).toHaveValue("1800");await expect(watch).not.toBeChecked();
   await expect(concurrency).toHaveValue(next);
   await concurrency.fill("7");
   const refresh=page.waitForResponse(r=>r.url().endsWith("/api/v1/system/sync"));
@@ -549,7 +549,7 @@ test("Owner updates sync settings, refreshes metrics without losing edits and un
   page.once("dialog",d=>d.accept());
   await panel.getByText("撤销上次修改").click();
   await expect(concurrency).toHaveValue(previous);
-  await expect(idle).toHaveValue(previousIdle);await expect(watch).not.toBeChecked();
+  await expect(idle).toHaveValue(previousIdle);await expect(watch).toBeChecked();
 });
 
 test('Owner loads diagnostics on demand and exports a JSON report in memory',async({page})=>{
@@ -775,7 +775,7 @@ test('Owner upgrade requires trusted target and clears password after submit',as
     if(route.request().method()==='POST'){payload=route.request().postDataJSON();posts++;}
     return route.fulfill({json:route.request().method()==='POST'?{success:true}:payload?{phase:'reverted',ready:false}:{phase:'idle',ready:true}});
   });
-  await page.route('**/api/v1/system/version?check=release',route=>route.fulfill({json:{state:'newer',tag:'v2.0.0',signature:{status:'verified',compatible:true,digest,targetSchema:9}}}));
+  await page.route('**/api/v1/system/version?check=release',route=>route.fulfill({json:{state:'newer',tag:'v2.0.0',signature:{status:'verified',compatible:true,digest,targetSchema:10}}}));
   await page.route('**/api/v1/system/version?check=1',route=>route.fulfill({json:{status:'unavailable'}}));
   await unlock(page);
   await page.locator('[data-page="admin"]').first().click();
@@ -1776,11 +1776,8 @@ test("opening an unread message retries after a failed read update",async({page}
     r.fulfill({status:503,json:{message:"测试写入失败"}}):r.fulfill({json:{mail:{isRead:true}}}));
   await page.reload();
   const target=page.locator("#ih-mail-list .ih-mail-row").last();
-  const error=page.waitForEvent("dialog");
-  const click=target.click();
-  const notice=await error;
-  expect(notice.message()).toContain("测试写入失败");
-  await notice.accept();await click;
+  await target.click();
+  await expect(page.locator(".ih-toast-error").filter({hasText:"测试写入失败"})).toContainText("测试写入失败");
   await target.click();
   await expect.poll(()=>attempts).toBe(2);
 });
@@ -2675,7 +2672,7 @@ test('Owner checks uncertain upgrade submission and gets stage-specific guidance
     if(r.request().method()==='POST'){posts++;return r.fulfill({status:503,json:{message:'结果未确认'}});}
     return r.fulfill({json:state});
   });
-  await page.route('**/api/v1/system/version?check=release',r=>r.fulfill({json:{state:'newer',tag:'v2.0.0',signature:{status:'verified',compatible:true,digest,targetSchema:9}}}));
+  await page.route('**/api/v1/system/version?check=release',r=>r.fulfill({json:{state:'newer',tag:'v2.0.0',signature:{status:'verified',compatible:true,digest,targetSchema:10}}}));
   await page.route('**/api/v1/system/version?check=1',r=>r.fulfill({json:{status:'unavailable'}}));
   await unlock(page);
   await page.locator('[data-page="admin"]').first().click();
@@ -2738,8 +2735,8 @@ test('account batches preserve exact IDs across pages and clear on filtering',as
   await list.getByLabel('每页展示数量').selectOption('50');
   await expect(pick(0)).toBeChecked();
   await master.check();await go(2);await master.check();await go(3);
-  let warning;page.once('dialog',async d=>{warning=d.message();await d.accept();});
-  await master.click();expect(warning).toContain('100');
+  await master.click();
+  await expect(page.locator('.ih-toast-error').filter({hasText:'100'})).toContainText('一次最多选择 100 个邮箱');
   await expect(pick(100)).not.toBeChecked();
   await expect(bar).toContainText('已选 100 个');
   await bar.getByText('清空选择',{exact:true}).click();
@@ -2787,12 +2784,11 @@ test('mail selection spans pages with exact IDs, limits, confirmation and undo',
   await page.getByRole('button',{name:'撤销批量操作',exact:true}).click();
   await expect.poll(()=>undos).toBe(1);await expect(all).toBeEnabled();
   for(let i=1;i<=4;i++){await all.check();await turn(i*50);}
-  let message;
-  page.once('dialog',async d=>{message=d.message();await d.accept();});
-  await all.click();expect(message).toContain('200');
+  await all.click();
+  await expect(page.locator('.ih-toast').filter({hasText:'200'})).toContainText('最多选择 200 封');
   await expect(pick(200)).not.toBeChecked();
-  page.once('dialog',async d=>{message=d.message();await d.accept();});
-  await page.locator('#ih-trash-selected').click();expect(message).toContain('100');
+  await page.locator('#ih-trash-selected').click();
+  await expect(page.locator('.ih-toast').filter({hasText:'100'})).toContainText('移入回收站每次最多 100 封');
   await page.locator('#ih-mail-clear-selection').click();await expect(pin).toBeDisabled();
   await pick(200).check();await page.locator('#ih-mail-search').fill('different');
   await expect(count).toHaveText('已选择 0 封');

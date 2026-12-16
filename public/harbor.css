@@ -1832,3 +1832,11 @@ input:focus-visible {
     font-size: 13px;
   }
 }
+
+/* Unified toast feedback (item 27) */
+.ih-toasts{position:fixed;right:16px;bottom:16px;z-index:1200;display:flex;flex-direction:column;gap:8px;max-width:min(420px,calc(100vw - 32px))}
+.ih-toast{display:flex;align-items:flex-start;gap:8px;padding:12px 14px;border-radius:12px;background:var(--ih-surface,#1c2733);color:var(--ih-text,#eef4f8);border:1px solid var(--ih-border,#3a4a5a);box-shadow:0 10px 30px rgba(0,0,0,.35);font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+.ih-toast-error{border-color:#c0392b}
+.ih-toast-success{border-color:#2e8b57}
+.ih-toast-close{margin-left:auto;background:none;border:0;color:inherit;font-size:18px;line-height:1;cursor:pointer;padding:0 2px}
+@media (max-width:768px){.ih-toasts{left:16px;right:16px;bottom:76px;max-width:none}}
