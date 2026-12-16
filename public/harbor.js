@@ -473,7 +473,8 @@
     function stale(){
       timing.replaceChildren(mailLabel(element("p",""),"请刷新备份列表以查看最新计划状态。","Refresh backups for the latest schedule status."));
     }
-    box.addEventListener("schedule-stale",stale);
+    let scheduleVersion=0;
+    box.addEventListener("schedule-stale",()=>{scheduleVersion++;stale();});
     function showSchedule(s){
       timing.replaceChildren();
       if(!s)return;
@@ -591,6 +592,7 @@
           messageEn=(id?"Verified":"Backup created and verified")+" · Users: "+summary.users+" · Accounts: "+summary.accounts+" · Messages: "+summary.messages;
         }
         let data;
+        const requestedVersion=scheduleVersion;
         try{data=await request(url);}
         catch(error){
           stale();
@@ -598,7 +600,7 @@
           mailLabel(status,message+"，但列表刷新失败，请刷新备份列表。",messageEn+". List refresh failed. Refresh the backup list.");
           return;
         }
-        showSchedule(data.schedule);
+        if(requestedVersion===scheduleVersion)showSchedule(data.schedule);
         showFailures(data.failures);
         if(!dirty){
           interval.value=String(data.settings.intervalHours);
@@ -627,7 +629,7 @@
       }catch(error){
         mailLabel(status,error.message,error.message);
         if(["verify","preview","create","upload"].includes(action)){
-          try{const data=await request(url);showSchedule(data.schedule);showFailures(data.failures);}catch{stale();}
+          try{const version=scheduleVersion,data=await request(url);if(version===scheduleVersion)showSchedule(data.schedule);showFailures(data.failures);}catch{stale();}
         }
       }
       finally{box.querySelectorAll("button,input,select").forEach(x=>x.disabled=false);save.disabled=!loaded;}
