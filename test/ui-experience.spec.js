@@ -2705,7 +2705,9 @@ test('account batches preserve exact IDs across pages and clear on filtering',as
   const accounts=Array.from({length:101},(_,i)=>({id:'batch-'+i,username:'batch'+i+'@example.org',provider:'google',status:'active',syncEnabled:true,readEnabled:true}));
   const writes=[];
   await page.route('**/api/accounts',r=>r.fulfill({json:{success:true,accounts}}));
-  await page.route('**/api/accounts/organize',r=>{writes.push(r.request().postDataJSON());return r.fulfill({json:{success:true}});});
+  let release;
+  const hold=new Promise(resolve=>release=resolve);
+  await page.route('**/api/accounts/organize',async r=>{writes.push(r.request().postDataJSON());await hold;return r.fulfill({json:{success:true}});});
   await unlock(page);
   await page.locator('[data-page="accounts"]').first().click();
   const list=page.locator('#ih-accounts-list'),bar=list.locator('.ih-org-bar');
@@ -2723,6 +2725,14 @@ test('account batches preserve exact IDs across pages and clear on filtering',as
   page.once('dialog',d=>d.accept());await pause.click();
   await expect.poll(()=>writes.length).toBe(1);
   expect(writes[0].ids).toEqual(['batch-0','batch-11']);
+  try{
+    await go(2);
+    await expect(pause).toBeDisabled();
+    await expect(pick(11)).toBeDisabled();
+    await expect(master).toBeDisabled();
+    await expect(bar.getByText('恢复同步',{exact:true})).toBeDisabled();
+    await go(1);
+  }finally{release();}
   await expect(bar).toContainText('已选 0 个');
   await pick(0).check();
   await list.getByLabel('每页展示数量').selectOption('50');
