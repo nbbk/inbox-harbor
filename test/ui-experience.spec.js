@@ -2474,3 +2474,70 @@ test('backup schedule conflicts retain the draft until explicit reload and suppo
   await expect(button('撤销计划更改')).toBeDisabled();
   expect(actions).toEqual(['save','reset','undo']);
 });
+
+test('mobile mail timeout preserves reading and retries only the failed read',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await unlock(page);
+  await page.clock.install();
+  await mockMailExperience(page);
+  const reader=page.locator('#ih-mail-reader'),title=reader.locator('h2');
+  await expect(title).toHaveText('登录验证码');
+  await page.locator('#ih-auto-refresh').selectOption('0');
+  const refresh=page.locator('#ih-mail-refresh'),notice=page.locator('#ih-refresh-notice');
+  const retry=notice.getByRole('button',{name:'重试加载列表'});
+  let release;
+  const gate=new Promise(resolve=>release=resolve);
+  let calls=0;
+  await page.route('**/api/mails?*',async r=>{
+    calls++;
+    if(calls===1){await gate;return r.abort();}
+    return r.fallback();
+  });
+  const pending=page.waitForRequest('**/api/mails?*');
+  await refresh.click();
+  await pending;
+  try{
+    await page.clock.fastForward(2000);
+    await expect(notice).toContainText('加载较慢');
+    await expect(title).toHaveText('登录验证码');
+    await page.clock.fastForward(25000);
+    await expect(notice).toContainText('加载超时');
+    await expect(refresh).toBeEnabled();
+    await expect(title).toHaveText('登录验证码');
+  }finally{release();}
+  await retry.click();
+  await expect(retry).toBeHidden();
+  await expect.poll(()=>calls).toBe(2);
+  await expect(title).toHaveText('登录验证码');
+});
+
+test('new mail search cancels slow reads and retries the exact filter after failure',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await unlock(page);
+  await mockMailExperience(page);
+  await expect(page.locator('#ih-mail-reader h2')).toHaveText('登录验证码');
+  const search=page.locator('#ih-mail-search'),notice=page.locator('#ih-refresh-notice');
+  let release;
+  const gate=new Promise(resolve=>release=resolve);
+  const queries=[];
+  await page.route('**/api/mails?*',async r=>{
+    const q=new URL(r.request().url()).searchParams.get('q');
+    queries.push(q);
+    if(q==='slow'){await gate;return r.abort();}
+    if(queries.length===2)return r.abort('internetdisconnected');
+    return r.fallback();
+  });
+  const cancelled=page.waitForEvent('requestfailed',r=>new URL(r.url()).searchParams.get('q')==='slow');
+  await search.fill('slow');
+  await expect.poll(()=>queries.length).toBe(1);
+  try{
+    await search.fill('登录');
+    await expect(notice).toContainText('列表尚未更新');
+    await expect(search).toHaveValue('登录');
+  }finally{release();}
+  await cancelled;
+  await notice.getByRole('button').click();
+  await expect.poll(()=>queries).toEqual(['slow','登录','登录']);
+  await expect(notice).toBeEmpty();
+  await expect(search).toHaveValue('登录');
+});
