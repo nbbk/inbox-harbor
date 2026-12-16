@@ -2667,3 +2667,36 @@ test('Owner retries initial operator settings read without submitting',async({pa
   await expect(email).toBeEnabled();
   expect(requests).toEqual(['GET','GET']);
 });
+
+test('Owner checks uncertain upgrade submission and gets stage-specific guidance',async({page})=>{
+  let posts=0,state={phase:'idle',ready:true};
+  const digest='sha256:'+'c'.repeat(64);
+  await page.route('**/api/v1/system/upgrade',r=>{
+    if(r.request().method()==='POST'){posts++;return r.fulfill({status:503,json:{message:'结果未确认'}});}
+    return r.fulfill({json:state});
+  });
+  await page.route('**/api/v1/system/version?check=release',r=>r.fulfill({json:{state:'newer',tag:'v2.0.0',signature:{status:'verified',compatible:true,digest,targetSchema:9}}}));
+  await page.route('**/api/v1/system/version?check=1',r=>r.fulfill({json:{status:'unavailable'}}));
+  await unlock(page);
+  await page.locator('[data-page="admin"]').first().click();
+  const box=page.locator('#ih-version'),refresh=box.getByText('刷新升级状态',{exact:true});
+  const check=box.getByText('检查更新',{exact:true}),install=box.getByText('备份并升级',{exact:true});
+  await expect(box).toContainText('升级服务就绪');
+  await check.click();
+  await box.locator('input[autocomplete="current-password"]').fill('test-only');
+  page.once('dialog',d=>d.accept());
+  await install.click();
+  await expect(box).toContainText('请先刷新升级状态');
+  await check.click();
+  await expect(install).toBeHidden();
+  state={phase:'offline'};
+  await refresh.click();
+  await expect(box).toContainText('5 秒后重新查询');
+  state={phase:'failed',failure:'backup',ready:true};
+  await expect(box).toContainText('备份复核失败',{timeout:10000});
+  state={phase:'emergency',ready:false};
+  await refresh.click();
+  await expect(box).toContainText('保留原卷');
+  await expect(install).toBeHidden();
+  expect(posts).toBe(1);
+});
