@@ -226,7 +226,7 @@
       }
       if (!r.ok) {
         if (r.status === 401 && (body.sessionChanged||!url.startsWith("/api/auth/"))) lock(!body.sessionChanged);
-        throw Object.assign(new Error([body.message || body.error?.label || "请求失败", body.error?.hint].filter(Boolean).join("：")),{responseCode:body.code});
+        throw Object.assign(new Error([body.message || body.error?.label || "请求失败", body.error?.hint].filter(Boolean).join("：")),{responseCode:body.code,publishedId:body.publishedId});
       }
       return body;
     });
@@ -612,6 +612,24 @@
     mailLabel(draft,"备份计划尚未保存，当前仍按已保存的计划执行。","Unsaved backup schedule. The saved schedule is still in effect.");
     status.before(draft);
     interval.onchange=keep.oninput=()=>{dirty=true;draft.hidden=false;};
+    function renderBackupItems(data){
+        list.replaceChildren();
+        for(const item of data.items){
+          const row=element("div","ih-org-bar"),check=element("button","ih-button ih-button-quiet","校验"),link=element("a","ih-button ih-button-quiet","下载加密包");
+          check.type="button";check.onclick=()=>run("verify",item.id);
+          link.href=url+"/"+encodeURIComponent(item.id)+"/download";
+          const preview=element("button","ih-button ih-button-quiet","恢复预览");preview.type="button";preview.onclick=()=>run("preview",item.id);
+          const upload=element("button","ih-button ih-button-quiet","上传到 WebDAV");upload.type="button";
+          upload.onclick=()=>{if(confirm(uiText("将这份加密备份上传到已保存的 WebDAV 目录？","Upload this encrypted backup to the saved WebDAV directory?")))run("upload",item.id);};
+          row.append(element("span","",(item.id.startsWith("auto-")?"自动":"手动")+" · "+new Date(item.created).toLocaleString()+" · "+Math.ceil(item.bytes/1024)+" KiB"),check,preview,link,upload);
+          mailLabel(row.firstChild,row.firstChild.textContent,(item.id.startsWith("auto-")?"Automatic":"Manual")+" · "+new Date(item.created).toLocaleString()+" · "+Math.ceil(item.bytes/1024)+" KiB");
+          mailLabel(check,check.textContent,"Verify");
+          mailLabel(preview,preview.textContent,"Restore preview");
+          mailLabel(link,link.textContent,"Download encrypted file");
+          mailLabel(upload,upload.textContent,"Upload to WebDAV");
+          list.append(row);
+        }
+    }
     async function run(action,id){
       if(action==="reload"&&dirty&&!confirm(uiText("放弃未保存修改，读取最新备份计划？","Discard unsaved edits and reload the backup schedule?")))return;
       if(["reset","undo","save"].includes(action)){
@@ -663,28 +681,20 @@
         else if(meta?.revision!==data.policy?.revision)warnConflict();
 
         loaded=true;
-        list.replaceChildren();
-        for(const item of data.items){
-          const row=element("div","ih-org-bar"),check=element("button","ih-button ih-button-quiet","校验"),link=element("a","ih-button ih-button-quiet","下载加密包");
-          check.type="button";check.onclick=()=>run("verify",item.id);
-          link.href=url+"/"+encodeURIComponent(item.id)+"/download";
-          const preview=element("button","ih-button ih-button-quiet","恢复预览");preview.type="button";preview.onclick=()=>run("preview",item.id);
-          const upload=element("button","ih-button ih-button-quiet","上传到 WebDAV");upload.type="button";
-          upload.onclick=()=>{if(confirm(uiText("将这份加密备份上传到已保存的 WebDAV 目录？","Upload this encrypted backup to the saved WebDAV directory?")))run("upload",item.id);};
-          row.append(element("span","",(item.id.startsWith("auto-")?"自动":"手动")+" · "+new Date(item.created).toLocaleString()+" · "+Math.ceil(item.bytes/1024)+" KiB"),check,preview,link,upload);
-          mailLabel(row.firstChild,row.firstChild.textContent,(item.id.startsWith("auto-")?"Automatic":"Manual")+" · "+new Date(item.created).toLocaleString()+" · "+Math.ceil(item.bytes/1024)+" KiB");
-          mailLabel(check,check.textContent,"Verify");
-          mailLabel(preview,preview.textContent,"Restore preview");
-          mailLabel(link,link.textContent,"Download encrypted file");
-          mailLabel(upload,upload.textContent,"Upload to WebDAV");
-          list.append(row);
-        }
+        renderBackupItems(data);
         mailLabel(status,message||(data.busy?"任务执行中，请稍后刷新":data.items.length?"共 "+data.items.length+" 份备份":"还没有备份"),messageEn||(data.busy?"Task running. Refresh later.":data.items.length?"Backups: "+data.items.length:"No backups yet"));
       }catch(error){
         mailLabel(status,error.message,error.message);
         if(error.responseCode==="SCHEDULE_CHANGED"){warnConflict();mailLabel(status,"保存未完成，计划版本已变化。","Not saved. Schedule revision changed.");}
         if(["verify","preview","create","upload"].includes(action)){
-          try{const version=scheduleVersion,data=await request(url);if(version===scheduleVersion)showSchedule(data.schedule);showFailures(data.failures);}catch{stale();}
+          const published=action==="create"&&typeof error.publishedId==="string";
+          if(published)mailLabel(status,error.message,"Backup created and verified, but audit recording failed. Check backups and database status before retrying.");
+          try{
+            const version=scheduleVersion,data=await request(url);
+            if(version===scheduleVersion)showSchedule(data.schedule);
+            showFailures(data.failures);
+            if(published)renderBackupItems(data);
+          }catch{stale();}
         }
       }
       finally{box.querySelectorAll("button,input,select").forEach(x=>x.disabled=false);save.disabled=!loaded||conflict;
