@@ -20,6 +20,17 @@ async function drill(){
   git('-c','user.name=Drill','-c','user.email=ci@example.invalid','commit','-qm','fixture');
   process.env.INBOXHARBOR_REVISION=git('rev-parse','HEAD');
   process.env.INBOXHARBOR_MASTER_KEY=crypto.randomBytes(32).toString('hex');
+  for(const [file,content] of [['compose.override.yaml','services: {}'],['.env','COMPOSE_FILE=compose.yaml:compose.upgrade.yaml']]){
+    fs.writeFileSync(file,content,{flag:'wx'});
+    try{
+      for(const script of ['start-linux.sh','update-linux.sh']){
+        const result=require('node:child_process').spawnSync('sh',['scripts/'+script],{encoding:'utf8'});
+        assert.equal(result.status,1);
+        assert.match(result.stderr,/自定义 Compose/);
+      }
+    }finally{fs.unlinkSync(file);}
+  }
+  console.log('Overrides and dotenv Compose selection refused before first container');
   // Do not log the output of the credentials command.
   execFileSync('sh',['scripts/start-linux.sh'],{env:{...process.env,INBOXHARBOR_REVISION:'unknown'},stdio:['ignore','ignore','inherit']});
   const initial=await operations.inspect();
