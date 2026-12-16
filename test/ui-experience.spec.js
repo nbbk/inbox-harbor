@@ -142,9 +142,25 @@ test.describe("mail experience", () => {
     await expect(page.locator("#ih-mail-sender")).toHaveValue("alerts@example.com");
     await post("logout",{});
     await post("login",{email,password});
+    const privateCalls=[];
+    page.on("request",r=>{if(new URL(r.url()).pathname==="/api/v1/connectors")privateCalls.push(r.method());});
+    await page.route("**/api/v1/connectors/status",r=>r.fulfill({json:{providers:{google:{configured:true},microsoft:{configured:false}}}}));
     await page.reload();
     await expect(page.locator(".ih-user-email")).toHaveText(email);
     await expect(page.locator("#ih-mail-sender")).toHaveValue("other@example.com");
+    await page.locator('.ih-nav [data-page="accounts"]').click();
+    const box=page.locator("#ih-connector-status");
+    const language=name=>page.locator(".ih-head").getByText(name,{exact:true}).click();
+    await expect(box).toContainText("Google：已配置");
+    await expect(box).toContainText("Microsoft：尚未配置");
+    await language("English");
+    await expect(box).toContainText("Google: Configured");
+    await expect(box).toContainText("Microsoft: Not configured");
+    await expect(page.locator('[data-page="connectors"],#cx-secret')).toHaveCount(0);
+    await language("简体中文");
+    await expect(box).toContainText("Google：已配置");
+    await expect(box).toContainText("Microsoft：尚未配置");
+    expect(privateCalls).toEqual([]);
   });
 
   test("latest mail request wins when an older response arrives later", async ({ page }) => {
@@ -353,6 +369,10 @@ test("organize accounts, filter and pause only the selected page",async({page})=
     }
   }
   await page.getByRole("button",{name:"暂停同步",exact:true}).click();
+  await expect(page.locator("#ih-fetch-summary")).toContainText("1 个邮箱已暂停同步");
+  await page.locator(".ih-head").getByText("English",{exact:true}).click();
+  await expect(page.locator("#ih-fetch-summary")).toHaveText("Sync paused: 1");
+  await page.locator(".ih-head").getByText("简体中文",{exact:true}).click();
   await expect(page.locator("#ih-fetch-summary")).toContainText("1 个邮箱已暂停同步");
   const enabled=await page.evaluate(async names=>{
     const {accounts}=await(await fetch("/api/accounts")).json();
