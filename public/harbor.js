@@ -5870,8 +5870,12 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       if(one) Object.assign(changes,{remark:fields.remark.value,tags:fields.tags.value.split(/[,，]/).map(v=>v.trim()).filter(Boolean),sortOrder:Number(fields.sortOrder.value),pinned:fields.pinned.checked});
       const save=form.querySelector("[type=submit]");
       save.disabled=true;
+      const list=document.getElementById("ih-accounts-list");
+      if(list.batchSize){save.disabled=false;return;}
+      list.batchSize=items.length;list.refreshBatch?.();
       try{await organize(items.map(a=>a.id),changes);dialog.close();}
       catch(error){form.querySelector("[role=status]").textContent=error.message;save.disabled=false;}
+      finally{list.batchSize=0;list.refreshBatch?.();}
     };
     dialog.append(form);root.append(dialog);dialog.showModal();
   }
@@ -5892,7 +5896,11 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       master.checked=visible>0&&visible===items.length;
       master.indeterminate=visible>0&&visible<items.length;
       for(const [id,c] of checks)c.checked=picks.has(id);
-      buttons.forEach(b=>b.disabled=!n);
+      buttons.forEach(b=>b.disabled=!n||!!box.batchSize);
+      master.disabled=!items.length||!!box.batchSize;
+      checks.forEach(c=>c.disabled=!!box.batchSize);
+      box.querySelectorAll(".ih-org-details button").forEach(el=>el.disabled=!!box.batchSize);
+      if(box.batchSize)mailLabel(count,"正在处理 "+box.batchSize+" 个邮箱…","Processing "+box.batchSize+" accounts…");
     };
     const limit=()=>alert(uiText("一次最多选择 100 个邮箱，请分批操作。","Select up to 100 accounts per batch."));
     master.onchange=()=>{
@@ -5918,12 +5926,11 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       button.type="button";
       button.onclick=async()=>{
         const rows=selected(), ids=rows.map(a=>a.id);
-        if(!ids.length||ids.length>100||!bar.isConnected)return;
+        if(box.batchSize||!ids.length||ids.length>100||!bar.isConnected)return;
         const other=ids.length-here();
         if(other>0&&!confirm(uiText("将对 "+ids.length+" 个邮箱执行“"+button.textContent+"”，其中 "+other+" 个在其他页。继续吗？",button.textContent+" for "+ids.length+" accounts, including "+other+" on other pages?")))return;
         if(action==="group")return editAccounts(rows);
-        buttons.forEach(b=>b.disabled=true);
-        master.disabled=true;checks.forEach(c=>c.disabled=true);
+        box.batchSize=ids.length;update();
         mailLabel(count,"正在处理 "+ids.length+" 个邮箱…","Processing "+ids.length+" accounts…");
         const status=document.getElementById("ih-fetch-summary");
         try{
@@ -5948,15 +5955,17 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
             mailLabel(status,fetchMail?"同步成功 "+out.succeededCount+" 个，失败 "+out.failedCount+" 个，跳过 "+out.skippedCount+" 个":"已检测 "+out.checkedCount+" 个邮箱，结果见账户状态。",fetchMail?"Sync results: "+out.succeededCount+" succeeded, "+out.failedCount+" failed, "+out.skippedCount+" skipped.":"Accounts checked: "+out.checkedCount+". See account status for results.");
           }
         }catch(error){mailLabel(status,error.message,error.message);}
-        finally{master.disabled=false;checks.forEach(c=>c.disabled=false);update();}
+        finally{box.batchSize=0;box.refreshBatch?.();}
       };
       bar.append(button);
     }
+    box.refreshBatch=update;
     update();box.append(bar);
     return a=>{
       const input=element("input","ih-org-check");
       input.type="checkbox";input.setAttribute("aria-label","选择 "+a.username);
     mailLabel(input,"选择 "+a.username,"Select "+a.username,"aria-label");
+      input.disabled=!!box.batchSize;
       input.checked=picks.has(a.id);
       input.onchange=()=>{
         if(input.checked&&picks.size>=100){update();limit();return;}
@@ -6068,7 +6077,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       const details=element("div","ih-org-details");
       const edit=element("button","ih-button ih-button-quiet","整理");
     bindAccountWord(edit);
-      edit.type="button";edit.onclick=()=>editAccounts([a]);
+      edit.type="button";edit.disabled=!!box.batchSize;edit.onclick=()=>{if(!box.batchSize)editAccounts([a]);};
       details.append(accountCheck(a),edit);
       if(a.pinned)details.append(bindAccountWord(element("span","ih-muted","已置顶")));
       if(a.groupName){
