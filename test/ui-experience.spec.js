@@ -116,6 +116,41 @@ test.describe("mail experience", () => {
     await page.locator(".ih-test").first().click();
     await expect(page.locator(".ih-inline-feedback")).toContainText("测试请求已接受");
   });
+  test("notification language keeps unsaved rules, channel settings and history",async({page})=>{
+    await unlock(page);
+    const writes=[];
+    await page.route("**/api/v1/notification-rules",r=>{
+      if(r.request().method()!=="GET")writes.push(r.request().method());
+      return r.fulfill({json:{policy:{rules:[{id:"sample",enabled:true,sender:"initial",keyword:"old",channelIds:["channel-a"]}],quietHours:{enabled:false,start:"22:00",end:"08:00",timeZone:"UTC"},dedupeMinutes:0}}});
+    });
+    await mockMailExperience(page);
+    await page.locator('.ih-nav [data-page="notifications"]').click();
+    const sender=page.locator(".ih-rule-sender"), keyword=page.locator(".ih-rule-keyword"), enabled=page.locator(".ih-rule-enabled");
+    await expect(sender).toHaveValue("initial");
+    await sender.fill("alerts@example.org");
+    await keyword.fill("通知历史");
+    await enabled.uncheck();
+    await page.locator("#ih-quiet-start").fill("21:35");
+    await page.locator(".ih-disclosure").selectOption("link");
+    await page.locator("#ih-share-days").fill("17");
+    await page.locator("#ih-rule-preview summary").click();
+    await page.locator('#ih-rule-preview [name=subject]').fill("模拟主题");
+    for(const [language,save,state,preview] of [["English","Save rules","Delivery failed","Run preview"],["简体中文","保存规则","发送失败","运行预览"]]){
+      await page.locator(".ih-head").getByText(language,{exact:true}).click();
+      await expect(page.locator("#ih-rules-save")).toHaveText(save);
+      await expect(page.locator("#ih-rule-preview button")).toHaveText(preview);
+      await expect(page.locator('#ih-rule-preview [name=subject]')).toHaveValue("模拟主题");
+      await expect(page.locator(".ih-delivery-state")).toHaveText(state);
+      await expect(page.locator("#ih-delivery-history")).toContainText("登录验证码");
+      await expect(sender).toHaveValue("alerts@example.org");
+      await expect(keyword).toHaveValue("通知历史");
+      await expect(enabled).not.toBeChecked();
+      await expect(page.locator("#ih-quiet-start")).toHaveValue("21:35");
+      await expect(page.locator(".ih-disclosure")).toHaveValue("link");
+      await expect(page.locator("#ih-share-days")).toHaveValue("17");
+      expect(writes).toEqual([]);
+    }
+  });
 
   test("filter reset and per-user storage restore without cross-user leakage", async ({ page }) => {
     await unlock(page);
