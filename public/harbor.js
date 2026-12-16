@@ -320,7 +320,7 @@
     ];
     panel.innerHTML=`<h2>全站功能开关</h2><p class="ih-muted">默认全部开启。保存后服务端立即执行，其他已打开的页面刷新后更新入口。已开始的请求可能继续完成。公开注册在上方单独管理。</p>
       <fieldset disabled style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px;border:0;padding:12px 0;min-width:0"></fieldset>
-      <p class="ih-muted">关闭定时发送或邮箱发信会停止所有待发预约。重新开启或撤销设置不会补发，用户可在定时发件箱转为草稿。关闭快捷查询 API 仅停用 /api/accounts/lookup，不影响网页验证码中心。该接口需要登录，每用户每分钟最多 30 次，全站 600 次。关闭资料导出会停用批量下载入口，用户仍能查看和复制本人可见的邮箱资料。关闭新增连接不影响已绑定邮箱的收信与 OAuth 续期。发信与通知渠道分别控制。暂停通知时新邮件不会补推，已有待重试记录恢复后继续处理。</p>
+      <p class="ih-muted">关闭定时发送或邮箱发信会停止所有待发预约。重新开启或撤销设置不会补发，用户可在定时发件箱转为草稿。关闭快捷查询 API 仅停用 /api/accounts/lookup，不影响网页验证码中心。该接口需要登录，每用户每分钟最多 30 次，全站 600 次。关闭资料导出会停用批量下载入口，用户仍能查看和复制本人可见的邮箱资料。暂停新增 OAuth 连接后，待授权及已撤销的邮箱不能完成绑定。保留刷新凭据的邮箱仍可收信与重新授权。发信与通知渠道分别控制。暂停通知时新邮件不会补推，已有待重试记录恢复后继续处理。</p>
       <p class="ih-muted">暂停分享后通知指向登录页。重新开启时，未过期且未撤销的旧链接可再次访问。暂停邀请不会撤销已有邀请。</p>
       <div class="ih-org-bar"><button class="ih-button">保存功能开关</button><button class="ih-button ih-button-quiet">恢复全部开启</button><button class="ih-button ih-button-quiet">撤销上次更改</button><button class="ih-button ih-button-quiet">重新读取开关</button></div><p role="status"></p>`;
     const fields=panel.querySelector("fieldset"),buttons=[...panel.querySelectorAll("button")],status=panel.querySelector("[role=status]");
@@ -328,7 +328,7 @@
     mailLabel(panel.firstChild,"全站功能开关","Site features");
     const [intro,effects,sharing]=panel.querySelectorAll("p.ih-muted");
     mailLabel(intro,intro.textContent,"All features are enabled by default. Changes apply on the server immediately. Refresh other open pages to update controls. Requests in progress may finish. Public registration is managed separately above.");
-    mailLabel(effects,effects.textContent,"Disabling scheduling or sending stops all pending deliveries. Re-enabling or undoing will not send them. Users can move them to drafts from Scheduled. Disabling lookup only affects /api/accounts/lookup. The web code center stays available. Lookup requires sign-in and allows 30 requests per user and 600 per site each minute. Disabling export removes bulk downloads. Users can still view and copy their own visible account details. Disabling new connections leaves existing retrieval and OAuth renewal intact. Sending and notifications are separate. New alerts missed during a pause are not replayed. Pending retries resume when enabled.");
+    mailLabel(effects,effects.textContent,"Disabling scheduling or sending stops all pending deliveries. Re-enabling or undoing will not send them. Users can move them to drafts from Scheduled. Disabling lookup only affects /api/accounts/lookup. The web code center stays available. Lookup requires sign-in and allows 30 requests per user and 600 per site each minute. Disabling export removes bulk downloads. Users can still view and copy their own visible account details. Pausing new OAuth connections blocks pending and revoked accounts from linking. Accounts with stored refresh credentials can still retrieve mail and reauthorize. Sending and notifications are separate. New alerts missed during a pause are not replayed. Pending retries resume when enabled.");
     mailLabel(sharing,sharing.textContent,"When sharing is paused, notifications point to sign-in. Re-enabling sharing restores unexpired links that have not been revoked. Pausing invitations does not revoke existing invitations.");
     const captions=["Save features","Enable all","Undo last change","Reload features"];
     buttons.forEach((button,i)=>mailLabel(button,button.textContent,captions[i]));
@@ -5696,7 +5696,9 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       mailLabel(checked.children[1],checked.children[1].textContent,"Last sync: "+(health.lastSyncedAt?new Date(health.lastSyncedAt).toLocaleString():"Never"));
       mailLabel(checked.children[2],checked.children[2].textContent,"Next sync: "+(health.nextSyncAt?new Date(health.nextSyncAt).toLocaleString():"Not scheduled"));
       if(a.idleDelaySeconds>0&&healthState==="normal")checked.append(mailLabel(element("small",""),"空闲降频 · "+a.idleDelaySeconds+" 秒","Idle interval · "+a.idleDelaySeconds+" s"));
-      if ((a.provider === "imap" ? ["sync_failed","network"] : ["authorization","permission","configuration","sync_failed","network"]).includes(healthState)) {
+      if (a.oauthLinkPaused) {
+        checked.append(mailLabel(element("small",""),"新授权已暂停，请联系站点管理员。","New authorizations are paused. Contact the site owner."));
+      } else if ((a.provider === "imap" ? ["sync_failed","network"] : ["authorization","permission","configuration","sync_failed","network"]).includes(healthState)) {
         const recover = element("button", "ih-button ih-button-quiet", healthState === "authorization" ? "重新授权" : ["sync_failed","network"].includes(healthState) ? "重试同步" : healthState === "configuration" ? (currentUser?.role === "owner" ? "配置连接器" : "联系管理员") : "检查权限");
     bindAccountWord(recover);
         recover.type="button";
@@ -5720,6 +5722,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       const auth = element("button", "ih-button", "授权");
     bindAccountWord(auth);
       auth.type = "button";
+      if(a.oauthLinkPaused){auth.disabled=true;mailLabel(auth,"授权已暂停","Authorization paused");}
       auth.onclick = async () => {
         auth.disabled = true;
         mailLabel(auth,"正在授权…","Authorizing…");
