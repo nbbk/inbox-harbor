@@ -3915,6 +3915,27 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');mailLabel(danger,danger.textContent,"Permanently delete my account");danger.id='ih-delete-account';danger.type='button';s.append(danger);danger.onclick=async()=>{const currentPassword=await confirmPassword(uiText("注销账户","Delete account"),uiText("将永久删除 InboxHarbor 账户及本站数据。","Permanently delete your account and data on this site."),uiText("继续注销","Continue deletion"));if(!currentPassword)return;if(!confirm(uiText('你的 InboxHarbor 账户、本站邮件归档、通知和共享链接将被永久删除。Gmail / Microsoft 等原邮箱账户、邮件及标签不受影响。',"This permanently deletes your account, local mail archive, notifications and shared links. Your original mail accounts, messages and labels are unaffected.")))return;try{await request('/api/auth/me',{method:'DELETE',body:JSON.stringify({currentPassword})});lock();}catch(error){alert(error.message);}};}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});alert(uiText('密码已更新，请重新登录',"Password updated. Sign in again."));lock();}catch(error){alert(error.message);}};
     s.querySelector('#ih-logout-all').onclick=async()=>{await request('/api/auth/logout-all',{method:'POST'});lock();}; return s;
   }
+    const adminWords={
+    "管理后台":"Administration","仅展示必要的成员、邀请与实例审计信息。":"Review members, invitations and site audit events.",
+    "成员":"Members","管理员":"Admin","创建邀请":"Create invitation","生成邀请链接":"Create invitation link",
+    "公开注册":"Public registration","关闭时仅可通过邀请创建成员。":"When disabled, joining requires an invitation.","允许公开注册":"Allow public registration","审计日志":"Audit log",
+    "加载配额组":"Load quota groups","用户组配额":"Group quotas","组名":"Group name","每人邮箱上限":"Mail accounts per member","每人通知渠道上限":"Notification channels per member",
+    "移除组":"Remove group","新增配额组":"Add quota group","保存配额组":"Save quota groups",
+    "审计类别":"Audit category","全部操作":"All actions","登录与安全":"Sign-in and security","成员与邀请":"Members and invitations","站点与运维":"Site operations","邮箱与通知":"Mail and notifications",
+    "审计时间":"Audit period","全部时间":"All time","最近 24 小时":"Last 24 hours","最近 7 天":"Last 7 days","最近 30 天":"Last 30 days",
+    "审计操作者":"Audit actor","所有操作者":"All actors","查询审计":"Search audit log","重置查询":"Reset filters","加载更早记录":"Load earlier events",
+    "启用":"Enable","停用":"Disable","删除":"Delete","撤销":"Revoke"
+  };
+  function adminLabel(node){
+    const zh=node.textContent;
+    if(Object.hasOwn(adminWords,zh))mailLabel(node,zh,adminWords[zh]);
+  }
+  function memberRoles(select){
+    for(const opt of select.options)mailLabel(opt,opt.textContent,opt.value==="admin"?"Admin":"Member");
+  }
+  function groupOption(option,name){
+    mailLabel(option,name||"未命名组",name||"Unnamed group");
+  }
   function quotaGroups(){
     const section=element("section","ih-card");
     section.id="ih-quota-groups";
@@ -3922,6 +3943,8 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     status.setAttribute("role","status");
     const reload=element("button","ih-button ih-button-quiet","加载配额组");
     section.append(element("h2","","用户组配额"),element("p","ih-section-copy","每人可加入一个组。每人独立限额，个人和组取较小值，空白不限，0 禁止新增。降低上限保留已有数据。移出组后只受个人配额限制。"),reload,status,body);
+    adminLabel(section.firstChild);adminLabel(reload);
+    mailLabel(section.children[1],section.children[1].textContent,"One group per member. The lower of the personal and group limits applies to each member. Blank means unlimited, 0 prevents additions. Lower limits keep existing data. Removing membership restores personal limits.");
     const url="/api/v1/quota-groups";
     let data;
     function draw(){
@@ -3937,27 +3960,31 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
             field.required=true;field.maxLength=40;
           }else{
             field.type="number";field.min=0;field.max=100000;field.placeholder="不限";
+            mailLabel(field,"不限","Unlimited","placeholder");
           }
           field.oninput=()=>{
             g[key]=key==="name"?field.value:field.value===""?null:Number(field.value);
-            if(key==="name")for(const select of form.querySelectorAll("select"))select.options[i+1].text=field.value||"未命名组";
+            if(key==="name")for(const select of form.querySelectorAll("select"))groupOption(select.options[i+1],field.value);
           };
           label.append(field);row.append(label);
+          mailLabel(label,title,adminWords[title],"first");
         }
         const remove=element("button","ih-button ih-button-quiet","移除组");
+      adminLabel(remove);
         remove.type="button";
         remove.onclick=()=>{
-          if(g.members.length&&!confirm("移除组后成员将恢复个人配额，确定继续？"))return;
-          data.groups.splice(i,1);draw();status.textContent="修改尚未保存";
+          if(g.members.length&&!confirm(uiText("移除组后成员将恢复个人配额，确定继续？","Remove this group and restore personal limits for its members?")))return;
+          data.groups.splice(i,1);draw();mailLabel(status,"修改尚未保存","Unsaved changes");
         };
         row.append(remove);form.append(row);
       }
       const add=element("button","ih-button ih-button-quiet","新增配额组");
+      adminLabel(add);
       add.type="button";
       add.disabled=data.groups.length>=100;
       add.onclick=()=>{
         data.groups.push({name:"",accounts:null,notifications:null,members:[]});
-        draw();status.textContent="修改尚未保存";
+        draw();mailLabel(status,"修改尚未保存","Unsaved changes");
         body.querySelector("form").querySelectorAll("input")[3*(data.groups.length-1)].focus();
       };
       form.append(add);
@@ -3968,8 +3995,10 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         const select=element("select");
         select.setAttribute("aria-label",user.email+" 的配额组");
         select.append(new Option("未分组",""));
+        mailLabel(select,user.email+" 的配额组","Quota group for "+user.email,"aria-label");mailLabel(select.options[0],"未分组","Ungrouped");
         for(const [i,g] of data.groups.entries()){
           select.append(new Option(g.name||"未命名组",String(i)));
+          groupOption(select.lastChild,g.name);
           if(g.members.includes(user.id))select.value=String(i);
         }
         select.onchange=()=>{
@@ -3979,21 +4008,22 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         label.append(select);users.append(label);
       }
       const save=element("button","ih-button","保存配额组");
+      adminLabel(save);
       save.type="submit";
-      form.oninput=()=>{status.textContent="修改尚未保存";};
+      form.oninput=()=>{mailLabel(status,"修改尚未保存","Unsaved changes");};
       form.onsubmit=e=>{e.preventDefault();sync(true);};
       form.append(users,save);body.append(form);
     }
     async function sync(write){
       reload.disabled=true;body.inert=true;
-      status.textContent=write?"正在保存…":"正在加载…";
+      mailLabel(status,write?"正在保存…":"正在加载…",write?"Saving…":"Loading…");
       try{
         const result=await request(url,write?{method:"PUT",body:JSON.stringify({revision:data.revision,groups:data.groups})}:{cache:"no-store"});
         if(!section.isConnected)return;
         data=write?{...result,users:data.users}:result;
-        draw();reload.textContent="重新加载配额组";
-        status.textContent=write?"配额组已保存，立即生效":"已加载，重新加载会放弃未保存的修改";
-      }catch(error){status.textContent=error.message||"操作失败";}
+        draw();mailLabel(reload,"重新加载配额组","Reload quota groups");
+        mailLabel(status,write?"配额组已保存，立即生效":"已加载，重新加载会放弃未保存的修改",write?"Quota groups saved and active":"Loaded. Reloading discards unsaved changes.");
+      }catch(error){mailLabel(status,error.message||"操作失败",error.message||"Operation failed");}
       finally{reload.disabled=false;body.inert=false;}
     }
     reload.onclick=()=>sync(false);
@@ -4009,6 +4039,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       control.setAttribute("aria-label",name);
       control.style.maxWidth="100%";
       for(const [id,label] of choices)control.append(new Option(label,id));
+      mailLabel(control,name,adminWords[name],"aria-label");Array.from(control.options).forEach(adminLabel);
       tools.append(control);
       return control;
     }
@@ -4018,9 +4049,13 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     const action=element("input");
     action.placeholder="事件代码，如 login.success";
     action.setAttribute("aria-label","审计事件代码");action.maxLength=100;action.style.maxWidth="100%";
+    mailLabel(action,action.placeholder,"Event code, e.g. login.success","placeholder");mailLabel(action,"审计事件代码","Audit event code","aria-label");
     const refresh=element("button","ih-button","查询审计");
+      adminLabel(refresh);
     const clear=element("button","ih-button ih-button-quiet","重置查询");
+      adminLabel(clear);
     const more=element("button","ih-button ih-button-quiet","加载更早记录");
+      adminLabel(more);
     more.hidden=true;
     tools.append(action,refresh,clear);
     box.append(tools,status,list,more);
@@ -4030,6 +4065,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       "accounts.exported":"导出邮箱资料","password.changed":"修改密码","session.revoked":"撤销登录","session.others_revoked":"退出其他设备",
       "user.deleted":"删除成员","user.self_deleted":"自行注销","user.update":"更新成员","invite.create":"创建邀请",
       "invite.accept":"接受邀请","invite.revoke":"撤销邀请","notification.delivery.failed":"通知投递失败"};
+    const eventsEn={"login.success":"Signed in","totp.enable":"Two-factor authentication enabled","totp.disable":"Two-factor authentication disabled","totp.recovered":"Authenticator removed after recovery","recovery.used":"Recovery code used","recovery.regenerated":"Recovery codes regenerated","accounts.exported":"Mail profiles exported","password.changed":"Password changed","session.revoked":"Session revoked","session.others_revoked":"Other devices signed out","user.deleted":"Member deleted","user.self_deleted":"Account deleted by user","user.update":"Member updated","invite.create":"Invitation created","invite.accept":"Invitation accepted","invite.revoke":"Invitation revoked","notification.delivery.failed":"Notification delivery failed"};
     async function fetchPage(append=false){
       const ticket=++seq;
       if(!append){
@@ -4042,7 +4078,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       }
       const query=new URLSearchParams(filter);
       if(next)query.set("before",next);
-      more.hidden=true;status.textContent="正在读取审计记录…";
+      more.hidden=true;mailLabel(status,"正在读取审计记录…","Loading audit events…");
       try{
         const data=await request("/api/auth/audit?"+query,{cache:"no-store"});
         if(ticket!==seq||!box.isConnected)return;
@@ -4053,13 +4089,15 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
           text.style.cssText="min-width:0;overflow-wrap:anywhere";
           text.append(element("strong","",Object.hasOwn(labels,event.action)?labels[event.action]+" · "+event.action:event.action),
             element("div","ih-muted",new Date(event.created_at).toLocaleString()+" · "+identity));
+          if(Object.hasOwn(eventsEn,event.action))mailLabel(text.firstChild,text.firstChild.textContent,eventsEn[event.action]+" · "+event.action);
+          if(!event.actor_email)mailLabel(text.lastChild,text.lastChild.textContent,new Date(event.created_at).toLocaleString()+" · "+(event.actor_kind==="deleted"?"Deleted user":"System or anonymous action"));
           row.append(text);list.append(row);
         }
         next=data.next;
-        status.textContent=list.childElementCount?"已显示 "+list.childElementCount+" 条"+(next?"":"，已到末尾"):"没有符合条件的审计记录";
+        mailLabel(status,list.childElementCount?"已显示 "+list.childElementCount+" 条"+(next?"":"，已到末尾"):"没有符合条件的审计记录",list.childElementCount?"Events shown: "+list.childElementCount+(next?"":" · End of results"):"No matching audit events");
       }catch(error){
         if(ticket!==seq)return;
-        status.textContent="审计读取失败，请重试。";
+        mailLabel(status,"审计读取失败，请重试。","Could not load audit events. Try again.");
       }finally{if(ticket===seq)more.hidden=!next;}
     }
     refresh.onclick=()=>fetchPage();
@@ -4067,17 +4105,26 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     clear.onclick=()=>{category.value=period.value=actor.value=action.value="";fetchPage();};
     for(const control of [category,period,actor])control.onchange=()=>fetchPage();
     action.onkeydown=e=>{if(e.key==="Enter")fetchPage();};
-    action.oninput=()=>{++seq;more.hidden=true;list.replaceChildren();status.textContent="点击查询审计应用事件代码";};
+    action.oninput=()=>{++seq;more.hidden=true;list.replaceChildren();mailLabel(status,"点击查询审计应用事件代码","Select Search audit log to apply the event code.");};
     box.addEventListener("audit-users",e=>{
       const selected=actor.value;
       actor.replaceChildren(new Option("所有操作者",""));
+      adminLabel(actor.options[0]);
       for(const u of e.detail)actor.append(new Option(u.email,u.id));
       if(selected&&e.detail.some(u=>u.id===selected))actor.value=selected;
       else if(selected)fetchPage();
     });
     box.addEventListener("audit-open",()=>fetchPage());
   }
-  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';auditPanel(s.querySelector("#ih-audit"));if(currentUser?.role==='owner')s.append(featurePanel(),quotaGroups(),versionPanel(),diagnosticsPanel(),backupPanel(),davPanel(),syncPanel(),retentionPanel(),pushSettings(),imapSettings(),brandingSettings(),legalSettings(),helpSettings(),Object.assign(element("section","ih-card"),{id:"ih-notice-editor"}));return s;}
+  function admin(){const s=element('section','ih-page');s.id='ih-admin';s.innerHTML='<div class="ih-section-head"><div><h1>管理后台</h1><p class="ih-section-copy">仅展示必要的成员、邀请与实例审计信息。</p></div></div><div class="ih-admin-grid"><section class="ih-card"><h2>成员</h2><div id="ih-users" class="ih-simple-list"></div></section><section class="ih-card"><h2>创建邀请</h2><form id="ih-invite-form"><label class="ih-field-label">邮箱（可留空）<input name="email" type="email" placeholder="member@example.com"></label><label class="ih-field-label">角色<select name="role"><option value="user">成员</option><option value="admin">管理员</option></select></label><label class="ih-field-label">有效期（小时）<input name="ttlHours" type="number" min="1" max="720" value="72"></label><button class="ih-button" type="submit">生成邀请链接</button></form><div id="ih-invite-result" class="ih-invite-result"></div><div id="ih-invites" class="ih-simple-list"></div></section></div><section class="ih-card ih-owner-only" id="ih-public-registration"><h2>公开注册</h2><p>关闭时仅可通过邀请创建成员。</p><label class="ih-switch"><input type="checkbox" id="ih-public-toggle"><span class="ih-switch-track"></span><span class="ih-switch-label">允许公开注册</span></label></section><section class="ih-card"><h2>审计日志</h2><div id="ih-audit" class="ih-simple-list"></div></section>';
+    s.querySelectorAll("h1,h2,p,.ih-switch-label,button").forEach(adminLabel);
+    const invite=s.querySelector("#ih-invite-form");
+    for(const [key,en] of [["email","Email (optional)"],["role","Role"],["ttlHours","Valid for (hours)"]]){
+      const label=invite.elements[key].parentElement;
+      mailLabel(label,label.firstChild.nodeValue,en,"first");
+    }
+    memberRoles(invite.elements.role);
+    auditPanel(s.querySelector("#ih-audit"));if(currentUser?.role==='owner')s.append(featurePanel(),quotaGroups(),versionPanel(),diagnosticsPanel(),backupPanel(),davPanel(),syncPanel(),retentionPanel(),pushSettings(),imapSettings(),brandingSettings(),legalSettings(),helpSettings(),Object.assign(element("section","ih-card"),{id:"ih-notice-editor"}));return s;}
   function brandingSettings() {
     const section = element("section", "ih-card ih-branding-settings");
     section.append(element("h2", "", "站点品牌"), element("p", "ih-section-copy", "站点名称会显示在登录页、侧边栏和浏览器标题中。名称支持 1–60 个 Unicode 字符；留空恢复默认名称。"));
@@ -4156,8 +4203,10 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       refreshShares();
     }
     if(!(currentUser.role==='owner'||currentUser.role==='admin'))return;
-    const [users,invites]=await Promise.all([request('/api/auth/users'),request('/api/auth/invitations')]);const userBox=document.getElementById('ih-users');if(!userBox)return;userBox.replaceChildren();users.users.forEach(user=>{const row=element('div','ih-simple-row');row.append(element('span','',`${user.email} · ${user.role} · ${user.enabled?'启用':'已停用'}`));if(user.role!=='owner'){const toggle=element('button','ih-button ih-button-quiet',user.enabled?'停用':'启用');toggle.onclick=async()=>{await request(`/api/auth/users/${user.id}`,{method:'PATCH',body:JSON.stringify({enabled:!user.enabled})});loadUserAreas();};row.append(toggle);if(currentUser.role==='owner'){const role=element('select');role.append(new Option('成员','user'),new Option('管理员','admin'));role.value=user.role;role.onchange=async()=>{await request(`/api/auth/users/${user.id}`,{method:'PATCH',body:JSON.stringify({role:role.value})});loadUserAreas();};const erase=element('button','ih-button ih-button-danger','删除');erase.onclick=async()=>{const currentPassword=await confirmPassword("删除成员",`将永久删除 ${user.email} 及其站内数据。请输入 Owner 密码。`,"继续删除");if(!currentPassword||!confirm(`永久删除 ${user.email} 及其全部数据？`))return;try{await request(`/api/auth/users/${user.id}`,{method:'DELETE',body:JSON.stringify({currentPassword})});loadUserAreas();}catch(error){alert(error.message);}};row.append(role,erase);}}userBox.append(row);});
-    const inviteBox=document.getElementById('ih-invites');inviteBox.replaceChildren();invites.invitations.forEach(invite=>{const row=element('div','ih-simple-row');row.append(element('span','',`${invite.email||'通用邀请'} · ${invite.role} · ${invite.accepted_at?'已接受':invite.revoked_at?'已撤销':'有效'}`));if(!invite.accepted_at&&!invite.revoked_at){const cancel=element('button','ih-button ih-button-quiet','撤销');cancel.onclick=async()=>{await request(`/api/auth/invitations/${invite.id}`,{method:'DELETE'});loadUserAreas();};row.append(cancel);}inviteBox.append(row);});
+    const [users,invites]=await Promise.all([request('/api/auth/users'),request('/api/auth/invitations')]);const userBox=document.getElementById('ih-users');if(!userBox)return;userBox.replaceChildren();users.users.forEach(user=>{const row=element('div','ih-simple-row');row.append(element('span','',`${user.email} · ${user.role} · ${user.enabled?'启用':'已停用'}`));mailLabel(row.firstChild,row.firstChild.textContent,user.email+" · "+user.role+" · "+(user.enabled?"Enabled":"Disabled"));
+      if(user.role!=='owner'){const toggle=element('button','ih-button ih-button-quiet',user.enabled?'停用':'启用');adminLabel(toggle);toggle.onclick=async()=>{await request(`/api/auth/users/${user.id}`,{method:'PATCH',body:JSON.stringify({enabled:!user.enabled})});loadUserAreas();};row.append(toggle);if(currentUser.role==='owner'){const role=element('select');role.append(new Option('成员','user'),new Option('管理员','admin'));memberRoles(role);mailLabel(role,user.email+" 的角色","Role for "+user.email,"aria-label");role.value=user.role;role.onchange=async()=>{await request(`/api/auth/users/${user.id}`,{method:'PATCH',body:JSON.stringify({role:role.value})});loadUserAreas();};const erase=element('button','ih-button ih-button-danger','删除');adminLabel(erase);erase.onclick=async()=>{const currentPassword=await confirmPassword(uiText("删除成员","Delete member"),uiText(`将永久删除 ${user.email} 及其站内数据。请输入 Owner 密码。`,"Permanently delete "+user.email+" and their site data. Enter the owner password."),uiText("继续删除","Continue deletion"));if(!currentPassword||!confirm(uiText(`永久删除 ${user.email} 及其全部数据？`,"Permanently delete "+user.email+" and all their data?")))return;try{await request(`/api/auth/users/${user.id}`,{method:'DELETE',body:JSON.stringify({currentPassword})});loadUserAreas();}catch(error){alert(error.message);}};row.append(role,erase);}}userBox.append(row);});
+    const inviteBox=document.getElementById('ih-invites');inviteBox.replaceChildren();invites.invitations.forEach(invite=>{const row=element('div','ih-simple-row');row.append(element('span','',`${invite.email||'通用邀请'} · ${invite.role} · ${invite.accepted_at?'已接受':invite.revoked_at?'已撤销':'有效'}`));mailLabel(row.firstChild,row.firstChild.textContent,(invite.email||"Open invitation")+" · "+invite.role+" · "+(invite.accepted_at?"Accepted":invite.revoked_at?"Revoked":"Active"));
+      if(!invite.accepted_at&&!invite.revoked_at){const cancel=element('button','ih-button ih-button-quiet','撤销');adminLabel(cancel);cancel.onclick=async()=>{await request(`/api/auth/invitations/${invite.id}`,{method:'DELETE'});loadUserAreas();};row.append(cancel);}inviteBox.append(row);});
     const form=document.getElementById('ih-invite-form');form.onsubmit=async e=>{e.preventDefault();try{const values=Object.fromEntries(new FormData(form));const out=await request('/api/auth/invitations',{method:'POST',body:JSON.stringify(values)});const url=`${location.origin}${location.pathname}?invite=${encodeURIComponent(out.token)}`;const result=document.getElementById('ih-invite-result');result.textContent=url;await navigator.clipboard?.writeText(url);loadUserAreas();}catch(error){alert(error.message);}};
     document.getElementById("ih-audit")?.dispatchEvent(new CustomEvent("audit-users",{detail:users.users}));
     const publicBlock=document.getElementById('ih-public-registration');if(currentUser.role!=='owner')publicBlock.remove();else {const toggle=document.getElementById('ih-public-toggle');toggle.checked=authConfig.allowPublicRegistration;toggle.onchange=async()=>{const result=await request('/api/auth/settings/public-registration',{method:'PUT',body:JSON.stringify({enabled:toggle.checked})});authConfig.allowPublicRegistration=result.enabled;};}

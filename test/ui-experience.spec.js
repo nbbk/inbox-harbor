@@ -1267,6 +1267,24 @@ test("Owner assigns per-member limits and reopens quota groups",async({page})=>{
   await box.getByLabel("组名",{exact:true}).fill("标准组");
   await box.getByLabel("每人邮箱上限").fill("0");
   await box.getByRole("combobox").selectOption({label:"标准组"});
+  const invite=page.locator("#ih-invite-form");
+  const email=invite.locator("[name=email]"),role=invite.locator("[name=role]"),ttl=invite.locator("[name=ttlHours]");
+  let sent=0;
+  await page.route("**/api/auth/invitations",r=>{
+    if(r.request().method()!=="POST")return r.fallback();
+    sent++;return r.fulfill({status:403,json:{success:false}});
+  });
+  await email.fill("unsaved@example.org");await role.selectOption("admin");await ttl.fill("48");
+  for(const [lang,label,save] of [["English","Create invitation link","Save quota groups"],["简体中文","生成邀请链接","保存配额组"]]){
+    await page.locator(".ih-head").getByText(lang,{exact:true}).click();
+    await expect(invite.locator("[type=submit]")).toHaveText(label);
+    await expect(box.locator("[type=submit]")).toHaveText(save);
+    await expect(email).toHaveValue("unsaved@example.org");await expect(role).toHaveValue("admin");await expect(ttl).toHaveValue("48");
+    await expect(box.getByRole("combobox")).toHaveValue("0");
+    await expect(box.locator("option:checked")).toHaveText("标准组");
+    await expect(box.locator("input[type=number]").first()).toHaveValue("0");
+    expect(value.revision).toBe(0);expect(sent).toBe(0);
+  }
   await box.getByText("保存配额组").click();
   await expect(box.getByRole("status")).toContainText("立即生效");
   expect(value.groups).toEqual([{name:"标准组",accounts:0,notifications:null,members:["member"]}]);
@@ -1478,6 +1496,14 @@ test("audit filters and cursor paging remain independent of member management",a
   await box.getByText("加载更早记录").click();
   await expect(box).toContainText("撤销登录");
   await expect(box.getByRole("status")).toContainText("已显示 2 条");
+  const before=calls;
+  await page.locator(".ih-head").getByText("English",{exact:true}).click();
+  await expect(box.getByLabel("Audit category")).toHaveValue("security");
+  await expect(box).toContainText("Signed in · login.success");
+  await expect(box).toContainText("Session revoked · session.revoked");
+  await page.locator(".ih-head").getByText("简体中文",{exact:true}).click();
+  await expect(box.getByRole("status")).toContainText("已显示 2 条");
+  expect(calls).toBe(before);
   await page.setViewportSize({width:390,height:844});
   await box.getByLabel("审计事件代码").fill("none");
   await box.getByRole("button",{name:"查询审计",exact:true}).click();
