@@ -47,3 +47,24 @@ jobs:
           git archive HEAD | tar -x -C "$drill"
           cd "$drill"
           node scripts/upgrade-drill.js
+
+      - name: Check out pinned schema 8 modules
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        uses: actions/checkout@v4
+        with:
+          ref: f4def26ad3b8ddeebaaa219d8076c35682bc8c58
+          path: historical
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /storage.js
+            /repository.js
+            /auth.js
+      - name: Historical database upgrade and restart
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          docker run --rm --network=none --read-only --no-healthcheck \
+            --tmpfs /tmp:rw,nosuid,nodev,size=128m,mode=1777 \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/historical,dst=/historical,readonly" \
+            -e IH_HISTORICAL_DRILL=isolated inboxharbor:local node scripts/historical-drill.js
