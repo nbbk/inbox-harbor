@@ -476,6 +476,9 @@ test("Owner disables CSV import and undoes without a restart",async({page})=>{
   await expect(profiles).toBeChecked();
   const schedule=panel.locator('[name=scheduledSend]');
   await expect(schedule).toBeChecked();
+  const lookup=panel.locator('[name=lookupApi]');
+  await expect(lookup).toBeChecked();
+  await lookup.uncheck();
   await schedule.uncheck();
   await profiles.uncheck();
   await csv.uncheck();
@@ -501,6 +504,7 @@ test("Owner disables CSV import and undoes without a restart",async({page})=>{
   await panel.getByText("撤销上次更改").click();
   await expect(csv).toBeChecked();
   await expect(schedule).toBeChecked();
+  await expect(lookup).toBeChecked();
   await page.locator('[data-page="accounts"]').first().click();
   await expect(page.locator("#ih-csv")).toBeVisible();
   await expect(page.locator("#ih-export-profiles")).toBeVisible();
