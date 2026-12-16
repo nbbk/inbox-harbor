@@ -9,9 +9,11 @@
     const installed=standalone.matches||navigator.standalone===true;
     const button=panel.querySelector("button");
     button.hidden=installed||!installEvent;
-    panel.querySelector("[role=status]").textContent=installed?"当前已在独立窗口中运行。":
-      !window.isSecureContext?"请通过 HTTPS 打开站点。":
-      installEvent?"浏览器已提供安装选项。":"如果没有安装按钮，请使用浏览器菜单中的安装或添加到主屏幕。";
+    const status=panel.querySelector("[role=status]");
+    if(installed)mailLabel(status,"当前已在独立窗口中运行。","Running in a standalone window.");
+    else if(!window.isSecureContext)mailLabel(status,"请通过 HTTPS 打开站点。","Open this site over HTTPS.");
+    else if(installEvent)mailLabel(status,"浏览器已提供安装选项。","Your browser offers installation.");
+    else mailLabel(status,"如果没有安装按钮，请使用浏览器菜单中的安装或添加到主屏幕。","If there is no install button, choose Install or Add to Home Screen in the browser menu.");
   }
   window.addEventListener("beforeinstallprompt",e=>{
     e.preventDefault();installEvent=e;updateInstall();
@@ -32,11 +34,15 @@
       try{
         await prompt.prompt();
         const {outcome}=await prompt.userChoice;
-        status.textContent=outcome==="accepted"?"已接受安装，请查看设备应用列表。":"已取消，可通过浏览器菜单安装。";
-      }catch{status.textContent="请通过浏览器菜单尝试安装。";}
+        if(outcome==="accepted")mailLabel(status,"已接受安装，请查看设备应用列表。","Installation accepted. Check your device app list.");
+        else mailLabel(status,"已取消，可通过浏览器菜单安装。","Cancelled. You can install from the browser menu.");
+      }catch{mailLabel(status,"请通过浏览器菜单尝试安装。","Try installing from the browser menu.");}
     };
     panel.append(element("h2","","安装应用"),status,install,
       element("p","ih-muted","iPhone 或 iPad 可用 Safari 的分享菜单添加到主屏幕。安装后仍需联网使用邮箱。请勿在公共设备保留登录。"));
+    mailLabel(install,"安装到此设备","Install on this device");
+    mailLabel(panel.firstChild,"安装应用","Install app");
+    mailLabel(panel.lastChild,panel.lastChild.textContent,"On iPhone or iPad, choose Add to Home Screen from the Safari share menu. Mail requires an internet connection. Sign out on shared devices.");
     return panel;
   }
   function connectionBanner(shell){
@@ -44,7 +50,7 @@
     banner.setAttribute("role","status");
     banner.id="ih-network";
     banner.hidden=navigator.onLine!==false;
-    banner.textContent="网络已断开，当前内容可能过时。请保留本页，联网后核对草稿和已发送记录。";
+    mailLabel(banner,"网络已断开，当前内容可能过时。请保留本页，联网后核对草稿和已发送记录。","Offline. Content may be out of date. Keep this tab open and check drafts and sent messages after reconnecting.");
     shell.querySelector(".ih-head").after(banner);
   }
   window.addEventListener("offline",()=>{
