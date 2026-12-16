@@ -2162,12 +2162,15 @@ app.post("/api/v1/notifications/:type/test", async (req, res) => {
 });
 
 // Session-only compatibility endpoint. Do not expose message links or raw payloads.
-const lookupLimiter=new BoundedAuthRateLimiter({limit:30,globalLimit:600});
+const lookupLimiter=new BoundedAuthRateLimiter({limit:30,globalLimit:30,maxEntries:4096});
+const lookupSiteLimiter=new BoundedAuthRateLimiter({limit:600,globalLimit:600});
 app.get("/api/accounts/lookup",(req,res)=>{
   res.set("Cache-Control","private, no-store");
   if(!features.enabled("lookupApi"))return res.status(403).json({success:false,message:"站点已关闭快捷查询 API"});
   const user=req.user.id;
-  const {retryAfter}=lookupLimiter.consume("lookup","site",user);
+  // Requests over an individual's allowance must not exhaust the site budget.
+  const retryAfter=lookupLimiter.consume("lookup",user,user).retryAfter||
+    lookupSiteLimiter.consume("lookup","site","site").retryAfter;
   if(retryAfter)return res.set("Retry-After",String(retryAfter)).status(429).json({success:false,message:"查询过于频繁，请稍后重试"});
   const raw=req.query.username??req.query.email;
   if(typeof raw!=="string"||!raw.trim()||raw.length>254||req.query.username!==undefined&&req.query.email!==undefined)
