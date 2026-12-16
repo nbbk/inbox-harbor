@@ -5522,7 +5522,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     inspect.dataset.inspect="";clear.dataset.clear="";
     box.append(label,inspect,clear);
     async function view(onlyIssues){
-      const selected=()=>root.querySelector("#ih-accounts-list .ih-org-check:checked");
+      const selected=()=>root.querySelector("#ih-accounts-list")?.selectionKey?.()||"";
       if(selected()&&!confirm(uiText("切换列表会清除已勾选的邮箱，继续吗？","Clear the current mailbox selection?")))return;
       const sequence=activeLoadSequence,epoch=sessionEpoch,selection=selected(),origin=root.querySelector(".ih-page.active");
       inspect.disabled=clear.disabled=true;
@@ -5875,21 +5875,34 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     };
     dialog.append(form);root.append(dialog);dialog.showModal();
   }
-  function accountBatch(items,box){
+  function accountBatch(items,box,picks,filtered){
     const bar=element("div","ih-org-bar"),master=element("input"),label=element("label"),count=element("span","ih-muted");
     master.type="checkbox";master.disabled=!items.length;
     label.append(master," 选择本页");
     mailLabel(label," 选择本页"," Select page","last");
     const checks=new Map(),buttons=[];
-    const selected=()=>items.filter(a=>checks.get(a.id)?.checked);
+    const selected=()=>filtered.filter(a=>picks.has(a.id));
+    box.selectionKey=()=>picks.size?JSON.stringify([...picks]):"";
+    const clear=mailLabel(element("button","ih-button ih-button-quiet"),"清空选择","Clear selection");
+    clear.type="button";buttons.push(clear);
+    const here=()=>items.filter(a=>picks.has(a.id)).length;
     const update=()=>{
-      const n=selected().length;
-      mailLabel(count,"已选 "+n+" 个",n+" selected");
-      master.checked=n>0&&n===items.length;
-      master.indeterminate=n>0&&n<items.length;
+      const n=picks.size,visible=here(),other=n-visible;
+      mailLabel(count,"已选 "+n+" 个"+(other?"（其他页 "+other+" 个）":""),n+" selected"+(other?" ("+other+" on other pages)":""));
+      master.checked=visible>0&&visible===items.length;
+      master.indeterminate=visible>0&&visible<items.length;
+      for(const [id,c] of checks)c.checked=picks.has(id);
       buttons.forEach(b=>b.disabled=!n);
     };
-    master.onchange=()=>{for(const c of checks.values())c.checked=master.checked;update();};
+    const limit=()=>alert(uiText("一次最多选择 100 个邮箱，请分批操作。","Select up to 100 accounts per batch."));
+    master.onchange=()=>{
+      if(master.checked&&picks.size+items.length-here()>100){update();limit();return;}
+      for(const a of items)if(master.checked)picks.add(a.id);else picks.delete(a.id);
+      update();
+    };
+    clear.onclick=()=>{picks.clear();update();};
+    count.setAttribute("aria-live","polite");
+    bar.append(clear,mailLabel(element("small","ih-muted"),"翻页保留选择，筛选或重载列表会清空。最多 100 个。","Selections persist across pages. Filtering or reloading clears them. Limit 100."));
     bar.append(label,count,element("small","ih-muted","暂停通知会停止该邮箱的新邮件提醒并取消待重试通知，已发出的请求无法撤回。"));
     mailLabel(bar.lastChild,bar.lastChild.textContent,"Muting stops new alerts and cancels pending retries. Requests already sent cannot be recalled.");
     for(const [name,action] of [["调整分组","group"],["暂停同步","pause"],["恢复同步","resume"],["暂停通知","mute"],["恢复通知","unmute"],["立即取件","fetch"],["检测连接","check"],["导出资料","export"]]){
@@ -5905,7 +5918,9 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       button.type="button";
       button.onclick=async()=>{
         const rows=selected(), ids=rows.map(a=>a.id);
-        if(!ids.length)return;
+        if(!ids.length||ids.length>100||!bar.isConnected)return;
+        const other=ids.length-here();
+        if(other>0&&!confirm(uiText("将对 "+ids.length+" 个邮箱执行“"+button.textContent+"”，其中 "+other+" 个在其他页。继续吗？",button.textContent+" for "+ids.length+" accounts, including "+other+" on other pages?")))return;
         if(action==="group")return editAccounts(rows);
         buttons.forEach(b=>b.disabled=true);
         master.disabled=true;checks.forEach(c=>c.disabled=true);
@@ -5942,11 +5957,17 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       const input=element("input","ih-org-check");
       input.type="checkbox";input.setAttribute("aria-label","选择 "+a.username);
     mailLabel(input,"选择 "+a.username,"Select "+a.username,"aria-label");
-      input.onchange=update;checks.set(a.id,input);
+      input.checked=picks.has(a.id);
+      input.onchange=()=>{
+        if(input.checked&&picks.size>=100){update();limit();return;}
+        if(input.checked)picks.add(a.id);else picks.delete(a.id);
+        update();
+      };
+      checks.set(a.id,input);
       return input;
     };
   }
-  function renderAccounts(accounts) {
+  function renderAccounts(accounts,picks=new Set()) {
     allAccounts = accounts;
     drawHealth();
     const box = document.getElementById("ih-accounts-list");
@@ -6032,7 +6053,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     if (!pageItems.length) {
       table.append(mailLabel(element("div","ih-empty"),"没有符合条件的邮箱账户","No matching mail accounts"));
     }
-    const accountCheck=accountBatch(pageItems,box);
+    const accountCheck=accountBatch(pageItems,box,picks,filtered);
     pageItems.forEach((a) => {
       const row = element("div", "ih-account-row");
       const identity = element("div", "ih-account-identity");
@@ -6189,7 +6210,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     size.onchange = () => {
       pageSize = Number(size.value);
       accountPage = 1;
-      renderAccounts(allAccounts);
+      renderAccounts(allAccounts,picks);
     };
     const pagesBox = element("div", "ih-page-buttons");
     const previous = element("button", "ih-page-button", "‹");
@@ -6198,7 +6219,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     previous.disabled = accountPage === 1;
     previous.onclick = () => {
       accountPage--;
-      renderAccounts(allAccounts);
+      renderAccounts(allAccounts,picks);
     };
     pagesBox.append(previous);
     const start = Math.max(1, Math.min(accountPage - 2, pages - 4));
@@ -6213,7 +6234,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     mailLabel(button,`第 ${page} 页`,"Page "+page,"aria-label");
       button.onclick = () => {
         accountPage = page;
-        renderAccounts(allAccounts);
+        renderAccounts(allAccounts,picks);
       };
       pagesBox.append(button);
     }
@@ -6223,7 +6244,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     next.disabled = accountPage === pages;
     next.onclick = () => {
       accountPage++;
-      renderAccounts(allAccounts);
+      renderAccounts(allAccounts,picks);
     };
     pagesBox.append(next);
     const jump = element("form", "ih-page-jump");
@@ -6243,7 +6264,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         1,
         Math.min(pages, Number(jumpInput.value) || accountPage),
       );
-      renderAccounts(allAccounts);
+      renderAccounts(allAccounts,picks);
     };
     pager.append(summary, size, pagesBox, jump);
     box.append(pager);
