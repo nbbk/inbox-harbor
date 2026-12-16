@@ -3178,8 +3178,10 @@
     const panel=element('section','ih-card');
     panel.id='ih-web-push';
     panel.innerHTML='<h3>后台新邮件提醒</h3><p class="ih-muted">关闭页面后仍可提醒。浏览器推送服务会获知投递时间和站点公开联系邮箱，仅显示“有新邮件”。沿用通知规则和免打扰。仅在私人设备开启，退出或会话到期后需重新开启。</p><div class="ih-org-bar"><button type="button" class="ih-button">开启后台提醒</button><button type="button" class="ih-button ih-button-quiet">关闭后台提醒</button><button type="button" class="ih-button ih-button-quiet">检查状态</button></div><p role="status"></p>';
+    bindNotificationTemplate(panel);
     const buttons=[...panel.querySelectorAll('button')],status=panel.querySelector('[role=status]');
     const epoch=sessionEpoch,path='/api/v1/web-push';
+    const pushError=(zh,en)=>Object.assign(new Error(zh),{englishMessage:en});
     buttons.forEach((button,index)=>button.onclick=async()=>{
       if(epoch!==sessionEpoch)return;
       buttons.forEach(b=>b.disabled=true);
@@ -3187,30 +3189,34 @@
       try{
         if(index===1){
           await request(path,{method:'DELETE'});
-          status.textContent='已取消当前会话的投递。浏览器通知权限可在站点设置中撤销。';
+          mailLabel(status,'已取消当前会话的投递。浏览器通知权限可在站点设置中撤销。',"Delivery cancelled for this session. You can revoke notification permission in browser site settings.");
           return;
         }
-        if(!navigator.serviceWorker||!window.PushManager||!window.Notification)throw Error('请使用支持推送的 HTTPS 浏览器，手机可尝试先添加到主屏幕。');
-        if(index===0&&await Notification.requestPermission()!=='granted')throw Error('请在浏览器中允许本站通知。');
+        if(!navigator.serviceWorker||!window.PushManager||!window.Notification)throw pushError('请使用支持推送的 HTTPS 浏览器，手机可尝试先添加到主屏幕。',"Use a push-capable browser over HTTPS. On mobile, try adding this site to your home screen first.");
+        if(index===0&&await Notification.requestPermission()!=='granted')throw pushError('请在浏览器中允许本站通知。',"Allow notifications for this site in your browser.");
         if(epoch!==sessionEpoch)return;
         const state=await request(path);
-        const reg=await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('后台服务尚未就绪，请刷新重试。')),8000);})]);
+        const reg=await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>{timer=setTimeout(()=>reject(pushError('后台服务尚未就绪，请刷新重试。',"Background service not ready. Refresh and try again.")),8000);})]);
         let sub=await reg.pushManager.getSubscription();
         const key=Uint8Array.from(atob(state.publicKey.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
         if(sub){
           const bound=new Uint8Array(sub.options?.applicationServerKey||[]);
-          if(bound.length!==key.length||bound.some((v,i)=>v!==key[i]))throw Error('订阅密钥已变更，请关闭后台提醒并清除本站浏览器数据后重新登录开启。');
+          if(bound.length!==key.length||bound.some((v,i)=>v!==key[i]))throw pushError('订阅密钥已变更，请关闭后台提醒并清除本站浏览器数据后重新登录开启。',"The subscription key changed. Disable background alerts, clear browser data for this site, sign in and enable alerts again.");
         }
         if(index===2){
-          status.textContent=state.subscribed&&sub&&Notification.permission==='granted'?'当前会话已订阅，实际送达取决于浏览器和网络。':'当前设备尚未就绪，请重新开启。';
+          if(state.subscribed&&sub&&Notification.permission==='granted')mailLabel(status,'当前会话已订阅，实际送达取决于浏览器和网络。',"Subscribed for this session. Delivery depends on the browser and network.");
+          else mailLabel(status,'当前设备尚未就绪，请重新开启。',"Device not ready. Enable background alerts again.");
           return;
         }
         if(epoch!==sessionEpoch)return;
         if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
         if(epoch!==sessionEpoch)return;
         await request(path,{method:'PUT',body:JSON.stringify({endpoint:sub.endpoint})});
-        status.textContent='已开启后台提醒';
-      }catch(err){status.textContent=err.name==='Error'?err.message:'订阅失败，请检查推送权限、网络及站点设置。';}
+        mailLabel(status,'已开启后台提醒',"Background alerts enabled");
+      }catch(err){
+        if(err.name==="Error")mailLabel(status,err.message,err.englishMessage||err.message);
+        else mailLabel(status,"订阅失败，请检查推送权限、网络及站点设置。","Subscription failed. Check push permission, network and site settings.");
+      }
       finally{clearTimeout(timer);buttons.forEach(b=>b.disabled=false);}
     });
     return panel;
@@ -3219,6 +3225,7 @@
     const panel=element("section","ih-card");
     panel.id="ih-browser-alerts";
     panel.innerHTML='<h3>本机新邮件提醒</h3><p class="ih-muted">仅在本站页面打开时生效，按当前登录用户保存在本浏览器。仅提示新增数量，不显示主题或验证码。遵守已保存的规则条件和免打扰，静音期间不补响。没有启用规则时提醒全部新邮件。</p><div class="ih-org-bar"><button type="button" class="ih-button"></button><button type="button" class="ih-button ih-button-quiet"></button><button type="button" class="ih-button ih-button-quiet">测试本机提醒</button></div><p role="status"></p>';
+    bindNotificationTemplate(panel);
     const [desktop,sound,test]=panel.querySelectorAll("button"),status=panel.querySelector("[role=status]");
     const user=currentUser.id,epoch=sessionEpoch,key="inboxharbor.alerts."+user;
     let opts={},ctx,note,abort,timer,closed=false,paused=false;
@@ -3227,8 +3234,10 @@
       try{const data=JSON.parse(localStorage.getItem(key)||"{}");opts={desktop:data.desktop===true,sound:data.sound===true};}catch{opts={};}
     }
     function paint(){
-      desktop.textContent=opts.desktop?"关闭浏览器通知":"开启浏览器通知";
-      sound.textContent=opts.sound?"关闭声音提醒":"开启声音提醒";
+      if(opts.desktop)mailLabel(desktop,"关闭浏览器通知","Disable browser notifications");
+      else mailLabel(desktop,"开启浏览器通知","Enable browser notifications");
+      if(opts.sound)mailLabel(sound,"关闭声音提醒","Disable sound alerts");
+      else mailLabel(sound,"开启声音提醒","Enable sound alerts");
       desktop.disabled=!opts.desktop&&!featureOn("notifications");
       sound.disabled=!opts.sound&&!featureOn("notifications");
       test.disabled=!featureOn("notifications")||!(opts.desktop||opts.sound);
@@ -3245,11 +3254,11 @@
       try{
         ctx||=new (window.AudioContext||window.webkitAudioContext)();
         if(ctx.state!=="running")await ctx.resume();
-      }catch{status.textContent="当前浏览器无法启用声音提醒。";}
+      }catch{mailLabel(status,"当前浏览器无法启用声音提醒。","Sound alerts are unavailable in this browser.");}
     }
     function play(){
       if(!opts.sound)return;
-      if(ctx?.state!=="running"){status.textContent="点击测试本机提醒以启动声音。";return;}
+      if(ctx?.state!=="running"){mailLabel(status,"点击测试本机提醒以启动声音。","Select Test local alerts to start audio.");return;}
       const tone=ctx.createOscillator(),gain=ctx.createGain(),t=ctx.currentTime;
       tone.frequency.value=740;
       gain.gain.setValueAtTime(0.001,t);
@@ -3259,24 +3268,25 @@
     }
     function deliver(count){
       if(!valid()||paused||!featureOn("notifications"))return;
-      status.textContent=count?"收到 "+count+" 封新邮件":"正在测试本机提醒";
+      if(count)mailLabel(status,"收到 "+count+" 封新邮件",count+" new "+(count===1?"message":"messages"));
+      else mailLabel(status,"正在测试本机提醒","Testing local alerts");
       if(opts.desktop)try{
         if(window.Notification?.permission!=="granted")throw Error();
         note?.close();
-        note=new Notification(branding.siteName||"收件港",{body:count?"收到 "+count+" 封新邮件，请登录查看。":"本机通知测试",silent:true,tag:"ih-new-mail"});
+        note=new Notification(branding.siteName||"收件港",{body:count?uiText("收到 "+count+" 封新邮件，请登录查看。",count+" new "+(count===1?"message":"messages")+". Sign in to read."):uiText("本机通知测试","Local notification test"),silent:true,tag:"ih-new-mail"});
         note.onclick=()=>{if(valid()){window.focus();show("overview");note?.close();}};
-      }catch{status.textContent="浏览器通知不可用，请检查 HTTPS、站点权限或浏览器支持。";}
-      try{play();}catch{status.textContent="声音播放失败，请检查浏览器自动播放权限。";}
+      }catch{mailLabel(status,"浏览器通知不可用，请检查 HTTPS、站点权限或浏览器支持。","Browser notifications unavailable. Check HTTPS, permissions and browser support.");}
+      try{play();}catch{mailLabel(status,"声音播放失败，请检查浏览器自动播放权限。","Audio playback failed. Check browser autoplay permissions.");}
     }
     async function connect(){
       disconnect();paint();
       if(!valid()||paused)return;
-      if(!featureOn("notifications")){status.textContent="全站通知已暂停";return;}
-      if(!opts.desktop&&!opts.sound){status.textContent="本机提醒已关闭";return;}
+      if(!featureOn("notifications")){mailLabel(status,"全站通知已暂停","Site notifications paused");return;}
+      if(!opts.desktop&&!opts.sound){mailLabel(status,"本机提醒已关闭","Local alerts off");return;}
       const controller=abort=new AbortController();
       const audio=ctx?.state==="running";
       if(navigator.locks?.request){
-        status.textContent="等待本机监听，其他标签已连接时自动待命";
+        mailLabel(status,"等待本机监听，其他标签已连接时自动待命","Waiting for a local connection. This tab stays on standby while another tab is connected.");
         try{
           // Separate audio-capable pages so a muted background tab cannot take over sound.
           await navigator.locks.request(key+(audio?".audio":".silent"),{signal:controller.signal},()=>listen(controller,audio));
@@ -3292,9 +3302,10 @@
           headers:{"X-InboxHarbor-User":user,"X-Alert-Audio":audio?"1":"0"}});
         if(!valid()||controller.signal.aborted)return;
         if(res.status===401){lock(false);return;}
-        if(res.status===403){status.textContent="提醒不可用，请刷新页面检查全站设置。";abort=null;return;}
+        if(res.status===403){mailLabel(status,"提醒不可用，请刷新页面检查全站设置。","Alerts unavailable. Refresh to check site settings.");abort=null;return;}
         if(!res.ok||!res.headers.get("content-type")?.includes("text/event-stream"))throw Error();
-        status.textContent=opts.sound&&ctx?.state!=="running"?"已连接，点击测试本机提醒以启动声音。":"本机提醒已连接";
+        if(opts.sound&&ctx?.state!=="running")mailLabel(status,"已连接，点击测试本机提醒以启动声音。","Connected. Select Test local alerts to start audio.");
+        else mailLabel(status,"本机提醒已连接","Local alerts connected");
         const reader=res.body.getReader(),decoder=new TextDecoder();
         let pending="";
         while(valid()&&!controller.signal.aborted){
@@ -3310,7 +3321,7 @@
         }
       }catch{}finally{
         if(valid()&&abort===controller&&!controller.signal.aborted){
-          controller.abort();status.textContent="提醒连接中断，稍后重连";
+          controller.abort();mailLabel(status,"提醒连接中断，稍后重连","Disconnected. Retrying shortly.");
           timer=setTimeout(connect,15000);
         }
       }
@@ -3325,7 +3336,7 @@
       if(!opts.desktop){
         try{
           if(!window.isSecureContext||!window.Notification||await Notification.requestPermission()!=="granted")throw Error();
-        }catch{status.textContent="请在支持通知的浏览器中通过 HTTPS 打开，并允许站点通知。";return;}
+        }catch{mailLabel(status,"请在支持通知的浏览器中通过 HTTPS 打开，并允许站点通知。","Open this site over HTTPS in a supported browser and allow notifications.");return;}
       }
       opts.desktop=!opts.desktop;save();
     };
@@ -3343,6 +3354,14 @@
     return panel;
   }
     const notificationWords={
+    "后台新邮件提醒": "Background mail alerts",
+    "关闭页面后仍可提醒。浏览器推送服务会获知投递时间和站点公开联系邮箱，仅显示“有新邮件”。沿用通知规则和免打扰。仅在私人设备开启，退出或会话到期后需重新开启。": "Alerts can arrive after you close this page. The browser push service sees delivery times and the site contact email. Alerts only say that new mail arrived. Rules and quiet hours apply. Use private devices only. Enable again after sign-out or session expiry.",
+    "开启后台提醒": "Enable background alerts",
+    "关闭后台提醒": "Disable background alerts",
+    "检查状态": "Check status",
+    "本机新邮件提醒": "Local mail alerts",
+    "仅在本站页面打开时生效，按当前登录用户保存在本浏览器。仅提示新增数量，不显示主题或验证码。遵守已保存的规则条件和免打扰，静音期间不补响。没有启用规则时提醒全部新邮件。": "Active while this site is open. Preferences are stored in this browser for the signed-in user. Only counts appear, never subjects or verification codes. Saved rules and quiet hours apply. Muted sounds are not replayed. Without active rules, all new mail triggers alerts.",
+    "测试本机提醒": "Test local alerts",
     "通知渠道": "Notifications",
     "配置推送渠道与共享阅读规则。": "Configure delivery channels and shared reading links.",
     "共享阅读链接": "Shared reading links",
