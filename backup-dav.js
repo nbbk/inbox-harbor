@@ -24,12 +24,15 @@ async function transfer(settings,file,id,lookup,request=https.request){
   const signal=AbortSignal.timeout(300000);
   const options={hostname:pin.host,...pin.tls,agent:false,path:u.pathname+id,signal};
   const headers={Host:u.hostname,Authorization:'Basic '+Buffer.from(username+':'+password).toString('base64')};
-  const local=createHash('sha256'),remote=createHash('sha256');
+  let local=createHash('sha256'),remote=createHash('sha256');
   async function send(method){
-    let req;
+    let req,conflict;
     const response=new Promise((resolve,reject)=>{
       const extra=method==='PUT'?{'If-None-Match':'*','Content-Length':stat.size,'Content-Type':'application/octet-stream'}:{'Cache-Control':'no-cache'};
-      req=request({...options,method,headers:{...headers,...extra}},resolve);
+      req=request({...options,method,headers:{...headers,...extra}},res=>{
+        if(method==='PUT'&&res.statusCode===412)conflict=res;
+        resolve(res);
+      });
       req.once('error',reject);
       req.setTimeout(30000,()=>req.destroy(Error('Timeout')));
     });
@@ -41,13 +44,27 @@ async function transfer(settings,file,id,lookup,request=https.request){
         for await(const chunk of chunks){local.update(chunk);yield chunk;}
       },req,{signal})]);
       return res;
-    }catch(error){req.destroy();throw error;}
+    }catch(error){
+      req.destroy();
+      if(conflict&&!signal.aborted)return conflict;
+      throw error;
+    }
   }
   const put=await send('PUT');
   put.destroy();
   // A previous conditional PUT may have succeeded before its verification failed.
   // Never replace the remote object. Accept a conflict only after exact readback.
   if(![200,201,204,412].includes(put.statusCode))throw Error();
+  if(put.statusCode===412){
+    // The peer may reject the PUT before consuming the request body.
+    local=createHash('sha256');
+    let bytes=0;
+    for await(const chunk of fs.createReadStream(file,{flags:fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW,signal})){
+      bytes+=chunk.length;
+      local.update(chunk);
+    }
+    if(bytes!==stat.size)throw Error();
+  }
   const get=await send('GET');
   let size=0;
   try{
