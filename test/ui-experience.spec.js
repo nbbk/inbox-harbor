@@ -2395,3 +2395,40 @@ test('a delayed backup list cannot overwrite a newer WebDAV change',async({page}
   await expect(page.locator('#ih-backups [role=status]')).toHaveText('还没有备份');
   await expect(timing).toContainText('请刷新备份列表');
 });
+
+test('English composer and scheduled mail preserve draft text across languages',async({page})=>{
+  await unlock(page);
+  const outbound=[];
+  await page.route('**/api/mails/send',r=>{outbound.push('send');return r.abort();});
+  await page.route('**/api/v1/outbox',r=>{
+    if(r.request().method()!=='GET')outbound.push('schedule');
+    return r.fulfill({json:{items:[],paused:false}});
+  });
+  const lang=name=>page.locator('.ih-head').getByText(name,{exact:true}).click();
+  await lang('English');
+  await page.locator('#ih-outbox').click();
+  const list=page.locator('.ih-draft-dialog[open]');
+  await expect(list).toContainText('No scheduled messages');
+  await list.getByRole('button',{name:'Close'}).click();
+  await page.locator('#ih-compose').click();
+  const form=page.locator('.ih-compose-dialog[open]');
+  await expect(form.getByRole('heading')).toHaveText('Compose');
+  await form.getByText('Manage signatures and templates',{exact:true}).click();
+  const manager=page.locator('.ih-template-dialog[open]');
+  await expect(manager.getByRole('status')).toContainText('Entries');
+  await manager.getByRole('button',{name:'Close manager'}).click();
+  const subject='原样保留-'+Date.now(),body='草稿箱 <b>发送邮件</b>\nLine 2';
+  const values={to:'draft@example.test',subject,body};
+  for(const [name,value] of Object.entries(values))await form.locator('[name='+name+']').fill(value);
+  await expect(form.getByRole('status')).toContainText('Draft saved',{timeout:8000});
+  await form.getByRole('button',{name:'Cancel',exact:true}).click();
+  for(const [language,edit] of [['简体中文','继续编辑'],['English','Continue editing']]){
+    await lang(language);
+    await page.locator('#ih-drafts').click();
+    const row=list.locator('.ih-draft-row').filter({hasText:subject});
+    await row.getByText(edit).click();
+    for(const [name,value] of Object.entries(values))await expect(form.locator('[name='+name+']')).toHaveValue(value);
+    await form.locator('.ih-compose-cancel').click();
+  }
+  expect(outbound).toEqual([]);
+});
