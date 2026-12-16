@@ -882,17 +882,17 @@
       const dialog=element("dialog","ih-recovery-notice");
       dialog.setAttribute("aria-label",title);
       const form=element("form");
-      const label=element("label","ih-field-label","验证当前密码");
+      const label=element("label","ih-field-label",uiText("验证当前密码","Verify current password"));
       const input=element("input");
       input.type="password";input.autocomplete="current-password";input.required=true;input.maxLength=1024;
       label.append(input);
       const otp=element("input");
       if(withCode){
         otp.required=true;otp.inputMode="numeric";otp.maxLength=6;otp.autocomplete="one-time-code";
-        otp.placeholder="验证器 6 位动态码";otp.setAttribute("aria-label","恢复码轮换动态码");
+        otp.placeholder=uiText("验证器 6 位动态码","6-digit authenticator code");otp.setAttribute("aria-label",uiText("恢复码轮换动态码","Authenticator code for recovery code rotation"));
       }
       const controls=element("div","ih-recovery-actions");
-      const cancel=element("button","ih-button ih-button-quiet","取消");
+      const cancel=element("button","ih-button ih-button-quiet",uiText("取消","Cancel"));
       const submit=element("button","ih-button",action);
       cancel.type="button";submit.type="submit";
       const epoch=sessionEpoch;
@@ -917,22 +917,22 @@
     const box = element("dialog", "ih-recovery-notice");
     box.setAttribute("aria-labelledby", "ih-recovery-title");
     box.setAttribute("aria-describedby", "ih-recovery-description");
-    const title = element("h2", "", "请保存恢复码"); title.id = "ih-recovery-title";
-    const description = element("p", "ih-section-copy", "这些恢复码只显示这一次。请复制或下载到离线密码管理器。");
+    const title = element("h2", "", uiText("请保存恢复码","Save your recovery codes")); title.id = "ih-recovery-title";
+    const description = element("p", "ih-section-copy", uiText("这些恢复码只显示这一次。请复制或下载到离线密码管理器。","These codes are shown only once. Copy or download them to an offline password manager."));
     description.id = "ih-recovery-description";
     const codes = element("pre", "ih-recovery-codes", pendingRecoveryCodes.join("\n"));
     const status = element("p", "ih-recovery-status"); status.setAttribute("role", "status");
     const actions = element("div", "ih-recovery-actions");
-    const copy = element("button", "ih-button ih-button-quiet", "复制恢复码");
+    const copy = element("button", "ih-button ih-button-quiet", uiText("复制恢复码","Copy recovery codes"));
     copy.type = "button";
     copy.onclick = async () => {
       try {
         if (!navigator.clipboard) throw new Error("clipboard unavailable");
         await navigator.clipboard.writeText(pendingRecoveryCodes.join("\n"));
-        status.textContent = "已复制恢复码。";
-      } catch { status.textContent = "无法自动复制，请选择恢复码复制，或点击下载。"; }
+        status.textContent = uiText("已复制恢复码。","Recovery codes copied.");
+      } catch { status.textContent = uiText("无法自动复制，请选择恢复码复制，或点击下载。","Cannot copy automatically. Select the codes to copy them or download them."); }
     };
-    const download = element("button", "ih-button ih-button-quiet", "下载恢复码");
+    const download = element("button", "ih-button ih-button-quiet", uiText("下载恢复码","Download recovery codes"));
     download.type = "button";
     download.onclick = () => {
       const link = document.createElement("a");
@@ -940,7 +940,7 @@
       link.download = "inboxharbor-recovery-codes.txt";
       link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     };
-    const close = element("button", "ih-button", "我已安全保存");
+    const close = element("button", "ih-button", uiText("我已安全保存","I saved them securely"));
     close.type = "button";
     close.onclick = () => {
       pendingRecoveryCodes = null; box.close(); box.remove();
@@ -2322,8 +2322,11 @@
         const status=link.revokedAt?"已撤销":!Number.isFinite(expiry)?"状态未知":expiry<=(Number.isFinite(data.serverTime)?data.serverTime:Date.now())?"已过期":link.max_accesses&&link.access_count>=link.max_accesses?"次数已用完":"有效";
         const date=Number.isFinite(expiry)?new Date(expiry).toLocaleString("zh-CN"):"有效期未知";
         const label=element("span","",(link.mailSubject||"邮件")+" · "+date+" · "+status+" · 已访问 "+(link.access_count||0)+" / "+(link.max_accesses||"不限"));
+        const stateEn={"已撤销":"Revoked","状态未知":"Unknown","已过期":"Expired","次数已用完":"View limit reached","有效":"Active"};
+        mailLabel(label,label.textContent,(link.mailSubject||"Mail")+" · "+(Number.isFinite(expiry)?new Date(expiry).toLocaleString("en"):"Unknown expiry")+" · "+stateEn[status]+" · Views: "+(link.access_count||0)+" / "+(link.max_accesses||"Unlimited"));
         label.style.overflowWrap="anywhere";
         const revoke=element("button","ih-button ih-button-quiet","撤销");
+        mailLabel(revoke,"撤销","Revoke");
         revoke.disabled=status!=="有效";
         revoke.onclick=async()=>{
           revoke.disabled=true;
@@ -2332,7 +2335,7 @@
         };
         row.append(label,revoke);box.append(row);
       }
-      if(!box.childElementCount)box.textContent="暂无共享链接。";
+      if(!box.childElementCount)box.append(mailLabel(element("span",""),"暂无共享链接。","No shared links."));
     }catch(e){if(seq===shareSequence)box.textContent=e.message;}
   }
   function addReadingTools(reader,mail){
@@ -3678,10 +3681,18 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     const row=element("div","ih-board-row");
     row.append(pass,otp,submit,cancel);form.append(secret,row);form.hidden=true;
     panel.append(element("h2","","双重验证"),element("p","ih-section-copy","使用验证器应用生成登录动态码。启用会换发恢复码，启用或关闭都会退出其他设备。丢失验证器可用恢复码重置密码并解除绑定。"),manage,status,form);
-    let action,timer,sequence=0;
+    mailLabel(panel.children[0],"双重验证","Two-factor authentication");
+    mailLabel(panel.children[1],panel.children[1].textContent,"Use an authenticator app for sign-in codes. Enabling replaces recovery codes. Enabling or disabling signs out other devices. If you lose your authenticator, use a recovery code to reset your password and remove the authenticator.");
+    mailLabel(manage,manage.textContent,"Check two-factor status");
+    mailLabel(cancel,cancel.textContent,"Cancel setup");
+    mailLabel(pass,pass.placeholder,"Current site password","placeholder");
+    mailLabel(pass,"双重验证当前密码","Current password for two-factor authentication","aria-label");
+    mailLabel(otp,otp.placeholder,"6-digit code","placeholder");
+    mailLabel(otp,"验证器动态码","Authenticator code","aria-label");
+    let action,timer,sequence=0,expired=false;
     function reset(){
-      sequence++;clearTimeout(timer);secret.textContent="";form.reset();form.hidden=true;
-      manage.disabled=false;manage.hidden=false;submit.disabled=false;status.textContent="";
+      sequence++;expired=false;clearTimeout(timer);secret.replaceChildren();form.reset();form.hidden=true;
+      manage.disabled=false;manage.hidden=false;submit.disabled=false;cancel.disabled=false;mailLabel(status,"","");
     }
     panel.addEventListener("clear-setup",reset);
     cancel.onclick=reset;
@@ -3691,13 +3702,13 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       try{
         const data=await request("/api/auth/totp",{cache:"no-store"});
         if(seq!==sequence||!panel.isConnected)return;
-        if(typeof data.enabled!=="boolean")throw Error("无法读取状态");
+        if(typeof data.enabled!=="boolean")throw Error(uiText("无法读取状态","Unable to read status"));
         action=data.enabled?"disable":"start";
         otp.hidden=!data.enabled;otp.required=data.enabled;
-        submit.textContent=data.enabled?"确认关闭双重验证":"获取绑定密钥";
-        status.textContent=data.enabled?"已启用。关闭需要当前密码和一组未使用的动态码。":"未启用。请准备好验证器应用。";
+        mailLabel(submit,data.enabled?"确认关闭双重验证":"获取绑定密钥",data.enabled?"Confirm disabling two-factor authentication":"Get setup key");
+        mailLabel(status,data.enabled?"已启用。关闭需要当前密码和一组未使用的动态码。":"未启用。请准备好验证器应用。",data.enabled?"Enabled. Enter your current password and an unused code to disable.":"Not enabled. Have your authenticator app ready.");
         manage.hidden=true;form.hidden=false;pass.focus();
-      }catch(error){manage.disabled=false;status.textContent=error.message;}
+      }catch(error){manage.disabled=false;mailLabel(status,error.message,error.message);}
     };
     form.onsubmit=async e=>{
       e.preventDefault();if(submit.disabled)return;
@@ -3711,19 +3722,33 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         if(seq!==sequence){if(data.enabled&&data.recoveryCodes){displayRecoveryCodes(data.recoveryCodes);renderRecoveryNotice();}return;}
         if(action==="start"){
           action="enable";otp.hidden=false;otp.required=true;
-          secret.textContent="手动添加密钥（请勿分享）："+data.secret;
-          status.textContent="5 分钟内在验证器中选择基于时间、SHA-1、6 位、30 秒。再次输入本站密码和动态码。";
-          submit.textContent="确认启用双重验证";
-          timer=setTimeout(()=>{if(seq===sequence&&!submit.disabled){reset();status.textContent="绑定已过期，请重新开始";}},300000);
+          secret.replaceChildren(mailLabel(element("span",""),"手动添加密钥（请勿分享）：","Manual setup key (do not share): "),document.createTextNode(data.secret));
+          mailLabel(status,"5 分钟内在验证器中选择基于时间、SHA-1、6 位、30 秒。再次输入本站密码和动态码。","Within 5 minutes, add a time-based key using SHA-1, 6 digits and a 30-second period. Enter your site password again and the code.");
+          mailLabel(submit,"确认启用双重验证","Confirm enabling two-factor authentication");
+          timer=setTimeout(()=>{
+            if(seq!==sequence)return;
+            if(submit.disabled){
+              expired=true;
+              secret.replaceChildren();form.reset();form.hidden=true;
+              mailLabel(status,"绑定密钥已隐藏，正在等待验证结果。","Setup key hidden. Waiting for verification.");
+              return;
+            }
+            reset();mailLabel(status,"绑定已过期，请重新开始","Setup expired. Start again.");
+          },300000);
           pass.focus();
         }else{
           reset();
-          status.textContent=data.enabled?"已启用。下次登录请使用下一组动态码。":"双重验证已关闭";
+          mailLabel(status,data.enabled?"已启用。下次登录请使用下一组动态码。":"双重验证已关闭",data.enabled?"Enabled. Use the next code when signing in.":"Two-factor authentication disabled");
           if(data.enabled){displayRecoveryCodes(data.recoveryCodes);renderRecoveryNotice();}
           root.querySelector("#ih-session-devices")?.dispatchEvent(new Event("refresh-devices"));
         }
-      }catch(error){if(seq===sequence)status.textContent=error.message;}
-      finally{submit.disabled=false;cancel.disabled=false;}
+      }catch(error){
+        if(seq!==sequence)return;
+        if(expired){
+          reset();
+          mailLabel(status,"绑定超时，请先查看双重验证状态。","Setup timed out. Check two-factor status before retrying.");
+        }else mailLabel(status,error.message,error.message);
+      }finally{if(seq===sequence){submit.disabled=false;cancel.disabled=false;}}
     };
     return panel;
   }
@@ -3738,6 +3763,10 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     const list=element("div","ih-simple-list");
     controls.append(refresh,others);
     panel.append(element("h2","","登录设备"),element("p","ih-section-copy","每行代表一次有效登录。设备名称由浏览器报告，仅供参考。最近访问包含后台刷新。退出本站不会取消邮箱授权。"),controls,status,list);
+    mailLabel(panel.firstChild,"登录设备","Signed-in devices");
+    mailLabel(panel.children[1],panel.children[1].textContent,"Each row represents an active session. Device names come from the browser and may be inaccurate. Last activity includes background refreshes. Signing out does not revoke mailbox access.");
+    mailLabel(refresh,refresh.textContent,"Refresh sessions");
+    mailLabel(others,others.textContent,"Sign out other devices");
     const path="/api/auth/sessions";
     function renderSessions(rows){
       list.replaceChildren();
@@ -3748,10 +3777,13 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         const time=value=>new Date(value).toLocaleString();
         info.append(element("strong","",row.device+(row.current?" · 当前登录":"")),
           element("p","ih-muted","登录于 "+time(row.createdAt)+" · 最近访问 "+time(row.lastSeenAt)+" · 到期 "+time(row.expiresAt)));
+        mailLabel(info.firstChild,info.firstChild.textContent,row.device+(row.current?" · Current session":""));
+        mailLabel(info.lastChild,info.lastChild.textContent,"Signed in "+time(row.createdAt)+" · Last active "+time(row.lastSeenAt)+" · Expires "+time(row.expiresAt));
         item.append(info);
         if(!row.current){
           const revoke=element("button","ih-button ih-button-quiet","退出此登录");
-          revoke.onclick=()=>update(row.id,"确定退出 "+row.device+" 于 "+time(row.createdAt)+" 建立的登录？");
+          mailLabel(revoke,revoke.textContent,"Sign out this session");
+          revoke.onclick=()=>update(row.id,uiText("确定退出 "+row.device+" 于 "+time(row.createdAt)+" 建立的登录？","Sign out the session on "+row.device+" created at "+time(row.createdAt)+"?"));
           item.append(revoke);
         }
         list.append(item);
@@ -3762,23 +3794,24 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       if(refresh.disabled||!panel.isConnected||id&&!confirm(message))return;
       refresh.disabled=others.disabled=true;
       list.replaceChildren();
-      status.textContent=id?"正在撤销…":"正在读取登录记录…";
-      let result="";
+      mailLabel(status,id?"正在撤销…":"正在读取登录记录…",id?"Signing out…":"Loading sessions…");
+      let result="",resultEn="";
       try{
         if(id){
           const data=await request(path+"/"+encodeURIComponent(id),{method:"DELETE"});
           result="已退出 "+data.count+" 个登录。";
+          resultEn="Signed out: "+data.count+". ";
         }
         const data=await request(path,{cache:"no-store"});
         if(!panel.isConnected)return;
-        if(!Array.isArray(data.sessions))throw Error("登录记录暂不可用");
+        if(!Array.isArray(data.sessions))throw Error(uiText("登录记录暂不可用","Sessions unavailable"));
         renderSessions(data.sessions);
-        status.textContent=result+"当前有效登录 "+data.sessions.length+" 个";
-      }catch(error){status.textContent=result+(error.message||"请刷新登录记录重试");}
+        mailLabel(status,result+"当前有效登录 "+data.sessions.length+" 个",resultEn+"Active sessions: "+data.sessions.length);
+      }catch(error){mailLabel(status,result+(error.message||"请刷新登录记录重试"),resultEn+(error.message||"Refresh sessions and try again."));}
       finally{refresh.disabled=false;}
     }
     refresh.onclick=()=>update();
-    others.onclick=()=>update("others","确定退出本站其他所有登录？将保留当前登录。");
+    others.onclick=()=>update("others",uiText("确定退出本站其他所有登录？将保留当前登录。","Sign out all other sessions and keep this one?"));
     panel.addEventListener("refresh-devices",()=>update());
     return panel;
   }
@@ -3804,12 +3837,14 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     const status=element("p","ih-muted");
     status.setAttribute("role","status");
     panel.append(element("h2","","外观与列表"),fields,status);
+    mailLabel(panel.firstChild,"外观与列表","Appearance and lists");
+    const labels={"主题模式":"Theme","浅色":"Light","深色":"Dark","跟随系统":"System","列表密度":"List density","舒适":"Comfortable","紧凑":"Compact","邮件列表字号":"Mail list text size","标准":"Normal","大号":"Large","切到后台自动遮挡":"Hide content in background","关闭":"Off","开启":"On","手机正文滑动":"Mobile reading gestures","左右翻信":"Swipe between messages"};
     function save(){
       applyAppearance();
       try{
         localStorage.setItem(key,JSON.stringify(appearance));
-        status.textContent="已为当前账号保存到此浏览器。";
-      }catch{status.textContent="无法保存偏好，仅在当前页面生效。";}
+        mailLabel(status,"已为当前账号保存到此浏览器。","Saved in this browser for your account.");
+      }catch{mailLabel(status,"无法保存偏好，仅在当前页面生效。","Cannot save preferences. Changes apply to this page only.");}
     }
     const controls=[];
     function setting(name,title,options){
@@ -3821,6 +3856,9 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       select.value=appearance[name];
       select.onchange=()=>{appearance[name]=select.value;save();};
       label.append(select);fields.append(label);
+      mailLabel(label,title,labels[title],"first");
+      mailLabel(select,title,labels[title],"aria-label");
+      for(const option of select.options)mailLabel(option,option.textContent,labels[option.textContent]);
       controls.push([name,select]);
     }
     setting("theme","主题模式",[["light","浅色"],["dark","深色"],["system","跟随系统"]]);
@@ -3828,22 +3866,34 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     setting("size","邮件列表字号",[["normal","标准"],["large","大号"]]);
     setting("privacy","切到后台自动遮挡",[["off","关闭"],["on","开启"]]);
     panel.append(element("p","ih-muted","页面顶部的隐私模式或 Alt + Shift + H 可立即遮挡当前标签页，保留编辑内容。不会隐藏系统通知，不能替代锁屏。"));
+    mailLabel(panel.lastChild,panel.lastChild.textContent,"Use Privacy mode or Alt + Shift + H to hide this tab without losing edits. System notifications stay visible. Lock your screen when away.");
     setting("swipe","手机正文滑动",[["off","关闭"],["on","左右翻信"]]);
     panel.append(element("p","ih-muted","开启后在正文左滑查看本页下一封，右滑查看上一封。打开未读邮件会标为本站已读。"));
+    mailLabel(panel.lastChild,panel.lastChild.textContent,"Swipe left for the next message on this page or right for the previous one. Opening a message marks it as read on this site.");
     const reset=element("button","ih-button ih-button-quiet","恢复默认外观");
+    mailLabel(reset,reset.textContent,"Reset appearance");
     reset.onclick=()=>{
       for(const [name,control] of controls){control.selectedIndex=0;appearance[name]=control.value;}
       save();
     };
     fields.append(reset);
-    status.textContent="紧凑模式缩短邮件摘要和列表间距。正文大小可在阅读区单独调整。";
+    mailLabel(status,"紧凑模式缩短邮件摘要和列表间距。正文大小可在阅读区单独调整。","Compact mode shortens previews and reduces spacing. Adjust message text size in the reading pane.");
     applyAppearance();
     return panel;
   }
   function profile() {
     const s = element("section", "ih-page"); s.id="ih-profile";
     s.innerHTML='<div class="ih-section-head"><div><h1>个人中心</h1><p class="ih-section-copy">管理你的登录安全、用量和邮件共享链接。</p></div></div><div class="ih-profile-grid"><section class="ih-card"><h2>账户信息</h2><p id="ih-profile-identity">正在读取…</p><div id="ih-profile-quota" class="ih-quota"></div><button id="ih-recovery" class="ih-button ih-button-quiet" type="button">重新生成恢复码</button></section><form id="ih-password-form" class="ih-card"><h2>修改密码</h2><label class="ih-field-label">当前密码<input name="currentPassword" type="password" required></label><label class="ih-field-label">新密码<input name="newPassword" type="password" minlength="12" required></label><div class="ih-section-actions"><button class="ih-button" type="submit">更新密码</button><button class="ih-button ih-button-quiet" type="button" id="ih-logout-all">退出全部设备</button></div></form></div><section class="ih-card"><div class="ih-section-head"><div><h2>我的共享链接</h2><p class="ih-section-copy">已撤销或过期链接不会再公开邮件内容。</p></div></div><div id="ih-shares" class="ih-simple-list"></div></section>';
+    const captions={"个人中心":"Profile","管理你的登录安全、用量和邮件共享链接。":"Manage sign-in security, quotas and shared mail links.","账户信息":"Account information","重新生成恢复码":"Regenerate recovery codes","修改密码":"Change password","更新密码":"Update password","退出全部设备":"Sign out all devices","我的共享链接":"My shared links","已撤销或过期链接不会再公开邮件内容。":"Revoked and expired links no longer expose message content."};
+    for(const node of s.querySelectorAll("h1,h2,.ih-section-copy,button"))mailLabel(node,node.textContent,captions[node.textContent]);
+    for(const [name,title] of [["currentPassword","Current password"],["newPassword","New password"]]){
+      const label=s.querySelector("[name="+name+"]").parentElement;
+      mailLabel(label,label.firstChild.nodeValue,title,"first");
+    }
+    const identity=s.querySelector("#ih-profile-identity");
+    mailLabel(identity,"正在读取…","Loading…");
     const manage=element("button","ih-button ih-button-quiet","管理签名与模板");
+    mailLabel(manage,manage.textContent,"Manage signatures and templates");
     manage.type="button";manage.onclick=()=>manageTemplates();
     const recovery=s.querySelector("#ih-recovery");
     recovery.after(manage);
@@ -3852,7 +3902,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       try{
         const {enabled}=await request("/api/auth/totp",{cache:"no-store"});
         if(!recovery.isConnected)return;
-        const proof=await confirmPassword("重新生成恢复码","确认后原有恢复码全部失效，新的 8 个恢复码只显示一次。此操作不会退出其他设备。","确认生成",enabled===true);
+        const proof=await confirmPassword(uiText("重新生成恢复码","Regenerate recovery codes"),uiText("确认后原有恢复码全部失效，新的 8 个恢复码只显示一次。此操作不会退出其他设备。","All old codes will stop working. The 8 new codes are shown only once. Other devices will stay signed in."),uiText("确认生成","Generate codes"),enabled===true);
         if(!proof||!recovery.isConnected)return;
         const result=await request("/api/auth/recovery/regenerate",{method:"POST",body:JSON.stringify(enabled?proof:{currentPassword:proof})});
         if(!recovery.isConnected)return;
@@ -3862,7 +3912,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       finally{recovery.disabled=false;}
     };
     s.querySelector(".ih-profile-grid").after(appearancePanel(),installPanel(),totpPanel(),devicePanel());
-    if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');danger.id='ih-delete-account';danger.type='button';s.append(danger);danger.onclick=async()=>{const currentPassword=await confirmPassword("注销账户","将永久删除 InboxHarbor 账户及本站数据。","继续注销");if(!currentPassword)return;if(!confirm('你的 InboxHarbor 账户、本站邮件归档、通知和共享链接将被永久删除。Gmail / Microsoft 等原邮箱账户、邮件及标签不受影响。'))return;try{await request('/api/auth/me',{method:'DELETE',body:JSON.stringify({currentPassword})});lock();}catch(error){alert(error.message);}};}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});alert('密码已更新，请重新登录');lock();}catch(error){alert(error.message);}};
+    if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');mailLabel(danger,danger.textContent,"Permanently delete my account");danger.id='ih-delete-account';danger.type='button';s.append(danger);danger.onclick=async()=>{const currentPassword=await confirmPassword(uiText("注销账户","Delete account"),uiText("将永久删除 InboxHarbor 账户及本站数据。","Permanently delete your account and data on this site."),uiText("继续注销","Continue deletion"));if(!currentPassword)return;if(!confirm(uiText('你的 InboxHarbor 账户、本站邮件归档、通知和共享链接将被永久删除。Gmail / Microsoft 等原邮箱账户、邮件及标签不受影响。',"This permanently deletes your account, local mail archive, notifications and shared links. Your original mail accounts, messages and labels are unaffected.")))return;try{await request('/api/auth/me',{method:'DELETE',body:JSON.stringify({currentPassword})});lock();}catch(error){alert(error.message);}};}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});alert(uiText('密码已更新，请重新登录',"Password updated. Sign in again."));lock();}catch(error){alert(error.message);}};
     s.querySelector('#ih-logout-all').onclick=async()=>{await request('/api/auth/logout-all',{method:'POST'});lock();}; return s;
   }
   function quotaGroups(){
@@ -4091,7 +4141,20 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     actions.append(save,reset); section.append(nameLabel,nameActions,nameStatus,preview,logoLabel,actions,status); return section;
   }
   async function loadUserAreas(){
-    const profileIdentity=document.getElementById('ih-profile-identity'); if(profileIdentity){profileIdentity.textContent=`${currentUser.email} · ${currentUser.role}`;const quota=await request(`/api/auth/users/${encodeURIComponent(currentUser.id)}/quota`).catch(()=>({quota:null}));const q=quota.quota||{};document.getElementById('ih-profile-quota').textContent=`邮箱账户：${q.mail_account_limit??'未限制'} · 通知渠道：${q.notification_limit??'未限制'}`;refreshShares();}
+    const profileIdentity=document.getElementById("ih-profile-identity");
+    if(profileIdentity){
+      const user=currentUser;
+      const identity=user.email+" · "+user.role;
+      mailLabel(profileIdentity,identity,identity);
+      const quota=await request("/api/auth/users/"+encodeURIComponent(user.id)+"/quota").catch(()=>({quota:null}));
+      if(!profileIdentity.isConnected||currentUser?.id!==user.id)return;
+      const q=quota.quota;
+      const node=document.getElementById("ih-profile-quota");
+      if(!q)mailLabel(node,"暂时无法读取配额","Quotas unavailable");
+      else mailLabel(node,"邮箱账户："+(q.mail_account_limit??"未限制")+" · 通知渠道："+(q.notification_limit??"未限制"),
+        "Mail accounts: "+(q.mail_account_limit??"Unlimited")+" · Notification channels: "+(q.notification_limit??"Unlimited"));
+      refreshShares();
+    }
     if(!(currentUser.role==='owner'||currentUser.role==='admin'))return;
     const [users,invites]=await Promise.all([request('/api/auth/users'),request('/api/auth/invitations')]);const userBox=document.getElementById('ih-users');if(!userBox)return;userBox.replaceChildren();users.users.forEach(user=>{const row=element('div','ih-simple-row');row.append(element('span','',`${user.email} · ${user.role} · ${user.enabled?'启用':'已停用'}`));if(user.role!=='owner'){const toggle=element('button','ih-button ih-button-quiet',user.enabled?'停用':'启用');toggle.onclick=async()=>{await request(`/api/auth/users/${user.id}`,{method:'PATCH',body:JSON.stringify({enabled:!user.enabled})});loadUserAreas();};row.append(toggle);if(currentUser.role==='owner'){const role=element('select');role.append(new Option('成员','user'),new Option('管理员','admin'));role.value=user.role;role.onchange=async()=>{await request(`/api/auth/users/${user.id}`,{method:'PATCH',body:JSON.stringify({role:role.value})});loadUserAreas();};const erase=element('button','ih-button ih-button-danger','删除');erase.onclick=async()=>{const currentPassword=await confirmPassword("删除成员",`将永久删除 ${user.email} 及其站内数据。请输入 Owner 密码。`,"继续删除");if(!currentPassword||!confirm(`永久删除 ${user.email} 及其全部数据？`))return;try{await request(`/api/auth/users/${user.id}`,{method:'DELETE',body:JSON.stringify({currentPassword})});loadUserAreas();}catch(error){alert(error.message);}};row.append(role,erase);}}userBox.append(row);});
     const inviteBox=document.getElementById('ih-invites');inviteBox.replaceChildren();invites.invitations.forEach(invite=>{const row=element('div','ih-simple-row');row.append(element('span','',`${invite.email||'通用邀请'} · ${invite.role} · ${invite.accepted_at?'已接受':invite.revoked_at?'已撤销':'有效'}`));if(!invite.accepted_at&&!invite.revoked_at){const cancel=element('button','ih-button ih-button-quiet','撤销');cancel.onclick=async()=>{await request(`/api/auth/invitations/${invite.id}`,{method:'DELETE'});loadUserAreas();};row.append(cancel);}inviteBox.append(row);});

@@ -1376,6 +1376,34 @@ test("password confirmation for recovery rotation is masked, cancellable and cle
   await expect(page.getByText("fixture-once")).toHaveCount(0);
 });
 
+test("profile language keeps unsaved inputs and does not change account security",async({page})=>{
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="profile"]').click();
+  await page.route("**/api/auth/users/*/quota",route=>route.fulfill({status:503,json:{success:false}}));
+  await page.reload();
+  await expect(page.locator("#ih-profile-quota")).toHaveText("暂时无法读取配额");
+  const form=page.locator("#ih-password-form"),writes=[];
+  await page.route("**/api/auth/**",r=>{
+    const req=r.request();
+    if(["GET","HEAD"].includes(req.method()))return r.fallback();
+    writes.push([req.method(),new URL(req.url()).pathname]);
+    return r.fulfill({status:403,json:{success:false}});
+  });
+  const old=form.locator("[name=currentPassword]"),next=form.locator("[name=newPassword]");
+  await old.fill("fixture-current");await next.fill("fixture-new-password");
+  await page.getByLabel("列表密度",{exact:true}).selectOption("compact");
+  for(const [name,caption,density] of [["English","Update password","List density"],["简体中文","更新密码","列表密度"]]){
+    await page.locator(".ih-head").getByText(name,{exact:true}).click();
+    await expect(form.locator("[type=submit]")).toHaveText(caption);
+    await expect(page.locator("#ih-profile-quota")).toHaveText(name==="English"?"Quotas unavailable":"暂时无法读取配额");
+    await expect(old).toHaveValue("fixture-current");await expect(next).toHaveValue("fixture-new-password");
+    await expect(page.getByLabel(density,{exact:true})).toHaveValue("compact");
+    await expect(page.locator("#ih-profile-identity")).toContainText("qa-owner@example.com");
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    expect(writes).toEqual([]);
+  }
+});
+
 test("optional authenticator setup, recovery notice, login challenge and disable",async({page})=>{
   await unlock(page);
   let enabled=false;
@@ -1395,10 +1423,18 @@ test("optional authenticator setup, recovery notice, login challenge and disable
   await expect(panel).toContainText("LOCALSETUPFIXTURE");
   await pass.fill("fixture password");
   await panel.getByLabel("验证器动态码").fill("005924");
+  const language=name=>page.locator(".ih-head").getByText(name,{exact:true}).click();
+  await language("English");
+  await expect(panel.getByLabel("Authenticator code",{exact:true})).toHaveValue("005924");
+  await expect(panel).toContainText("LOCALSETUPFIXTURE");
+  await language("简体中文");
   await panel.getByText("确认启用双重验证").click();
   await expect(page.getByText("fixture-recovery")).toBeVisible();
   await page.getByText("我已安全保存",{exact:true}).click();
   await expect(panel).not.toContainText("LOCALSETUPFIXTURE");
+  await language("English");
+  await expect(panel).not.toContainText("LOCALSETUPFIXTURE");
+  await language("简体中文");
   await page.locator("#ih-recovery").click();
   await expect(page.getByLabel("恢复码轮换动态码")).toBeVisible();
   await page.getByRole("dialog",{name:"重新生成恢复码"}).getByText("取消").click();
@@ -2023,4 +2059,42 @@ test('mail language keeps query values, selection, original text and page naviga
   await expect(page.locator('#ih-mail-pager')).toContainText('第 2 / 2 页');
   await expect(filter).toHaveValue(sender);
   await expect(page.locator('#ih-mail-categories .active')).toHaveText('通知 52');
+});
+
+for(const success of [false,true])test("authenticator key clears before late verification "+(success?"success":"failure"),async({page})=>{
+  await unlock(page);
+  await page.clock.install();
+  let release,received;
+  const pending=new Promise(resolve=>release=resolve);
+  const started=new Promise(resolve=>received=resolve);
+  await page.route("**/api/auth/totp",async route=>{
+    if(route.request().method()==="GET")return route.fulfill({json:{enabled:false}});
+    if(route.request().postDataJSON().action==="start")return route.fulfill({json:{secret:"EXPIRYFIXTURE"}});
+    received();
+    await pending;
+    if(success)return route.fulfill({json:{enabled:true,recoveryCodes:["late-recovery-fixture"]}});
+    await route.fulfill({status:400,json:{success:false,error:"expired"}});
+  });
+  await page.locator('.ih-nav [data-page="profile"]').click();
+  const panel=page.locator("#ih-totp");
+  await panel.getByText("查看双重验证状态").click();
+  await panel.getByLabel("双重验证当前密码").fill("fixture");
+  await panel.getByText("获取绑定密钥").click();
+  await expect(panel).toContainText("EXPIRYFIXTURE");
+  await panel.getByLabel("双重验证当前密码").fill("fixture");
+  await panel.getByLabel("验证器动态码").fill("123456");
+  await panel.getByText("确认启用双重验证").click();
+  await started;
+  try{
+    await page.clock.fastForward(300001);
+    await expect(panel).not.toContainText("EXPIRYFIXTURE");
+    await expect(panel).toContainText("正在等待验证结果");
+  }finally{release();}
+  if(success){
+    await expect(page.getByText("late-recovery-fixture")).toBeVisible();
+    await page.getByText("我已安全保存",{exact:true}).click();
+    await expect(panel).toContainText("已启用");
+  }else await expect(panel).toContainText("绑定超时");
+  await expect(panel).not.toContainText("EXPIRYFIXTURE");
+  await expect(panel.getByRole("button",{name:"查看双重验证状态",exact:true})).toBeVisible();
 });
