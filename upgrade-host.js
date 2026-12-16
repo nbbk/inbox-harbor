@@ -70,21 +70,26 @@ async function recover(record,save,ops=operations){
   }catch{save({...record,phase:'emergency'});}
 }
 async function upgrade(input,save,ops=operations){
-  let record;
+  let record,reason='request';
   try{
     ensure(typeof input.digest==='string'&&typeof input.backup==='string'&&hash.test(input.digest)&&backup.test(input.backup));
+    reason='instance';
     save({phase:'checking'});
     const old=await ops.inspect();
     ensure(old.schema===schema&&/^\d+\.\d+\.\d+$/.test(old.version)&&hash.test(old.id));
+    reason='release';
     const release=await ops.release(old);
     ensure(release.state==='newer'&&release.signature?.status==='verified'&&
       release.signature.compatible&&release.signature.digest===input.digest);
     const rollback='inboxharbor:rollback-'+old.id.slice(7);
     const ref=image+'@'+input.digest;
+    reason='image';
     save({phase:'pulling'});
     const id=await ops.prepare(ref,old,rollback);
+    reason='backup';
     save({phase:'verifying'});
     await ops.verifyBackup(old,input.backup);
+    reason='changed';
     ensure((await ops.inspect()).cid===old.cid);
     record={old,rollback,phase:'switching'};
     save(record);
@@ -92,7 +97,7 @@ async function upgrade(input,save,ops=operations){
     save({phase:'complete'});
   }catch{
     if(record)await recover(record,save,ops);
-    else save({phase:'failed'});
+    else save({phase:'failed',reason});
   }
 }
 function start(){
@@ -102,11 +107,11 @@ function start(){
   async function listen(){
     const previous=read();
     if(['switching','rollback'].includes(previous.phase))await recover(previous,save);
-    else if(['checking','pulling','verifying'].includes(previous.phase))save({phase:'failed'});
+    else if(['checking','pulling','verifying'].includes(previous.phase))save({phase:'failed',reason:'interrupted'});
     fs.rmSync(socket,{force:true});
     const server=http.createServer((req,res)=>{
       const status=read();
-      if(req.method==='GET'&&req.url==='/status')return res.end(JSON.stringify({phase:status.phase,at:status.at}));
+      if(req.method==='GET'&&req.url==='/status')return res.end(JSON.stringify({phase:status.phase,at:status.at,reason:status.reason}));
       if(req.method!=='POST'||req.url!=='/install'||!(Number(req.headers['content-length'])<=512))return res.writeHead(400).end();
       let body='';
       req.on('data',chunk=>{body+=chunk;});
