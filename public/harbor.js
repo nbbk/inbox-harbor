@@ -1094,7 +1094,7 @@
     }
     const reset=command('恢复默认运营信息','Reset operator information','reset');
     const undo=command('撤销运营信息修改','Undo operator change','undo');
-    const reload=command('重新读取运营信息','Reload operator information','reload');
+    const reload=command('重新读取运营信息','Reload operator information','read');
     form.append(info,bar);
     let state,busy=false;
     async function sync(action){
