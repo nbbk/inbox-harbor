@@ -77,6 +77,20 @@ function describe(mail,id,rules=[]){
   return {id,custom:!!custom,account:mail.account,platform:platform(mail.sender),code,receivedAt:new Date(received).toISOString(),
     expiresAt:code?expiry(plain,received):null,domains:[...domains]};
 }
+function recentCodes(storage,uid,account){
+  const rows=storage.db.prepare("SELECT id,payload FROM mail_messages WHERE user_id=? "+
+    (account?"AND account_id=? ":"")+"ORDER BY created_at DESC,rowid DESC LIMIT 500").iterate(...(account?[uid,account.id]:[uid]));
+  const junk=require('./junk-rules').matcher(storage,uid);
+  const items=[],rules=readRules(storage,uid).rules;
+  for(const row of rows){
+    const mail=storage.decrypt(row.payload);
+    if(junk(mail))continue;
+    const item=describe(mail,row.id,rules);
+    if(item)items.push(item);
+  }
+  items.sort((a,b)=>b.receivedAt.localeCompare(a.receivedAt));
+  return items;
+}
 function registerCodes(app,storage){
   const db=storage.db,path="/api/v1/code-rules";
   db.exec("CREATE TABLE IF NOT EXISTS code_rules(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,payload TEXT NOT NULL)");
@@ -118,18 +132,8 @@ function registerCodes(app,storage){
     const selected=req.query.accountId;
     const account=accounts.find(a=>a.id===selected);
     if(selected&&!account)return res.status(400).json({success:false,message:"请重新选择邮箱"});
-    const rows=storage.db.prepare("SELECT id,payload FROM mail_messages WHERE user_id=? "+
-      (account?"AND account_id=? ":"")+"ORDER BY created_at DESC,rowid DESC LIMIT 500").iterate(...(account?[uid,account.id]:[uid]));
-    const junk=require('./junk-rules').matcher(storage,uid);
-    const items=[],rules=readRules(storage,uid).rules;
-    for(const row of rows){
-      const mail=storage.decrypt(row.payload);
-      if(junk(mail))continue;
-      const item=describe(mail,row.id,rules);
-      if(item)items.push(item);
-    }
-    items.sort((a,b)=>b.receivedAt.localeCompare(a.receivedAt));
+    const items=recentCodes(storage,uid,account);
     res.json({success:true,accounts,items:items.slice(0,100)});
   });
 }
-module.exports={describe,expiry,registerCodes};
+module.exports={recentCodes,describe,expiry,registerCodes};

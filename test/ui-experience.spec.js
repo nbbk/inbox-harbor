@@ -123,13 +123,23 @@ test.describe("mail experience", () => {
     await page.evaluate((id) => localStorage.setItem(`inboxharbor.mail-preferences.${id}`, JSON.stringify({ sender: "alerts@example.com" })), userId);
     await page.reload();
     await expect(page.locator("#ih-mail-sender")).toHaveValue("alerts@example.com");
-    await page.evaluate(() => localStorage.setItem("inboxharbor.mail-preferences.other-user", JSON.stringify({ sender: "other@example.com" })));
+    // Use a real second session so background requests see the same identity as the UI.
+    const email="filter-"+Date.now()+"@example.org",password="fixture filter password";
+    const post=async(path,data)=>{
+      const response=await page.request.post(new URL("/api/auth/"+path,page.url()).href,{data});
+      expect(response.ok()).toBeTruthy();
+      return response.json();
+    };
+    const {token}=await post("invitations",{email,role:"user"});
+    const {user}=await post("invitations/accept",{email,token,password});
+    expect(user.id).not.toBe(userId);
+    await page.evaluate(id=>localStorage.setItem("inboxharbor.mail-preferences."+id,JSON.stringify({sender:"other@example.com"})),user.id);
     await page.reload();
     await expect(page.locator("#ih-mail-sender")).toHaveValue("alerts@example.com");
-    // The synthetic user has no matching real session cookie. Stub its signed-in notice, too.
-    await page.route("**/api/v1/notice",route=>route.fulfill({json:{text:"",revision:0}}));
-    await page.route("**/api/auth/config",route=>route.fulfill({json:{ownerInitialized:true,allowPublicRegistration:false,user:{id:"other-user",email:"other@example.com",role:"user"}}}));
+    await post("logout",{});
+    await post("login",{email,password});
     await page.reload();
+    await expect(page.locator(".ih-user-email")).toHaveText(email);
     await expect(page.locator("#ih-mail-sender")).toHaveValue("other@example.com");
   });
 
@@ -476,6 +486,9 @@ test("Owner disables CSV import and undoes without a restart",async({page})=>{
   await expect(profiles).toBeChecked();
   const schedule=panel.locator('[name=scheduledSend]');
   await expect(schedule).toBeChecked();
+  const lookup=panel.locator('[name=lookupApi]');
+  await expect(lookup).toBeChecked();
+  await lookup.uncheck();
   await schedule.uncheck();
   await profiles.uncheck();
   await csv.uncheck();
@@ -501,6 +514,7 @@ test("Owner disables CSV import and undoes without a restart",async({page})=>{
   await panel.getByText("撤销上次更改").click();
   await expect(csv).toBeChecked();
   await expect(schedule).toBeChecked();
+  await expect(lookup).toBeChecked();
   await page.locator('[data-page="accounts"]').first().click();
   await expect(page.locator("#ih-csv")).toBeVisible();
   await expect(page.locator("#ih-export-profiles")).toBeVisible();
