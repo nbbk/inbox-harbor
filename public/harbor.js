@@ -2969,11 +2969,11 @@
   function openDrafts(){
     const dialog=element("dialog","ih-dialog ih-draft-dialog"),box=element("section","ih-dialog-card");
     const header=element("div","ih-dialog-head"),close=element("button","ih-dialog-close","×");
-    close.setAttribute("aria-label","关闭草稿箱");
+    close.setAttribute("aria-label",uiText("关闭草稿箱","Close drafts"));
     close.onclick=()=>dialog.close();
-    header.append(element("h2","","草稿箱"),close);
-    const list=element("div","ih-simple-list"),status=element("p","ih-muted","正在加载…");
-    box.append(header,element("p","ih-muted","本站加密保存，最多 50 份。不会同步至邮箱服务商。"),status,list);
+    header.append(element("h2","",uiText("草稿箱","Drafts")),close);
+    const list=element("div","ih-simple-list"),status=element("p","ih-muted",uiText("正在加载…","Loading…"));
+    box.append(header,element("p","ih-muted",uiText("本站加密保存，最多 50 份。不会同步至邮箱服务商。","Up to 50 encrypted drafts are stored on this site. They do not sync to your mail provider.")),status,list);
     dialog.append(box);document.body.append(dialog);
     dialog.onclose=()=>dialog.remove();
     dialog.showModal();
@@ -2981,11 +2981,11 @@
       try{
         const {items}=await request(draftUrl);
         list.replaceChildren();
-        status.textContent=items.length?"共 "+items.length+" 份":"暂无草稿";
+        status.textContent=items.length?uiText("共 "+items.length+" 份","Drafts · "+items.length):uiText("暂无草稿","No drafts");
         for(const item of items){
           const row=element("div","ih-draft-row"),buttons=element("div","ih-org-bar");
           row.style.cssText="padding:12px 0;overflow-wrap:anywhere";
-          const edit=element("button","ih-button","继续编辑"),remove=element("button","ih-button ih-button-danger","删除草稿");
+          const edit=element("button","ih-button",uiText("继续编辑","Continue editing")),remove=element("button","ih-button ih-button-danger",uiText("删除草稿","Delete draft"));
           const url=draftUrl+"/"+encodeURIComponent(item.id);
           edit.onclick=async()=>{
             edit.disabled=true;
@@ -2995,13 +2995,13 @@
             }catch(error){status.textContent=error.message;edit.disabled=false;}
           };
           remove.onclick=async()=>{
-            if(!confirm("永久删除这份本站草稿？"))return;
+            if(!confirm(uiText("永久删除这份本站草稿？","Permanently delete this draft from this site?")))return;
             remove.disabled=true;
             try{await request(url,{method:"DELETE",body:JSON.stringify({revision:item.revision})});await loadDrafts();}
             catch(error){status.textContent=error.message;remove.disabled=false;}
           };
           buttons.append(edit,remove);
-          row.append(element("strong","",item.subject||"未填写主题"),element("p","ih-muted",(item.to||"未填写收件人")+" · "+new Date(item.updatedAt).toLocaleString()),buttons);
+          row.append(element("strong","",item.subject||uiText("未填写主题","No subject")),element("p","ih-muted",(item.to||uiText("未填写收件人","No recipient"))+" · "+new Date(item.updatedAt).toLocaleString()),buttons);
           list.append(row);
         }
       }catch(error){status.textContent=error.message;}
@@ -3023,10 +3023,23 @@
       '<p class="ih-muted" role="status">正在读取…</p><div class="ih-dialog-actions"><button type="button" class="ih-button">保存条目</button><button type="button" class="ih-button ih-button-danger">删除条目</button></div>';
     const [pick,kind,account]=box.querySelectorAll("select"),[name,subject]=box.querySelectorAll("input");
     const body=box.querySelector("textarea"),[close,save,remove]=box.querySelectorAll("button"),status=box.querySelector('[role="status"]');
+    if(english){
+      box.querySelector("h2").textContent="Signatures and templates";
+      close.setAttribute("aria-label","Close manager");
+      box.querySelector("p").textContent="Private to you. Up to 30 entries. Changes do not affect existing drafts.";
+      const labels=["Edit entry","Type","Name","Sender account","Template subject","Content"];
+      box.querySelectorAll("label").forEach((label,i)=>label.firstChild.nodeValue=labels[i]);
+      pick.options[0].text="New entry";
+      kind.options[0].text="Signature";kind.options[1].text="Mail template";
+      account.options[0].text="All accounts";
+      name.placeholder="Work signature";subject.placeholder="Optional. Fills an empty subject only.";
+      body.placeholder="Enter plain text";status.textContent="Loading…";
+      save.textContent="Save entry";remove.textContent="Delete entry";
+    }
     for(const a of mailState.accounts)account.append(new Option(a.username,a.id));
     dialog.append(box);document.body.append(dialog);
     let data,dirty=false,busy=false;
-    const dismiss=()=>{if(!busy&&(!dirty||confirm("放弃未保存的条目修改？")))dialog.close();};
+    const dismiss=()=>{if(!busy&&(!dirty||confirm(uiText("放弃未保存的条目修改？","Discard unsaved changes to this entry?"))))dialog.close();};
     close.onclick=dismiss;
     dialog.oncancel=e=>{e.preventDefault();dismiss();};
     dialog.onclose=()=>dialog.remove();
@@ -3043,12 +3056,12 @@
       name.value=item?.name||"";body.value=item?.body||"";subject.value=item?.subject||"";
       kind.value=item?.kind||"signature";account.value=item?.accountId||"";
       if(account.selectedIndex<0){
-        account.append(new Option("原邮箱已移除，请重新选择",item.accountId,true,true));
+        account.append(new Option(uiText("原邮箱已移除，请重新选择","Original account removed. Choose another account."),item.accountId,true,true));
       }
       dirty=false;remove.disabled=!item;layout();
     }
     pick.onchange=()=>{
-      if(dirty&&!confirm("放弃未保存的条目修改？")){pick.value=selected;return;}
+      if(dirty&&!confirm(uiText("放弃未保存的条目修改？","Discard unsaved changes to this entry?"))){pick.value=selected;return;}
       status.textContent="";edit();
     };
     kind.onchange=layout;
@@ -3056,17 +3069,17 @@
     async function sync(method){
       if(busy)return;
       const deleting=method==="DELETE",reading=method==="GET";
-      if(deleting&&!confirm("确认删除该条目？已插入的文字会保留。"))return;
+      if(deleting&&!confirm(uiText("确认删除该条目？已插入的文字会保留。","Delete this entry? Text already inserted will remain.")))return;
       const payload=reading?null:{revision:data.revision,kind:kind.value,name:name.value,body:body.value,
         subject:kind.value==="template"?subject.value:"",accountId:kind.value==="signature"?account.value:""};
       busy=true;box.inert=true;
       try{
         data=await request(templateUrl+(!reading&&selected?"/"+encodeURIComponent(selected):""),{method,body:reading?undefined:JSON.stringify(payload)});
         if(!dialog.isConnected)return;
-        pick.replaceChildren(new Option("新增条目",""));
-        for(const item of data.items)pick.append(new Option((item.kind==="signature"?"签名 · ":"模板 · ")+item.name,item.id));
+        pick.replaceChildren(new Option(uiText("新增条目","New entry"),""));
+        for(const item of data.items)pick.append(new Option((item.kind==="signature"?uiText("签名 · ","Signature · "):uiText("模板 · ","Template · "))+item.name,item.id));
         edit();
-        status.textContent=reading?"共 "+data.items.length+" 条":deleting?"已删除":"已保存";
+        status.textContent=reading?uiText("共 "+data.items.length+" 条","Entries · "+data.items.length):deleting?uiText("已删除","Deleted"):uiText("已保存","Saved");
         onSaved?.(data);
       }catch(error){status.textContent=error.message;}
       finally{busy=false;box.inert=false;if(!data){save.disabled=remove.disabled=pick.disabled=true;}}
@@ -3078,6 +3091,10 @@
     const bar=element("div","ih-org-bar");
     bar.innerHTML='<select aria-label="选择签名或模板" style="max-width:100%;min-width:0;flex:1"></select><button class="ih-button ih-button-quiet" type="button">插入</button><button class="ih-button ih-button-quiet" type="button">管理签名与模板</button>';
     const pick=bar.querySelector("select"),[insert,manage]=bar.querySelectorAll("button");
+    if(english){
+      pick.setAttribute("aria-label","Select a signature or template");
+      insert.textContent="Insert";manage.textContent="Manage signatures and templates";
+    }
     const account=form.elements.accountId,body=form.elements.body,subject=form.elements.subject;
     const feedback=element("p","ih-muted");feedback.setAttribute("aria-live","polite");
     body.parentElement.before(bar,feedback);
@@ -3085,11 +3102,11 @@
     function populate(data){
       if(data&&data.revision>=revision){items=data.items;revision=data.revision;}
       const choices=items.filter(x=>!x.accountId||x.accountId===account.value);
-      pick.replaceChildren(new Option(choices.length?"选择签名或模板":"暂无可用条目",""));
-      for(const item of choices)pick.append(new Option((item.kind==="signature"?"签名 · ":"模板 · ")+item.name,item.id));
+      pick.replaceChildren(new Option(choices.length?uiText("选择签名或模板","Select a signature or template"):uiText("暂无可用条目","No entries available"),""));
+      for(const item of choices)pick.append(new Option((item.kind==="signature"?uiText("签名 · ","Signature · "):uiText("模板 · ","Template · "))+item.name,item.id));
       insert.disabled=true;
     }
-    account.addEventListener("change",()=>{populate();feedback.textContent="切换账户后，请核对正文中已插入的签名。";});
+    account.addEventListener("change",()=>{populate();feedback.textContent=uiText("切换账户后，请核对正文中已插入的签名。","Check the signature after switching accounts.");});
     pick.onchange=()=>{insert.disabled=!pick.value;};
     manage.onclick=()=>manageTemplates(populate);
     insert.onclick=()=>{
@@ -3097,41 +3114,41 @@
       if(!item||item.accountId&&item.accountId!==account.value)return;
       const sig=item.kind==="signature";
       const text=sig?"\n\n-- \n"+item.body:item.body;
-      if(sig&&body.value.includes(text)){feedback.textContent="正文中已包含该签名";return;}
-      if(body.value.length+text.length>body.maxLength){feedback.textContent="插入后正文过长，请先缩短内容";return;}
+      if(sig&&body.value.includes(text)){feedback.textContent=uiText("正文中已包含该签名","This signature is already in the message.");return;}
+      if(body.value.length+text.length>body.maxLength){feedback.textContent=uiText("插入后正文过长，请先缩短内容","Shorten the message before inserting this entry.");return;}
       const cursor=body.selectionEnd;
       body.setRangeText(text,cursor,cursor,"end");
       if(!sig&&!subject.value.trim())subject.value=item.subject;
       body.focus();changed();
-      feedback.textContent=sig?"签名已插入":"模板已插入";
+      feedback.textContent=sig?uiText("签名已插入","Signature inserted"):uiText("模板已插入","Template inserted");
     };
     populate();
-    request(templateUrl).then(populate).catch(()=>{feedback.textContent="签名与模板加载失败，可点击管理重试。";});
+    request(templateUrl).then(populate).catch(()=>{feedback.textContent=uiText("签名与模板加载失败，可点击管理重试。","Could not load signatures and templates. Open Manage to retry.");});
   }
   async function openOutbox(){
     const dialog=element("dialog","ih-dialog ih-draft-dialog"),box=element("section","ih-dialog-card");
-    const close=element("button","ih-button","关闭"),status=element("p","ih-muted","正在加载…");
+    const close=element("button","ih-button",uiText("关闭","Close")),status=element("p","ih-muted",uiText("正在加载…","Loading…"));
     close.onclick=()=>dialog.close();
     dialog.onclose=()=>dialog.remove();
-    box.append(element("h2","","定时发件箱"),close,status);
+    box.append(element("h2","",uiText("定时发件箱","Scheduled mail")),close,status);
     dialog.append(box);document.body.append(dialog);dialog.showModal();
     try{
       const {items,paused}=await request("/api/v1/outbox");
-      status.textContent=items.length?"时间按本机时区显示。超过 10 分钟未执行的预约将暂停。":"暂无定时邮件";
-      if(paused)status.textContent="站点已暂停定时发信。可将未发送的预约转为草稿，恢复后需重新预约。";
+      status.textContent=items.length?uiText("时间按本机时区显示。超过 10 分钟未执行的预约将暂停。","Times use your local time zone. Messages more than 10 minutes overdue are paused."):uiText("暂无定时邮件","No scheduled messages");
+      if(paused)status.textContent=uiText("站点已暂停定时发信。可将未发送的预约转为草稿，恢复后需重新预约。","Scheduling is paused. Move unsent messages to drafts and schedule them again when available.");
       for(const item of items){
-        const state={pending:"等待发送",blocked:"已停止，请检查发信设置后重新预约",sending:"发送中",uncertain:"结果未知，请先核对原邮箱已发送目录",expired:"已过期"}[item.state];
+        const state={pending:uiText("等待发送","Pending"),blocked:uiText("已停止，请检查发信设置后重新预约","Stopped. Check sending settings and schedule again."),sending:uiText("发送中","Sending"),uncertain:uiText("结果未知，请先核对原邮箱已发送目录","Outcome unknown. Check Sent in the original mailbox first."),expired:uiText("已过期","Expired")}[item.state];
         const row=element("article");
         row.style.overflowWrap="anywhere";
         row.append(element("h3","",item.subject),element("p","",item.sender+" → "+item.to),element("p","",new Date(item.due).toLocaleString()+" · "+state));
         if(item.state!=="sending"){
-          const cancel=element("button","ih-button ih-button-quiet",item.state==="pending"?"取消并转草稿":"转为草稿");
+          const cancel=element("button","ih-button ih-button-quiet",item.state==="pending"?uiText("取消并转草稿","Cancel and move to drafts"):uiText("转为草稿","Move to drafts"));
           cancel.onclick=async()=>{
-            if(!confirm((item.state==="uncertain"?"此信可能已发出，请核对后再操作。":"")+"移入草稿箱并停止预约？"))return;
+            if(!confirm((item.state==="uncertain"?uiText("此信可能已发出，请核对后再操作。","This message may have been sent. Check first. "):"")+uiText("移入草稿箱并停止预约？","Move to drafts and cancel scheduling?")))return;
             cancel.disabled=true;
             try{
               await request("/api/v1/outbox/"+encodeURIComponent(item.id)+"/cancel",{method:"POST",body:JSON.stringify({state:item.state})});
-              row.remove();status.textContent="已移入草稿箱";
+              row.remove();status.textContent=uiText("已移入草稿箱","Moved to drafts");
             }catch(e){status.textContent=e.message;cancel.disabled=false;}
           };
           row.append(cancel);
@@ -3171,6 +3188,18 @@
       select.append(new Option(`${account.username} · ${account.provider}`, account.id)),
     );
     const help=form.querySelector(".ih-dialog-help");
+    if(english){
+      form.querySelector("h2").textContent="Compose";
+      form.querySelector(".ih-dialog-head p").textContent="Choose an account authorized to send mail.";
+      form.querySelector(".ih-dialog-close").setAttribute("aria-label","Close");
+      const labels=["From","To","Subject","Message","Schedule in local time (optional, up to 90 days)"];
+      form.querySelectorAll("label").forEach((label,i)=>label.firstChild.nodeValue=labels[i]);
+      select.options[0].text="Choose sender";
+      form.elements.subject.placeholder="Enter subject";form.elements.body.placeholder="Write your message";
+      help.textContent=eligible.length?"Check the recipient before sending.":"No sender available. Enable sending in Accounts and renew OAuth consent or configure SMTP.";
+      form.querySelector(".ih-compose-cancel").textContent="Cancel";
+      form.querySelector('[type="submit"]').textContent="Send";
+    }
     if(source){
       const reply=mode==="reply";
       const clean=value=>String(value||"").replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g," ").trim();
@@ -3179,52 +3208,52 @@
       const original=source.direction==="sent"?source.recipient:source.sender;
       const usesReplyTo=source.direction!=="sent"&&Object.hasOwn(source,"replyTo");
       const recipient=singleAddress(usesReplyTo?source.replyTo:original);
-      const title=clean(source.subject)||"无主题";
+      const title=clean(source.subject)||uiText("无主题","No subject");
       const prefix=reply?/^(re|回复)\s*[:：]/i:/^(fw|fwd|转发)\s*[:：]/i;
-      form.querySelector("h2").textContent=reply?"回复邮件":"转发邮件";
+      form.querySelector("h2").textContent=reply?uiText("回复邮件","Reply"):uiText("转发邮件","Forward");
       form.elements.subject.value=((prefix.test(title)?"":reply?"Re: ":"Fwd: ")+title).slice(0,200);
       if(reply)form.elements.to.value=recipient;
       const notes=[];
       if(!eligible.length)notes.push(help.textContent);
-      else if(!account)notes.push("原账户不可发信，请手动选择发件账户。");
-      if(reply&&!recipient)notes.push("无法确认唯一回复地址，请手动填写收件人。");
+      else if(!account)notes.push(uiText("原账户不可发信，请手动选择发件账户。","The original account cannot send. Select another sender."));
+      if(reply&&!recipient)notes.push(uiText("无法确认唯一回复地址，请手动填写收件人。","No unique reply address found. Enter a recipient."));
       if(reply&&usesReplyTo&&recipient&&recipient.toLowerCase()!==singleAddress(original).toLowerCase())
-        notes.push("回复地址与原发件人不同，请核对 "+recipient+"。");
-      if(source.hasAttachments)notes.push("原邮件附件不会随信发送。");
+        notes.push(uiText("回复地址与原发件人不同，请核对 "+recipient+"。","Reply address differs from the sender. Check "+recipient+"."));
+      if(source.hasAttachments)notes.push(uiText("原邮件附件不会随信发送。","Original attachments will not be sent."));
       const codeMail=source.code&&source.code!=="未发现验证码"||source.category==="验证码"||/验证码|验证代码|一次性密码|verification code|one.time (code|password)|\botp\b/i.test(title);
       const linkMail=/重置密码|密码重置|登录链接|免密登录|验证链接|reset.{0,16}password|password.{0,16}reset|magic.link|sign.in.link|https?:\/\/[^\s]*(?:token=|code=|reset|verify|login|signin|activate)/i.test([title,source.content,JSON.stringify(source.links||[])].join("\n"));
       const sensitive=codeMail||linkMail;
       if(sensitive){
-        form.elements.subject.value=(reply?"Re: ":"Fwd: ")+"验证邮件";
-        notes.push("原邮件可能包含验证码或登录链接，已替换主题并默认省略原文。");
+        form.elements.subject.value=(reply?"Re: ":"Fwd: ")+uiText("验证邮件","Verification message");
+        notes.push(uiText("原邮件可能包含验证码或登录链接，已替换主题并默认省略原文。","The original may contain a code or sign-in link. The subject was replaced and the original text omitted."));
       }
       const quote=reply?
-        "\n\n"+clean(source.sender)+" 于 "+formatMailTime(source.receivedAt)+" 写道：\n> "+String(source.content||"").replace(/\r?\n/g,"\n> "):
-        "\n\n---------- 转发邮件 ----------\n发件人："+clean(source.sender)+"\n时间："+formatMailTime(source.receivedAt)+"\n主题："+title+"\n\n"+String(source.content||"");
+        "\n\n"+clean(source.sender)+uiText(" 于 "," on ")+formatMailTime(source.receivedAt)+uiText(" 写道：\n> "," wrote:\n> ")+String(source.content||"").replace(/\r?\n/g,"\n> "):
+        uiText("\n\n---------- 转发邮件 ----------\n发件人：","\n\n---------- Forwarded message ----------\nFrom: ")+clean(source.sender)+uiText("\n时间：","\nDate: ")+formatMailTime(source.receivedAt)+uiText("\n主题：","\nSubject: ")+title+"\n\n"+String(source.content||"");
       const body=form.elements.body;
-      if(quote.length>body.maxLength)notes.push("引用内容超过长度限制，请自行摘录。");
+      if(quote.length>body.maxLength)notes.push(uiText("引用内容超过长度限制，请自行摘录。","The quoted message is too long. Copy only the parts you need."));
       else if(!sensitive)body.value=quote;
       else{
-        const include=element("button","ih-button ih-button-quiet","附上可能含敏感信息的原文");
+        const include=element("button","ih-button ih-button-quiet",uiText("附上可能含敏感信息的原文","Include potentially sensitive original text"));
         include.type="button";
         include.onclick=()=>{
-          if(body.value.length+quote.length>body.maxLength){alert("正文过长，请自行摘录");return;}
+          if(body.value.length+quote.length>body.maxLength){alert(uiText("正文过长，请自行摘录","Message too long. Copy only the parts you need."));return;}
           body.value+=quote;include.remove();changed();
         };
         help.before(include);
       }
-      help.textContent=notes.join(" ")||"发送前请核对发件账户、收件人和引用内容。";
+      help.textContent=notes.join(" ")||uiText("发送前请核对发件账户、收件人和引用内容。","Check the sender, recipient and quoted text before sending.");
     }
     if(draft){
-      form.querySelector("h2").textContent="编辑草稿";
+      form.querySelector("h2").textContent=uiText("编辑草稿","Edit draft");
       select.value=draft.accountId;
       if(!select.value)select.value="";
       for(const name of ["to","subject","body"])form.elements[name].value=draft[name];
-      if(draft.accountId&&!select.value)help.textContent="原账户不可发信，请重新选择。";
+      if(draft.accountId&&!select.value)help.textContent=uiText("原账户不可发信，请重新选择。","The original account cannot send. Choose another.");
     }
-    const save=element("button","ih-button ih-button-quiet","保存草稿");
+    const save=element("button","ih-button ih-button-quiet",uiText("保存草稿","Save draft"));
     save.type="button";
-    const copy=element("button","ih-button ih-button-quiet","另存副本");
+    const copy=element("button","ih-button ih-button-quiet",uiText("另存副本","Save a copy"));
     copy.type="button";copy.hidden=true;
     const actions=form.querySelector(".ih-dialog-actions");
     actions.prepend(save,copy);actions.style.flexWrap="wrap";
@@ -3237,16 +3266,16 @@
     async function persist(asCopy=false){
       clearTimeout(timer);
       if(pending)await pending;
-      if(!dialog.isConnected)throw Error("编辑窗口已关闭");
+      if(!dialog.isConnected)throw Error(uiText("编辑窗口已关闭","Editor closed"));
       const payload=values(),snapshot=JSON.stringify(payload);
       if(!asCopy&&draft&&snapshot===saved)return;
       const existing=asCopy?null:draft;
-      notice.textContent="正在保存草稿…";
+      notice.textContent=uiText("正在保存草稿…","Saving draft…");
       pending=request(existing?draftUrl+"/"+encodeURIComponent(existing.id):draftUrl,{
         method:existing?"PUT":"POST",body:JSON.stringify({...payload,revision:existing?.revision})
       }).then(result=>{
         draft=result;saved=snapshot;copy.hidden=true;
-        notice.textContent=dirty()?"有未保存修改":"草稿已保存 · "+new Date(result.updatedAt).toLocaleTimeString();
+        notice.textContent=dirty()?uiText("有未保存修改","Unsaved changes"):uiText("草稿已保存 · ","Draft saved · ")+new Date(result.updatedAt).toLocaleTimeString();
       }).catch(error=>{
         notice.textContent=error.message;
         if(existing)copy.hidden=false;
@@ -3256,7 +3285,7 @@
     }
     function changed(){
       clearTimeout(timer);
-      notice.textContent="有未保存修改";
+      notice.textContent=uiText("有未保存修改","Unsaved changes");
       timer=setTimeout(()=>{if(!busy&&dialog.isConnected&&dirty())persist().catch(()=>{});},1800);
     }
     form.addEventListener("input",event=>{if(event.target.name)changed();});
@@ -3281,7 +3310,7 @@
     };
     function dismiss(){
       if(busy||pending)return;
-      if(dirty()&&!confirm("仍有未保存的修改，放弃这些修改并关闭？"))return;
+      if(dirty()&&!confirm(uiText("仍有未保存的修改，放弃这些修改并关闭？","Discard unsaved changes and close?")))return;
       close();
     }
     form.querySelector(".ih-dialog-close").onclick = dismiss;
@@ -3292,23 +3321,25 @@
       schedule.parentElement.hidden=true;
       schedule.parentElement.style.display="none";
     }
-    const caption=()=>form.querySelector('[type="submit"]').textContent=schedule.value?"预约发送":"发送邮件";
+    const caption=()=>form.querySelector('[type="submit"]').textContent=schedule.value?uiText("预约发送","Schedule send"):uiText("发送邮件","Send");
     schedule.oninput=caption;
     form.onsubmit = async (event) => {
       event.preventDefault();
       const submit = form.querySelector('[type="submit"]');
       if(busy||submit.disabled||!dialog.isConnected||!featureOn("sending"))return;
       const due=schedule.value?new Date(schedule.value).getTime():null;
-      if(due!==null&&(!Number.isFinite(due)||due<Date.now()+10000||due>Date.now()+90*86400000)){help.textContent="请选择 10 秒至 90 天内的时间";return;}
+      if(due!==null&&(!Number.isFinite(due)||due<Date.now()+10000||due>Date.now()+90*86400000)){help.textContent=uiText("请选择 10 秒至 90 天内的时间","Choose a time between 10 seconds and 90 days from now.");return;}
       if(due||source||mode==="draft"){
         const sender=eligible.find(a=>a.id===select.value);
-        if(!sender||!singleAddress(form.elements.to.value)){help.textContent="请核对发件账户与唯一收件人";return;}
-        if(!confirm((due?"预约于 "+new Date(due).toLocaleString()+" "+Intl.DateTimeFormat().resolvedOptions().timeZone+"，":"")+"确认从 "+sender.username+" 发往 "+form.elements.to.value+"？请检查主题和正文中的敏感内容。"))return;
+        if(!sender||!singleAddress(form.elements.to.value)){help.textContent=uiText("请核对发件账户与唯一收件人","Check the sender and specify one recipient.");return;}
+        const when=due?new Date(due).toLocaleString()+" "+Intl.DateTimeFormat().resolvedOptions().timeZone:"";
+        if(!confirm(uiText((due?"预约于 "+when+"，":"")+"确认从 "+sender.username+" 发往 "+form.elements.to.value+"？请检查主题和正文中的敏感内容。",
+          (due?"Schedule for "+when+"? ":"")+"Send from "+sender.username+" to "+form.elements.to.value+"? Check the subject and message for sensitive content.")))return;
       }
       busy=true;clearTimeout(timer);
       form.inert=true;
       submit.disabled = true;
-      submit.textContent = due?"正在预约…":"正在发送…";
+      submit.textContent = due?uiText("正在预约…","Scheduling…"):uiText("正在发送…","Sending…");
       try {
         if(pending)await pending;
         if((due&&!draft)||(draft&&dirty()))await persist();
@@ -3332,7 +3363,7 @@
           writePreferences();
         }
         close();
-        alert(result.message || "邮件已发送");
+        alert(result.message || uiText("邮件已发送","Message sent"));
       } catch (error) {
         form.querySelector(".ih-dialog-help").textContent = error.message;
         busy=false;form.inert=false;
