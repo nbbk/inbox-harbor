@@ -1,4 +1,5 @@
 "use strict";
+const {jitterSeconds,MAX_RETRY_AFTER_SECONDS}=require("./rate-limit");
 const defaults=Object.freeze({enabled:true,concurrency:5,minSeconds:30,maxRetrySeconds:3600});
 const key="system_sync_v1";
 function valid(v){
@@ -7,20 +8,37 @@ function valid(v){
     typeof v.enabled==="boolean" && within(v.concurrency,1,15) &&
     within(v.minSeconds,30,3600) && within(v.maxRetrySeconds,v.minSeconds,86400);
 }
-function schedule(account,settings,idleMaxSeconds,result){
+function schedule(account,settings,idleMaxSeconds,result,random=Math.random){
   const base=Math.max(settings.minSeconds,Number(account.pollIntervalSeconds)||60);
   const empty=idleMaxSeconds>base&&account.syncStatus==="idle"&&!account.syncFailures&&
     result?.mails?.length===0&&!result.bootstrap&&result.complete!==false;
   account.emptyPolls=empty?Math.min(6,Math.max(0,Number(account.emptyPolls)||0)+1):0;
   const factor=account.emptyPolls>=6?4:account.emptyPolls>=3?2:1;
-  const delay=factor>1?Math.min(idleMaxSeconds,base*factor):delaySeconds(account,settings);
-  account.idleDelaySeconds=factor>1?delay:0;
+  // A provider-supplied Retry-After wins over local backoff (even past the
+  // configured retry cap, up to a day): retrying sooner only extends the
+  // throttle. A small random tail keeps many accounts from returning in
+  // the same second the window opens.
+  const retryAfter=Math.min(MAX_RETRY_AFTER_SECONDS,Math.max(0,Number(account.retryAfterSeconds)||0));
+  let delay;
+  if(retryAfter>0&&account.syncFailures){
+    delay=retryAfter+Math.ceil(Math.min(30,retryAfter*0.1)*Math.min(1,Math.max(0,random())));
+    account.rateLimitedUntil=new Date(Date.now()+1000*retryAfter).toISOString();
+  }else if(factor>1){
+    delay=Math.min(idleMaxSeconds,base*factor);
+  }else{
+    delay=delaySeconds(account,settings,random);
+    if(!account.syncFailures)account.rateLimitedUntil=null;
+  }
+  delete account.retryAfterSeconds;
+  account.idleDelaySeconds=factor>1&&!retryAfter?delay:0;
   account.nextSyncAt=new Date(Date.now()+1000*delay).toISOString();
 }
-function delaySeconds(account,settings){
+function delaySeconds(account,settings,random){
   const base=Math.max(settings.minSeconds, Number(account.pollIntervalSeconds)||60);
   const failures=Math.max(0,Math.min(12,Number(account.syncFailures)||0));
-  return Math.min(Math.max(base,settings.maxRetrySeconds),base*2**failures);
+  const backoff=Math.min(Math.max(base,settings.maxRetrySeconds),base*2**failures);
+  // Jitter only the failure backoff; the healthy poll cadence stays exact.
+  return failures&&random?jitterSeconds(backoff,random):backoff;
 }
 async function runBatch(jobs,limit,run,report,metrics){
   let index=0;

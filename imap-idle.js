@@ -2,6 +2,7 @@
 const {createHash}=require("node:crypto");
 const {ImapFlow}=require("imapflow");
 const {endpoint}=require("./imap");
+const {jitterSeconds}=require("./rate-limit");
 
 // An IDLE socket only signals work. The regular scheduler remains the sole
 // background reader and owns the UID cursor, rate limits and notifications.
@@ -30,22 +31,22 @@ function createIdle({validate,current,resolve=endpoint,Client=ImapFlow,now=Date.
     function fail(){
       if(!live())return;
       const count=slot.ready&&now()-slot.since>60000?1:Math.min(7,(retry.get(id)?.count||0)+1);
-      retry.set(id,{count,after:now()+Math.min(1800000,30000*2**(count-1))});
+      retry.set(id,{count,after:now()+1000*jitterSeconds(Math.min(1800,30*2**(count-1)))});
       drop(id);
     }
     function authorized(){
       if(!live())return false;
       const fresh=current(userId,a);
-      if(!fresh||!eligible(fresh)||fresh.username!==a.username||fresh.password!==a.password||fresh.imapHost!==a.imapHost){
+      if(!fresh||!eligible(fresh)||fresh.username!==a.username||fresh.password!==a.password||fresh.imapHost!==a.imapHost||fresh.imapPort!==a.imapPort||fresh.imapSecurity!==a.imapSecurity||fresh.imapFamily!==a.imapFamily){
         drop(id);pending.delete(id);return false;
       }
       validate(fresh);
       return true;
     }
     async function listen(){
-      const target=await resolve(a.imapHost);
+      const target=await resolve(a.imapHost,{port:a.imapPort||993,security:a.imapSecurity||"tls",family:a.imapFamily||4});
       if(!authorized())return;
-      const client=slot.client=new Client({...target,port:993,auth:{user:a.username,pass:a.password},
+      const client=slot.client=new Client({...target,port:target.port||a.imapPort||993,auth:{user:a.username,pass:a.password},
         disableCompression:true,disableAutoIdle:true,logger:false,connectionTimeout:10000,
         greetingTimeout:10000,socketTimeout:1500000,maxLiteralSize:65536});
       client.on("error",fail);client.on("close",fail);
@@ -69,7 +70,7 @@ function createIdle({validate,current,resolve=endpoint,Client=ImapFlow,now=Date.
     for(const {account:a,userId} of entries){
       if(!eligible(a))continue;
       try{validate(a);}catch{continue;}
-      const key=createHash("sha256").update(JSON.stringify([userId,a.username,a.imapHost,a.password])).digest("hex");
+      const key=createHash("sha256").update(JSON.stringify([userId,a.username,a.imapHost,a.imapPort,a.imapSecurity,a.imapFamily,a.password])).digest("hex");
       pool.set(a.id,{a,key,userId});
     }
     for(const id of retry.keys())if(!pool.has(id))retry.delete(id);

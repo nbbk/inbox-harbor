@@ -6,15 +6,26 @@ function imapLinks(message){
   return [...new Set(refs.filter(id=>typeof id==='string'&&/^<[^<>\s@]{1,240}@[^<>\s@]{1,240}>$/.test(id)))];
 }
 
+// Account-scoped RFC Message-ID identity used for incremental-sync dedupe
+// (survives IMAP uidValidity changes and provider id churn) and tombstones.
+function messageIdKey(mail,accountId){
+  const {validMessageId}=require('./outgoing-mail');
+  const id=validMessageId(mail?.messageId);
+  if(!id)return null;
+  return `${accountId||mail.accountId||''}:${mail.provider||''}:msgid:${id.toLowerCase()}`;
+}
+
 function conversation(mails,root){
   if(!root.accountId)return [root];
   const index=new Map(),seen=new Set([root]),queue=[root];
   function keys(m){
     const result=['local:'+(m.threadLocalId||m.id)];
     if(m.parentMailId)result.push('local:'+m.parentMailId);
-    if(m.provider==='imap'){
-      for(const ref of m.threadRefs||[])result.push('ref:'+ref);
-    }else if(m.nativeThread)result.push('native:'+m.nativeThread);
+    for(const ref of m.threadRefs||[])result.push('ref:'+ref);
+    const {validMessageId}=require('./outgoing-mail');
+    for(const ref of [m.messageId,m.inReplyTo,...(m.references||[])])
+      if(validMessageId(ref))result.push('ref:'+validMessageId(ref));
+    if(m.nativeThread)result.push('native:'+m.nativeThread);
     return result;
   }
   for(const m of mails){
@@ -51,4 +62,4 @@ function registerThreads(app,storage,loadTenantState,publicMail){
     res.json({items,total:all.length});
   });
 }
-module.exports={imapLinks,conversation,registerThreads};
+module.exports={imapLinks,conversation,registerThreads,messageIdKey};

@@ -3432,9 +3432,13 @@
     form.method = "dialog";
     form.innerHTML = `<div class="ih-dialog-head"><div><h2>写邮件</h2><p>使用已开启发信权限并重新授权的账户发送。</p></div><button type="button" class="ih-dialog-close" aria-label="关闭">×</button></div>
       <label class="ih-field-label">发件账户<select name="accountId" required><option value="">请选择发件账户</option></select></label>
-      <label class="ih-field-label">收件人<input name="to" type="email" placeholder="name@example.com" required></label>
+      <label class="ih-field-label">收件人（多个以逗号分隔）<input name="to" type="text" placeholder="name@example.com, other@example.com" required></label>
+      <label class="ih-field-label">抄送（可选，多个以逗号分隔）<input name="cc" type="text" placeholder="cc@example.com"></label>
+      <label class="ih-field-label">密送（可选，多个以逗号分隔）<input name="bcc" type="text" placeholder="bcc@example.com"></label>
       <label class="ih-field-label">主题<input name="subject" maxlength="200" placeholder="请输入邮件主题" required></label>
       <label class="ih-field-label">正文<textarea name="body" rows="10" maxlength="100000" placeholder="请输入邮件正文" required></textarea></label>
+      <details><summary>HTML 正文（可选，留空按纯文本自动生成）</summary><label class="ih-field-label">HTML<textarea name="htmlBody" rows="4" maxlength="200000" placeholder="<p>…</p>"></textarea></label></details>
+      <label class="ih-field-label">附件（可选，最多 10 个，合计 10 MiB）<input name="attachmentFiles" type="file" multiple></label>
       <label class="ih-field-label">定时发送（本机时间，留空立即发送，最多 90 天）<input type="datetime-local"></label>
       <p class="ih-dialog-help">${eligible.length ? "发送前请再次核对收件人。" : "暂无可发信账户。请先到邮箱账户开启发信权限，并重新完成 OAuth 授权。"}</p>
       <div class="ih-dialog-actions"><button type="button" class="ih-button ih-button-quiet ih-compose-cancel">取消</button><button type="submit" class="ih-button" ${eligible.length ? "" : "disabled"}>发送邮件</button></div>`;
@@ -3447,10 +3451,11 @@
       form.querySelector("h2").textContent="Compose";
       form.querySelector(".ih-dialog-head p").textContent="Choose an account authorized to send mail.";
       form.querySelector(".ih-dialog-close").setAttribute("aria-label","Close");
-      const labels=["From","To","Subject","Message","Schedule in local time (optional, up to 90 days)"];
+      const labels=["From","To (comma separated)","Cc (optional)","Bcc (optional)","Subject","Message","HTML (optional)","Attachments (optional, up to 10, 10 MiB total)","Schedule in local time (optional, up to 90 days)"];
       form.querySelectorAll("label").forEach((label,i)=>label.firstChild.nodeValue=labels[i]);
       select.options[0].text="Choose sender";
       form.elements.subject.placeholder="Enter subject";form.elements.body.placeholder="Write your message";
+      form.querySelector("details summary").textContent="HTML body (optional, generated from plain text when empty)";
       help.textContent=eligible.length?"Check the recipient before sending.":"No sender available. Enable sending in Accounts and renew OAuth consent or configure SMTP.";
       form.querySelector(".ih-compose-cancel").textContent="Cancel";
       form.querySelector('[type="submit"]').textContent="Send";
@@ -3503,7 +3508,7 @@
       form.querySelector("h2").textContent=uiText("编辑草稿","Edit draft");
       select.value=draft.accountId;
       if(!select.value)select.value="";
-      for(const name of ["to","subject","body"])form.elements[name].value=draft[name];
+      for(const name of ["to","cc","bcc","subject","body","htmlBody"])form.elements[name].value=draft[name]||"";
       if(draft.accountId&&!select.value)help.textContent=uiText("原账户不可发信，请重新选择。","The original account cannot send. Choose another.");
     }
     const save=element("button","ih-button ih-button-quiet",uiText("保存草稿","Save draft"));
@@ -3515,7 +3520,26 @@
     const notice=element("p","ih-muted");
     notice.setAttribute("role","status");actions.before(notice);
     const parentMailId=mode==="reply"?(source?.threadLocalId||source?.id):draft?.parentMailId;
-    const values=()=>({...Object.fromEntries(new FormData(form)),...(parentMailId?{parentMailId}:{})});
+    const forwardOfMailId=mode==="forward"?(source?.threadLocalId||source?.id):draft?.forwardOfMailId;
+    const composeMode=source?mode:(draft?.mode||"new");
+    let composeAttachments=Array.isArray(draft?.attachments)?draft.attachments:[];
+    const attachmentNote=()=>composeAttachments.length?uiText("已选附件：","Attachments: ")+composeAttachments.map(f=>f.filename).join("、"):"";
+    form.elements.attachmentFiles.onchange=async()=>{
+      const files=[...form.elements.attachmentFiles.files].slice(0,10);
+      composeAttachments=[];
+      for(const file of files){
+        const bytes=new Uint8Array(await file.arrayBuffer());
+        let binary="";for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
+        composeAttachments.push({filename:file.name,contentType:file.type||"application/octet-stream",contentBase64:btoa(binary)});
+      }
+      notice.textContent=attachmentNote();changed();
+    };
+    const values=()=>{
+      const data=Object.fromEntries(new FormData(form));delete data.attachmentFiles;
+      return {...data,mode:composeMode,
+        ...(parentMailId?{parentMailId}:{}),...(forwardOfMailId?{forwardOfMailId}:{}),
+        ...(composeAttachments.length?{attachments:composeAttachments}:{})};
+    };
     let saved=JSON.stringify(values()),timer,pending=null,busy=false;
     const dirty=()=>saved!==JSON.stringify(values());
     async function persist(asCopy=false){
@@ -3586,7 +3610,8 @@
       if(due!==null&&(!Number.isFinite(due)||due<Date.now()+10000||due>Date.now()+90*86400000)){help.textContent=uiText("请选择 10 秒至 90 天内的时间","Choose a time between 10 seconds and 90 days from now.");return;}
       if(due||source||mode==="draft"){
         const sender=eligible.find(a=>a.id===select.value);
-        if(!sender||!singleAddress(form.elements.to.value)){help.textContent=uiText("请核对发件账户与唯一收件人","Check the sender and specify one recipient.");return;}
+        const recipientList=form.elements.to.value.split(/[,;，；]/).map(v=>v.trim()).filter(Boolean);
+        if(!sender||!recipientList.length||recipientList.some(v=>!singleAddress(v))){help.textContent=uiText("请核对发件账户与收件人","Check the sender and recipients.");return;}
         const when=due?new Date(due).toLocaleString()+" "+Intl.DateTimeFormat().resolvedOptions().timeZone:"";
         if(!confirm(uiText((due?"预约于 "+when+"，":"")+"确认从 "+sender.username+" 发往 "+form.elements.to.value+"？请检查主题和正文中的敏感内容。",
           (due?"Schedule for "+when+"? ":"")+"Send from "+sender.username+" to "+form.elements.to.value+"? Check the subject and message for sensitive content.")))return;
@@ -5692,11 +5717,11 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
   }
   function imapSettings(){
     const box=element("section","ih-card");
-    box.innerHTML='<h2>自定义邮箱服务器</h2><p>每行填写邮箱域名、IMAP 主机和可选 SMTP 主机，以空格分隔。仅允许公网 IPv4 和 TLS 993 / 465。只添加你信任的服务商，移除映射将停止对应连接。</p><textarea rows="4" style="width:100%" aria-label="自定义邮箱服务器" placeholder="example.org imap.example.org smtp.example.org" disabled></textarea><button class="ih-button" disabled>保存服务器</button><p role="status"></p>';
+    box.innerHTML='<h2>自定义邮箱服务器</h2><p>每行填写邮箱域名、IMAP 主机和可选 SMTP 主机，以空格分隔；主机可带 :端口 与 /tls、/starttls（加 6 优先 IPv6），如 imap.example.org:143/starttls smtp.example.org:587/starttls。仅允许公网 IPv4/IPv6 且必须 TLS（隐式或 STARTTLS）。只添加你信任的服务商，移除映射将停止对应连接。</p><textarea rows="4" style="width:100%" aria-label="自定义邮箱服务器" placeholder="example.org imap.example.org smtp.example.org" disabled></textarea><button class="ih-button" disabled>保存服务器</button><p role="status"></p>';
     const input=box.querySelector("textarea"),save=box.querySelector("button"),status=box.querySelector("p[role]");
     box.id="ih-imap-settings";
     mailLabel(box.firstChild,"自定义邮箱服务器","Custom mail servers");
-    mailLabel(box.children[1],box.children[1].textContent,"Enter one domain per line followed by the IMAP host and optional SMTP host, separated by spaces. Only public IPv4 and TLS ports 993 and 465 are allowed. Add trusted providers only. Removing a mapping stops affected connections.");
+    mailLabel(box.children[1],box.children[1].textContent,"Enter one domain per line followed by the IMAP host and optional SMTP host, separated by spaces. Hosts may carry :port and /tls or /starttls (append 6 to prefer IPv6), e.g. imap.example.org:143/starttls. Only public IPv4/IPv6 with mandatory TLS (implicit or STARTTLS) is allowed. Add trusted providers only. Removing a mapping stops affected connections.");
     mailLabel(input,"自定义邮箱服务器","Custom mail servers","aria-label");
     mailLabel(save,"保存服务器","Save servers");
     request("/api/v1/imap-servers").then(data=>{input.value=data.rules||"";save.disabled=input.disabled=false;}).catch(()=>mailLabel(status,"读取失败，请刷新重试。","Could not load servers. Refresh to retry."));
@@ -5776,6 +5801,10 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       const domain=username.value.trim().toLowerCase().split("@")[1];
       const pair=Object.hasOwn(servers,domain)?servers[domain]:[];
       imapHost.value=pair[0]||"";smtpHost.value=pair[1]||"";
+      const cfg=pair[2]||{};
+      const describe=(c,fallback)=>c?` · ${c.security==="starttls"?"STARTTLS":"TLS"} ${c.port}${c.family===6?" · IPv6":""}`:fallback;
+      imapHost.parentElement.firstChild.nodeValue=uiText("IMAP 服务器","IMAP server")+describe(cfg.imap," · TLS 993");
+      smtpHost.parentElement.firstChild.nodeValue=uiText("SMTP 服务器","SMTP server")+describe(cfg.smtp," · TLS 465");
       sendEnabled.disabled=!pair[1]||!featureOn("sending");
       if(sendEnabled.disabled)sendEnabled.checked=false;
       status.textContent=domain&&!pair[0]?uiText("尚未配置此域名，请联系站点所有者。","Domain not configured. Contact the site owner."):"";
@@ -5790,7 +5819,12 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       e.preventDefault();if(busy)return;
       match();if(!imapHost.value)return;
       const verifyOnly=e.submitter?.value!=="save";
-      const payload={pendingId:pending?.id,username:username.value.trim(),password:password.value,imapHost:imapHost.value,smtpHost:sendEnabled.checked?smtpHost.value:"",sendEnabled:sendEnabled.checked,verifyOnly};
+      const pair=servers?.[username.value.trim().toLowerCase().split("@")[1]]||[],cfg=pair[2]||{};
+      const payload={pendingId:pending?.id,username:username.value.trim(),password:password.value,imapHost:imapHost.value,
+        imapPort:cfg.imap?.port,imapSecurity:cfg.imap?.security,imapFamily:cfg.imap?.family,
+        smtpHost:sendEnabled.checked?smtpHost.value:"",
+        smtpPort:sendEnabled.checked?cfg.smtp?.port:undefined,smtpSecurity:sendEnabled.checked?cfg.smtp?.security:undefined,smtpFamily:sendEnabled.checked?cfg.smtp?.family:undefined,
+        sendEnabled:sendEnabled.checked,verifyOnly};
       busy=true;
       const controls=Array.from(form.elements).filter(n=>!n.disabled);
       controls.forEach(n=>n.disabled=true);

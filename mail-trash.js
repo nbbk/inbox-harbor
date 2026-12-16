@@ -25,7 +25,8 @@ function registerTrash(app,storage,auth,identity,fingerprint){
         const normalized={...mail,id:row.id,sourceId};
         const source=identity(normalized,row.account_id||mail.accountId);
         const markers=[];
-        for(const value of [row.id,source.sourceKey,digest(fingerprint(normalized))]){
+        const msgidKey=require('./mail-threads').messageIdKey(normalized,row.account_id||mail.accountId);
+        for(const value of [row.id,source.sourceKey,digest(fingerprint(normalized)),...(msgidKey?[digest(msgidKey)]:[])]){
           const marker=randomUUID();
           if(db.prepare('INSERT OR IGNORE INTO mail_tombstones(id,user_id,mail_id,created_at) VALUES(?,?,?,?)')
             .run(marker,user,value,new Date().toISOString()).changes)markers.push(marker);
