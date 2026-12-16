@@ -1177,6 +1177,7 @@
     const role=who.querySelector(".ih-role"),roleName=role.textContent;
     head.insertBefore(languageButton(()=>{
       updateNavigation();
+      refreshMailLabels(main);
       drawHealth();
       role.textContent=uiText(roleName,roleName==="管理员"?"Admin":roleName==="成员"?"Member":roleName);
       side.querySelector(".ih-local").textContent=uiText("● 本机私有服务","● Self-hosted");
@@ -1425,11 +1426,12 @@
     reminderStamp=data.serverTime;
     clearTimeout(reminderTimer);
     const label=data.due?"到期提醒 "+data.due:"我的提醒"+(data.total?" "+data.total:"");
-    for(const b of root.querySelectorAll(".ih-reminder-open"))b.textContent=label;
+    for(const b of root.querySelectorAll(".ih-reminder-open"))mailLabel(b,label,data.due?"Due "+data.due:"Reminders"+(data.total?" "+data.total:""));
     const banner=document.getElementById("ih-reminder-banner");
     if(banner){
       banner.hidden=!data.due;
       banner.textContent=data.due?data.due+" 封邮件已到提醒时间，点击处理":"";
+      mailLabel(banner,banner.textContent,data.due?data.due+" mail reminders due. Click to review.":"");
     }
     const delay=data.next?Math.max(1000,data.next-data.serverTime):300000;
     reminderTimer=setTimeout(checkReminders,Math.min(delay,300000));
@@ -1443,6 +1445,7 @@
   document.addEventListener("visibilitychange",()=>{if(!document.hidden&&currentUser)checkReminders();});
   function reminderButton(){
     const b=element("button","ih-button ih-button-quiet ih-reminder-open","我的提醒");
+    mailLabel(b,"我的提醒","Reminders");
     b.onclick=()=>showReminders();
     return b;
   }
@@ -1706,6 +1709,55 @@
       }catch(error){save.disabled=false;status.textContent=error.message;}
     };
   }
+  // Bind only application-owned labels. No traversal of mail content or user input.
+  const mailLabels=new WeakMap();
+  function mailLabel(node,zh,en,attr="textContent"){
+    const bindings=mailLabels.get(node)||new Map();
+    bindings.set(attr,()=>{if(attr==="textContent")node.textContent=uiText(zh,en);
+      else if(attr==="first"||attr==="last")node[attr==="first"?"firstChild":"lastChild"].nodeValue=uiText(zh,en);
+      else node.setAttribute(attr,uiText(zh,en));});
+    mailLabels.set(node,bindings);
+    node.dataset.mailLabel="";
+    bindings.get(attr)();
+    return node;
+  }
+  function refreshMailLabels(main){
+    for(const node of main.querySelectorAll("[data-mail-label]"))
+      mailLabels.get(node)?.forEach(apply=>apply());
+  }
+  const categoryNames=new Map(Object.entries({"全部":"All","已发送":"Sent","验证码":"Codes","通知":"Notifications","账单":"Bills","社交":"Social","推广":"Promotions","其他":"Other","垃圾邮件":"Junk"}));
+  function categoryLabel(node,category,suffix=""){
+    return mailLabel(node,category+suffix,(categoryNames.get(category)||category)+suffix);
+  }
+  function bindMailTools(section){
+    const q=selector=>section.querySelector(selector);
+    const text=(selector,en)=>{const el=q(selector);mailLabel(el,el.textContent,en);};
+    const interval=q("#ih-auto-refresh");
+    mailLabel(interval.parentElement,"自动刷新 ","Auto-refresh ","first");
+    mailLabel(interval,"自动刷新间隔","Refresh interval","aria-label");
+    mailLabel(q("#ih-mail-categories"),"邮件分类","Mail categories","aria-label");
+    for(const [id,en] of Object.entries({trash:"Trash",outbox:"Scheduled",drafts:"Drafts","junk-rules":"Junk rules","mail-reset":"Reset filters","trash-selected":"Move to trash"}))text("#ih-"+id,en);
+    for(const [id,en] of Object.entries({search:"Search",sender:"Sender",account:"Mailbox","date-from":"From date","date-to":"To date",unread:"Read status",starred:"Starred"})){
+      const span=q("#ih-mail-"+id).parentElement.querySelector("span");
+      mailLabel(span,span.textContent,en);
+    }
+    for(const [id,en] of [["search","Search subject, sender or body"],["sender","Filter by sender address"]]){
+      const input=q("#ih-mail-"+id);
+      mailLabel(input,input.placeholder,en,"placeholder");
+    }
+    for(const [id,options] of [["auto-refresh",["Off","30 seconds","1 minute","2 minutes","5 minutes"]],["mail-unread",["All","Unread only","Read only"]],["mail-starred",["All","Starred only","Unstarred"]],["mail-account",["All mailboxes"]]]){
+      options.forEach((en,i)=>text("#ih-"+id+" option:nth-child("+(i+1)+")",en));
+    }
+    mailLabel(q("#ih-mail-select-page").parentElement," 选择当前页"," Select this page","last");
+    for(const [id,en] of Object.entries({"isRead:true":"Mark read","isRead:false":"Mark unread","isStarred:true":"Star","isStarred:false":"Unstar","isPinned:true":"Pin selected","isPinned:false":"Unpin selected"}))
+      text('[data-batch-state="'+id+'"]',en);
+    text("#ih-mail-batch small","Changes stay on this site and do not sync to your provider.");
+    text("#ih-mail-selected-count","0 selected");
+    text("#ih-mail-summary","0 messages");
+    text("#ih-mail-reader b","Select a message");
+    text("#ih-mail-reader span","The message will appear here.");
+  }
+
   function overview() {
     const s = element("section", "ih-page active");
     s.id = "ih-overview";
@@ -1769,6 +1821,7 @@
       const unread=s.querySelector("#ih-mail-unread"), starred=s.querySelector("#ih-mail-starred"); if(unread) unread.value=""; if(starred) starred.value="";
       loadMailPage(1);
     };
+    bindMailTools(s);
     return s;
   }
 
@@ -1814,6 +1867,7 @@
     const undo=element("button","ih-button ih-button-quiet",uiText("撤销批量操作","Undo batch"));
     const note=element("span","ih-muted",uiText("已修改 "+result.changedCount+" 封邮件，60 秒内可撤销。","Changed "+result.changedCount+" messages. Undo within 60 seconds."));
     box.append(note,undo);
+    mailLabel(undo,"撤销批量操作","Undo batch");mailLabel(note,"已修改 "+result.changedCount+" 封邮件，60 秒内可撤销。","Changed "+result.changedCount+" messages. Undo within 60 seconds.");
     const timeout=setTimeout(()=>{if(box.contains(undo)&&!undo.disabled)box.replaceChildren();},60000);
     undo.onclick=async()=>{
       if(batchBusy)return;
@@ -1858,7 +1912,7 @@
     if (select) { select.checked = pageIds.length > 0 && pageIds.every(id => selected.has(id)); select.indeterminate = pageIds.some(id => selected.has(id)) && !select.checked; }
     const trashButton=document.getElementById("ih-trash-selected");
     if(trashButton)trashButton.disabled=batchBusy||!selected.size;
-    const count = document.getElementById("ih-mail-selected-count"); if (count) count.textContent = `已选择 ${selected.size} 封`;
+    const count = document.getElementById("ih-mail-selected-count"); if (count) mailLabel(count,`已选择 ${selected.size} 封`,selected.size+" selected");
     document.querySelectorAll("#ih-mail-batch [data-batch-state]").forEach(button => { button.disabled = batchBusy || selected.size === 0; });
   }
 
@@ -1878,6 +1932,7 @@
         category === mailState.category ? "active" : "",
         `${category} ${count}`,
       );
+      categoryLabel(button,category," "+count);
       button.onclick = () => {
         mailState.category = category;
         writePreferences();
@@ -1888,14 +1943,14 @@
     });
     const accountSelect = document.getElementById("ih-mail-account");
     const current = mailState.account;
-    accountSelect.replaceChildren(new Option("全部账户", "全部"));
+    accountSelect.replaceChildren(mailLabel(new Option("全部账户","全部"),"全部账户","All mailboxes"));
     [...new Set(mailState.accounts.map((account) => account.username))].forEach(
       (username) => accountSelect.append(new Option(username, username)),
     );
     accountSelect.value = [...accountSelect.options].some(o => o.value === current) ? current : "全部";
     if (accountSelect.value !== current) { mailState.account = "全部"; writePreferences(); }
     const filtered = visibleMails();
-    document.getElementById("ih-mail-summary").textContent = `共 ${mailState.pagination.total || 0} 封 · 本页 ${filtered.length} 封`;
+    mailLabel(document.getElementById("ih-mail-summary"),`共 ${mailState.pagination.total || 0} 封 · 本页 ${filtered.length} 封`,`${mailState.pagination.total||0} total · ${filtered.length} on this page`);
     list.replaceChildren();
     if (!filtered.length) {
       const empty = element("div", "ih-mail-empty");
@@ -1908,6 +1963,9 @@
       } else {
         empty.append(element("b", "", "暂无收件"), element("span", "", "请前往“邮箱账户”检查连接和同步状态。"));
       }
+      mailLabel(empty.children[0],empty.children[0].textContent,hasFilters?"No matching messages":"No messages yet");
+      mailLabel(empty.children[1],empty.children[1].textContent,!hasFilters?"Check connections and sync in Mail accounts.":mailState.sender?"Filtering by sender. To see an inbox, choose a mailbox.":"Clear filters or try another category.");
+      if(hasFilters)mailLabel(empty.lastChild,"清除筛选并查看全部邮件","Clear filters and show all mail");
       list.append(empty);
       renderMailReader(null);
       renderBatchToolbar(filtered);
@@ -1924,7 +1982,9 @@
       button.setAttribute("role","button"); button.tabIndex=0;
       const top = element("span", "ih-mail-row-top");
       const check = document.createElement("input"); check.type="checkbox"; check.checked=mailState.selectedIds.includes(mail.id); check.setAttribute("aria-label", `选择邮件 ${mail.subject || mail.id}`);
+      mailLabel(check,check.getAttribute("aria-label"),"Select message "+(mail.subject||mail.id),"aria-label");
       check.onclick = event => { event.stopPropagation(); mailState.selectedIds = check.checked ? [...new Set([...mailState.selectedIds, mail.id])] : mailState.selectedIds.filter(id => id !== mail.id); renderBatchToolbar(filtered); }; top.append(check);
+
       top.append(
         element(
           "b",
@@ -1935,14 +1995,16 @@
         ),
         element("time", "", formatMailTime(mail.receivedAt)),
       );
+      if(mail.direction==="sent")mailLabel(top.querySelector("b"),top.querySelector("b").textContent,"To "+(mail.recipient||"Unknown recipient"));
       const subject = element("strong", "", mail.subject || "无主题");
       const preview = element("span", "ih-mail-preview", mail.preview || mail.content || "无正文内容");
       const meta = element("span", "ih-mail-row-meta");
-      if(mail.isPinned)meta.append(element("em","ih-mail-tag",uiText("已置顶","Pinned")));
+      if(mail.isPinned)meta.append(mailLabel(element("em","ih-mail-tag"),"已置顶","Pinned"));
       meta.append(
         element("em", `ih-mail-tag ih-mail-tag-${mail.category}`, mail.category || "其他"),
         element("small", "", mail.account || ""),
       );
+      categoryLabel(meta.querySelector("em:last-of-type"),mail.category||"其他");
       button.append(top, subject, preview, meta);
       button.onclick = () => {
         markOpened(mail);
@@ -1971,6 +2033,9 @@
     previous.onclick = () => loadMailPage(page - 1);
     next.onclick = () => loadMailPage(page + 1);
     pager.append(previous, element("span", "", `第 ${page} / ${totalPages} 页 · 共 ${total} 封`), next);
+    mailLabel(previous,"上一页","Previous");
+    mailLabel(next,"下一页","Next");
+    mailLabel(pager.children[1],pager.children[1].textContent,"Page "+page+" of "+totalPages+" · "+total+" total");
   }
 
   async function loadMailPage(page,mode="navigate",resume=null) {
@@ -1987,7 +2052,7 @@
     }
     const sequence = ++mailRequestSequence;
     if (!currentUser) return;
-    if (mailState.dateFrom && mailState.dateTo && mailState.dateFrom > mailState.dateTo) { document.getElementById("ih-mail-summary").textContent = "起始日期不能晚于结束日期"; return; }
+    if (mailState.dateFrom && mailState.dateTo && mailState.dateFrom > mailState.dateTo) { mailLabel(document.getElementById("ih-mail-summary"),"起始日期不能晚于结束日期","Start date must be on or before end date"); return; }
     if(!auto)mailLoading=sequence;
     const revision=previous.revision;
     try {
@@ -2040,6 +2105,11 @@
     const make=(name,label,fn)=>{
       const b=element("button","ih-button ih-button-quiet",label);
       b.type="button";b.title=name;b.setAttribute("aria-label",name);
+      const names={"缩小正文":"Decrease text size","恢复默认字号":"Reset text size","放大正文":"Increase text size","独立阅读":"Focus mode","稍后提醒":"Remind me","允许此发件人":"Allow sender","拦截此发件人":"Block sender","记录别名与网站":"Link website","限时分享":"Share with expiry","退出独立阅读":"Exit focus mode"};
+      if(Object.hasOwn(names,name)){
+        mailLabel(b,name,names[name],"title");mailLabel(b,name,names[name],"aria-label");
+        if(label&&label[0]!=="A")mailLabel(b,label,names[name]);
+      }
       b.onclick=fn;bar.append(b);return b;
     };
     make("缩小正文","A−",()=>changeTextSize(-2));
@@ -2244,6 +2314,8 @@
       writePreferences();
     };
     label.append(enable," 快捷键");
+    mailLabel(label," 快捷键"," Shortcuts","last");
+    mailLabel(help,help.textContent,"J Next · K Previous · O Focus mode · / Search");
     bar.append(label,help);
     reader.append(bar);changeTextSize();
   }
@@ -2269,6 +2341,8 @@
     if (!mail) {
       const empty = element("div", "ih-mail-empty");
       empty.append(element("b", "", "选择一封邮件"), element("span", "", "正文会在这里清晰呈现。"));
+      mailLabel(empty.firstChild,"选择一封邮件","Select a message");
+      mailLabel(empty.lastChild,"正文会在这里清晰呈现。","The message will appear here.");
       reader.append(empty);
       return;
     }
@@ -2281,6 +2355,9 @@
     ["验证码", "通知", "账单", "社交", "推广", "其他"].forEach((value) =>
       category.add(new Option(value, value)),
     );
+    categoryLabel(tag,mail.category||"其他");
+    mailLabel(category,"修改邮件分类","Change category","aria-label");
+    for(const option of category.options)categoryLabel(option,option.value);
     category.value = mail.category === "已发送" ? "其他" : mail.category;
     category.disabled = mail.direction === "sent"||!!mail.junkReason;
     if(mail.junkReason)category.hidden=true;
@@ -2303,9 +2380,13 @@
       const forward=element("button","ih-button ih-button-quiet","转发");
       reply.onclick=()=>openCompose(mail,"reply");
       forward.onclick=()=>openCompose(mail,"forward");
+      mailLabel(reply,"回复","Reply");mailLabel(forward,"转发","Forward");
       actions.append(reply,forward);
       actions.style.flexWrap="wrap";
     }
+    mailLabel(star,star.textContent,mail.isStarred?"Unstar":"Star");
+    mailLabel(pin,pin.textContent,mail.isPinned?"Unpin":"Pin");
+    mailLabel(remove,"删除邮件","Delete message");
     actions.append(category, star, pin, remove);
     readerTop.append(tag, actions);
     const meta = element("div", "ih-reader-meta");
@@ -2327,6 +2408,7 @@
       ),
     );
     meta.append(sender, element("time", "", formatMailTime(mail.receivedAt)));
+    mailLabel(sender.lastChild,sender.lastChild.textContent,"To "+(mail.direction==="sent"?mail.recipient||"Unknown recipient":mail.account||"Unknown mailbox"));
     reader.append(readerTop, title, meta);
     addReadingTools(reader,mail);
     const thread=element("details","ih-thread");
@@ -2334,6 +2416,8 @@
     summary.style.cursor="pointer";
     const hint=element("p","ih-muted",""),history=element("div");
     const more=element("button","ih-button ih-button-quiet","加载更多");
+    mailLabel(summary,"查看会话","View conversation");
+    mailLabel(more,"加载更多","Load more");
     more.hidden=true;
     thread.append(summary,hint,history,more);
     reader.append(thread);
@@ -2360,10 +2444,10 @@
         }
         loaded=true;offset+=result.items.length;
         more.hidden=offset>=result.total||!result.items.length;
-        more.textContent="加载更多";
+        mailLabel(more,"加载更多","Load more");
         hint.textContent=result.total?"同一邮箱另有 "+result.total+" 封相关邮件，最新在前。":"没有其他相关邮件。历史邮件可能缺少会话信息。";
       }catch(e){
-        hint.textContent=e.message;more.hidden=false;more.textContent="重试";
+        hint.textContent=e.message;more.hidden=false;mailLabel(more,"重试","Retry");
       }finally{loading=false;more.disabled=false;}
     }
     thread.ontoggle=()=>{if(thread.open&&!loaded)loadThread();};
@@ -2378,11 +2462,15 @@
     if (mail.code && mail.code !== "未发现验证码") {
       const codeBox = element("div", "ih-code-box ih-code-box-prominent");
       const copy = element("button", "ih-button ih-button-quiet", "复制验证码");
-      copy.onclick = async () => { const ok = await copyText(mail.code, copy); if (ok) copy.textContent = "已复制"; };
+      mailLabel(copy,"复制验证码","Copy code");
+      copy.onclick = async () => { const ok = await copyText(mail.code, copy); if (ok) mailLabel(copy,"已复制","Copied"); };
       const related = mailState.mails.filter(item => item.id !== mail.id && item.account === mail.account && item.sender === mail.sender && item.code && item.code !== "未发现验证码").sort((a,b) => new Date(b.receivedAt||0)-new Date(a.receivedAt||0));
       const newest = related[0];
       const freshness = !Number.isFinite(Date.parse(mail.receivedAt)) ? "邮件时间未知，无法比较新旧" : newest && new Date(newest.receivedAt||0) > new Date(mail.receivedAt||0) ? "本页同账户、同发件人有更新验证码，请核对后复制" : "本页同账户、同发件人中最新；其他页可能有更新邮件";
       codeBox.append(element("span", "", "验证码（邮件内容识别，未验证有效性）"), element("strong", "", mail.code), copy, element("small", "", `${freshness} · ${formatMailTime(mail.receivedAt)}`));
+      mailLabel(codeBox.firstChild,codeBox.firstChild.textContent,"Detected code · validity not verified");
+      const hint=!Number.isFinite(Date.parse(mail.receivedAt))?"Unknown date":newest&&Date.parse(newest.receivedAt)>Date.parse(mail.receivedAt)?"Newer code on this page for this mailbox and sender":"Latest on this page for this mailbox and sender. Other pages may have newer mail.";
+      mailLabel(codeBox.lastChild,codeBox.lastChild.textContent,hint+" · "+formatMailTime(mail.receivedAt));
       reader.append(codeBox);
     }
     const body = element("div", "ih-mail-body", mail.content || "无正文内容");
@@ -2391,6 +2479,7 @@
     if (mail.hasAttachments) {
       const attachments = element("div", "ih-attachments");
       attachments.append(element("b", "", "附件"));
+      mailLabel(attachments.firstChild,"附件","Attachments");
       for (const item of mail.attachments || [])
         attachments.append(element("span", "", `${item.name} · ${Math.ceil((item.size || 0) / 1024)} KB`));
       const info=element("span","ih-muted",featureOn("downloads")?"按需从原邮箱读取，单个文件最多 8 MiB。请确认来源后再打开。":"站点已暂停附件下载");
@@ -2398,6 +2487,7 @@
       if(featureOn("downloads")){
         const url="/api/mails/"+encodeURIComponent(mail.id)+"/attachments";
         const list=element("div"),load=element("button","ih-button ih-button-quiet","读取附件");
+        mailLabel(load,"读取附件","Load attachments");
         attachments.append(load,list);
         load.onclick=async()=>{
           load.disabled=true;
@@ -2432,7 +2522,7 @@
               list.append(button);
             });
           }catch(e){info.textContent=e.message;}
-          finally{load.disabled=false;load.textContent="重新读取附件";}
+          finally{load.disabled=false;mailLabel(load,"重新读取附件","Reload attachments");}
         };
       }
       reader.append(attachments);
