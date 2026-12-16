@@ -2892,7 +2892,6 @@ app.delete("/api/classification-rules/:id", (req, res) => {
   if (!tenant.repo.delete('rules', req.params.id))
     return res.status(404).json({ success: false, message: "分类规则不存在" });
   authService.audit(req.user, 'rule.deleted', 'classification_rule', req.params.id, {});
-  saveDataToDisk();
   res.json({ success: true });
 });
 

@@ -2025,6 +2025,76 @@
     panel.addEventListener("open-board",()=>{update();if(reminderStamp)checkReminders();});
     return panel;
   }
+  function openClassification(mail){
+    const path="/api/classification-rules",epoch=sessionEpoch;
+    const dialog=element("dialog","ih-dialog"),box=element("div","ih-dialog-card");
+    dialog.id="ih-classification-editor";
+    const head=element("div","ih-dialog-head"),close=element("button","ih-dialog-close","×");
+    close.setAttribute("aria-label",uiText("关闭","Close"));close.onclick=()=>dialog.close();
+    const title=uiText("分类规则","Category rules");
+    dialog.setAttribute("aria-label",title);
+    head.append(element("h2","",title),close);
+    const form=element("form"),fields=element("fieldset"),list=element("div"),status=element("p","ih-muted");
+    fields.style.cssText="display:grid;gap:10px;border:0;padding:0;min-width:0;margin:0";
+    status.setAttribute("role","status");
+    function field(tag,name,label){
+      const node=element(tag),wrap=element("label","ih-field-label",label);
+      node.name=name;node.style.cssText="width:100%;min-width:0;box-sizing:border-box";
+      wrap.append(node);fields.append(wrap);return node;
+    }
+    const type=field("select","type",uiText("匹配方式","Match by"));
+    type.add(new Option(uiText("发件人地址","Sender address"),"sender"));
+    type.add(new Option(uiText("完整域名","Exact domain"),"domain"));
+    const input=field("input","value",uiText("匹配值","Match value"));
+    input.required=true;input.autocomplete="off";input.maxLength=254;
+    const category=field("select","category",uiText("目标分类","Category"));
+    for(const value of ["验证码","通知","账单","社交","推广","其他"])category.add(new Option(uiText(value,categoryNames.get(value)),value));
+    const sender=singleAddress(mail?.sender).toLowerCase(),domain=sender.split("@")[1]||"";
+    input.value=sender;category.value=Array.from(category.options).some(o=>o.value===mail?.category)?mail.category:"通知";
+    function hint(){input.placeholder=type.value==="sender"?"name@example.org":"example.org";}
+    hint();
+    type.onchange=()=>{
+      hint();
+      if(type.value==="domain"&&singleAddress(input.value))input.value=singleAddress(input.value).split("@")[1];
+      else if(type.value==="sender"&&input.value===domain)input.value=sender;
+    };
+    fields.append(element("button","ih-button",uiText("保存规则","Save rule")));
+    form.append(fields);
+    box.append(head,element("p","ih-muted",uiText("仅影响你在本站的收件分类，包括历史邮件。垃圾规则和单封手动分类优先，其次是发件人，再是完整域名（不含子域）。相同条件会更新分类。更改匹配方式或匹配值后保存，原规则仍保留。","Applies to your local inbox, including past mail. Junk and manual categories take priority, then sender, then exact domain (no subdomains). Saving the same match updates its category. Changing the match type or value keeps the original rule.")),form,status,list);
+    dialog.append(box);root.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();
+    let rules=[],busy=false;
+    function draw(){
+      list.replaceChildren();
+      if(!rules.length)list.append(element("p","ih-muted",uiText("暂无个人分类规则","No personal category rules")));
+      for(const rule of rules){
+        const row=element("div","ih-org-bar"),label=element("span","",rule.value+" → "+uiText(rule.category,categoryNames.get(rule.category)||rule.category));
+        label.style.cssText="flex:1 1 160px;overflow-wrap:anywhere;min-width:0";
+        const edit=element("button","ih-button ih-button-quiet",uiText("编辑","Edit"));
+        edit.onclick=()=>{if(busy)return;type.value=rule.type;input.value=rule.value;category.value=rule.category;hint();input.focus();};
+        const del=element("button","ih-button ih-button-danger",uiText("删除","Delete"));
+        del.onclick=()=>{if(!busy&&confirm(uiText("删除此分类规则？","Delete this rule?")+" "+rule.value))run("DELETE",rule);};
+        row.append(label,edit,del);list.append(row);
+      }
+    }
+    async function run(method,data){
+      if(busy)return;
+      busy=true;fields.disabled=true;list.inert=true;status.textContent=uiText("处理中…","Working…");
+      try{
+        const result=method==="GET"?await request(path):await mailMutation(path+(method==="DELETE"?"/"+encodeURIComponent(data.id):""),{method,body:method==="POST"?JSON.stringify(data):undefined});
+        if(epoch!==sessionEpoch)return;
+        if(method!=="GET")void loadMailPage(mailState.page,"manual");
+        if(!dialog.open)return;
+        if(method==="GET")rules=result.rules;
+        else if(method==="POST")rules=[result.rule,...rules.filter(r=>r.id!==result.rule.id)];
+        else rules=rules.filter(r=>r.id!==data.id);
+        draw();
+        status.textContent=method==="GET"?"":uiText("分类规则已更新","Category rules updated");
+      }catch(error){status.textContent=error.message;if(method==="GET")form.hidden=true;}
+      finally{busy=false;fields.disabled=false;list.inert=false;}
+    }
+    form.onsubmit=e=>{e.preventDefault();run("POST",{type:type.value,value:input.value.trim(),category:category.value});};
+    run("GET");
+  }
   function openJunkRules(mail){
     const path="/api/v1/junk-rules";
     const dialog=element("dialog","ih-dialog"),box=element("form","ih-dialog-card");
@@ -2100,7 +2170,7 @@
     mailLabel(interval.parentElement,"自动刷新 ","Auto-refresh ","first");
     mailLabel(interval,"自动刷新间隔","Refresh interval","aria-label");
     mailLabel(q("#ih-mail-categories"),"邮件分类","Mail categories","aria-label");
-    for(const [id,en] of Object.entries({trash:"Trash",outbox:"Scheduled",drafts:"Drafts","junk-rules":"Junk rules","mail-reset":"Reset filters","trash-selected":"Move to trash"}))text("#ih-"+id,en);
+    for(const [id,en] of Object.entries({trash:"Trash",outbox:"Scheduled",drafts:"Drafts","classification":"Category rules","junk-rules":"Junk rules","mail-reset":"Reset filters","trash-selected":"Move to trash"}))text("#ih-"+id,en);
     for(const [id,en] of Object.entries({search:"Search",sender:"Sender",account:"Mailbox","date-from":"From date","date-to":"To date",unread:"Read status",starred:"Starred"})){
       const span=q("#ih-mail-"+id).parentElement.querySelector("span");
       mailLabel(span,span.textContent,en);
@@ -2153,7 +2223,9 @@
     };
     const junk=element("button","ih-button ih-button-quiet","垃圾规则");
     junk.id="ih-junk-rules";junk.onclick=()=>openJunkRules();
-    s.querySelector("#ih-trash").before(reminderButton(),junk);
+    const classify=element("button","ih-button ih-button-quiet","分类规则");
+    classify.id="ih-classification";classify.onclick=()=>openClassification();
+    s.querySelector("#ih-trash").before(reminderButton(),classify,junk);
     s.querySelector("#ih-trash").onclick=openTrash;
     s.querySelector("#ih-trash-selected").onclick=()=>moveToTrash([...mailState.selectedIds]);
     s.querySelector("#ih-outbox").onclick=openOutbox;
@@ -2497,7 +2569,7 @@
     const make=(name,label,fn)=>{
       const b=element("button","ih-button ih-button-quiet",label);
       b.type="button";b.title=name;b.setAttribute("aria-label",name);
-      const names={"缩小正文":"Decrease text size","恢复默认字号":"Reset text size","放大正文":"Increase text size","独立阅读":"Focus mode","稍后提醒":"Remind me","允许此发件人":"Allow sender","拦截此发件人":"Block sender","记录别名与网站":"Link website","限时分享":"Share with expiry","退出独立阅读":"Exit focus mode"};
+      const names={"按发件人分类":"Categorize by sender","缩小正文":"Decrease text size","恢复默认字号":"Reset text size","放大正文":"Increase text size","独立阅读":"Focus mode","稍后提醒":"Remind me","允许此发件人":"Allow sender","拦截此发件人":"Block sender","记录别名与网站":"Link website","限时分享":"Share with expiry","退出独立阅读":"Exit focus mode"};
       if(Object.hasOwn(names,name)){
         mailLabel(b,name,names[name],"title");mailLabel(b,name,names[name],"aria-label");
         if(label&&label[0]!=="A")mailLabel(b,label,names[name]);
@@ -2694,6 +2766,7 @@
     make("稍后提醒","稍后提醒",()=>showReminders(mail));
     if(mail.direction!=="sent"){
       const action=mail.junkReason?"允许此发件人":"拦截此发件人";
+      if(!mail.junkReason)make("按发件人分类","按发件人分类",()=>openClassification(mail));
       make(action,action,()=>openJunkRules(mail));
       if(mail.junkReason)bar.append(element("span","ih-muted","命中规则："+mail.junkReason));
     }
@@ -2753,16 +2826,21 @@
     categoryLabel(tag,mail.category||"其他");
     mailLabel(category,"修改邮件分类","Change category","aria-label");
     for(const option of category.options)categoryLabel(option,option.value);
+    category.add(mailLabel(new Option("",""),"恢复自动分类","Restore automatic category"));
     category.value = mail.category === "已发送" ? "其他" : mail.category;
     category.disabled = mail.direction === "sent"||!!mail.junkReason;
     if(mail.junkReason)category.hidden=true;
     category.onchange = async () => {
+      category.disabled=true;
+      try{
       const result = await mailMutation(`/api/mails/${encodeURIComponent(mail.id)}/category`, {
         method: "PATCH",
         body: JSON.stringify({ category: category.value }),
       });
       Object.assign(mail, result.mail);
       renderMailCenter();
+      await loadMailPage(mailState.page,"manual");
+      }catch(error){if(category.isConnected){category.disabled=false;category.value=mail.category;alert(error.message);}}
     };
     const star = element("button", "ih-button ih-button-quiet", mail.isStarred ? "取消收藏" : "收藏");
     star.onclick = () => updateMailState(mail, { isStarred: !mail.isStarred });
