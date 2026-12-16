@@ -2348,3 +2348,25 @@ test("late logo reset does not overwrite a newer site name",async({page})=>{
   await expect(page).toHaveTitle("Test Harbor");
   await expect(panel.locator("#ih-site-name")).toHaveValue("Test Harbor");
 });
+
+test('Owner sees automatic backup timing independently of unsaved edits',async({page})=>{
+  await unlock(page);
+  let uploads=0;
+  const now=Date.now();
+  await page.route('**/api/v1/system/backups',async route=>{
+    if(route.request().method()!=='GET'){uploads++;return route.abort();}
+    await route.fulfill({json:{success:true,items:[],settings:{intervalHours:24,keep:7},
+      schedule:{asOf:now,lastAt:now-1000,nextAt:now+86399000,remote:'pending',uploadAt:now+900000}}});
+  });
+  await page.locator('[data-page="admin"]').first().click();
+  const box=page.locator('#ih-backups'),timing=box.locator('[data-backup-timing]');
+  await expect(timing).toContainText('最早重试时间');
+  await box.locator('select').selectOption('0');
+  await expect(timing).toContainText('下次自动备份最早时间');
+  await page.locator('.ih-head').getByText('English',{exact:true}).click();
+  await expect(timing).toContainText('Earliest retry');
+  await box.getByRole('button',{name:'Refresh backups',exact:true}).click();
+  await expect(box.locator('select')).toHaveValue('0');
+  await expect(timing).toContainText('Next automatic backup');
+  expect(uploads).toBe(0);
+});
