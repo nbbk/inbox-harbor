@@ -110,7 +110,7 @@ test("branding stays text safe, preserves logo, restores preferences, and fits m
     const body=JSON.parse(route.request().postData()||"{}");
     if (Object.prototype.hasOwnProperty.call(body,"siteName")) name=String(body.siteName).trim() || "InboxHarbor";
     if (Object.prototype.hasOwnProperty.call(body,"logoDataUrl")) logo=body.logoDataUrl;
-    await route.fulfill({json:{siteName:name,logoDataUrl:logo}});
+    await route.fulfill({json:{siteName:name,logoDataUrl:logo,fields:{siteName:{revision:"n"},logoDataUrl:{revision:"l"}}}});
   });
   await page.setViewportSize({width:390,height:844});
   await unlock(page); await mockProductivity(page);
