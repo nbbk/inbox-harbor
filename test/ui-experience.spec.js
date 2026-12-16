@@ -2626,3 +2626,44 @@ test('Owner can restore a site name after a conflict without losing the draft',a
   await expect(name).toHaveValue(original);
   await expect(panel.getByText('撤销名称',{exact:true})).toBeDisabled();
 });
+
+test('Owner reviews public contact before undo and retains edits on conflict',async({page})=>{
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="admin"]').click();
+  const panel=page.locator('#ih-legal-settings'),email=panel.locator('input[type=email]');
+  await expect(email).toBeEnabled();
+  const original=await email.inputValue();
+  await email.fill('draft@example.org');
+  await page.route('**/api/v1/legal-settings',r=>r.fulfill({status:409,json:{code:'LEGAL_CONFLICT'}}),{times:1});
+  await panel.getByText('保存公开运营信息',{exact:true}).click();
+  await expect(panel).toContainText('草稿已保留');
+  await expect(email).toHaveValue('draft@example.org');
+  page.once('dialog',d=>d.accept());
+  await panel.getByText('重新读取运营信息',{exact:true}).click();
+  await expect(email).toHaveValue(original);
+  await email.fill('ops-test@example.org');
+  await panel.getByText('保存公开运营信息',{exact:true}).click();
+  await expect(panel).toContainText('公开页面已同步更新');
+  let prompt;
+  page.once('dialog',async d=>{prompt=d.message();await d.accept();});
+  await panel.getByText('撤销运营信息修改',{exact:true}).click();
+  await expect(email).toHaveValue(original);
+  expect(prompt).toContain(original);
+  await expect(panel.getByText('撤销运营信息修改',{exact:true})).toBeDisabled();
+});
+
+test('Owner retries initial operator settings read without submitting',async({page})=>{
+  const requests=[];
+  await page.route('**/api/v1/legal-settings',r=>{
+    requests.push(r.request().method());
+    return requests.length===1?r.fulfill({status:503,json:{message:'暂时无法读取'}}):r.continue();
+  });
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="admin"]').click();
+  const panel=page.locator('#ih-legal-settings'),email=panel.locator('input[type=email]');
+  await expect(panel).toContainText('暂时无法读取');
+  await expect(email).toBeDisabled();
+  await panel.getByText('重新读取运营信息',{exact:true}).click();
+  await expect(email).toBeEnabled();
+  expect(requests).toEqual(['GET','GET']);
+});

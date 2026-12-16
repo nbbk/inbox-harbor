@@ -23,11 +23,37 @@ test('public legal pages, owner-only atomic settings and persistent escaped cont
   assert.equal((await call('/api/v1/legal-settings',{method:'PUT',body:JSON.stringify(body)})).status,401);
   for(const cookie of cookies.slice(1))assert.equal((await call('/api/v1/legal-settings',{method:'PUT',headers:{cookie},body:JSON.stringify(body)})).status,403);
   assert.equal((await call('/api/v1/legal-settings',{method:'PUT',headers:{cookie:cookies[0],origin:'https://evil.example'},body:JSON.stringify(body)})).status,403);
-  const result=await call('/api/v1/legal-settings',{method:'PUT',headers:{cookie:cookies[0]},body:JSON.stringify(body)});assert.equal(result.status,200);const saved=await result.json();assert.equal(saved.contactEmail,body.contactEmail);assert.ok(saved.updatedAt);
+  const endpoint='/api/v1/legal-settings';
+  for(const cookie of cookies.slice(1))assert.equal((await call(endpoint,{headers:{cookie}})).status,403);
+  const ownerHeaders={cookie:cookies[0]};
+  const start=await (await call(endpoint,{headers:ownerHeaders})).json();
+  async function put(data,status=200){
+    const r=await call(endpoint,{method:'PUT',headers:ownerHeaders,body:JSON.stringify(data)});
+    assert.equal(r.status,status);return r.json();
+  }
+  await put(body,409);
+  const result=await call(endpoint,{method:'PUT',headers:ownerHeaders,body:JSON.stringify({...body,revision:start.revision})});assert.equal(result.status,200);const saved=await result.json();assert.equal(saved.contactEmail,body.contactEmail);assert.ok(saved.updatedAt);
   __auth.setSetting('branding_site_name','<img src=x>');
   for(const route of ['/privacy','/terms']){const html=await(await call(route)).text();assert.match(html,/&lt;script&gt;operator&lt;\/script&gt;/);assert.match(html,/&lt;img src=x&gt;/);assert.ok(!html.includes('<script>'));assert.ok(!html.includes('<img src=x>'));assert.match(html,/privacy@example.com/);}
   assert.equal((await call('/api/v1/legal-settings',{method:'PUT',headers:{cookie:cookies[0]},body:JSON.stringify({operatorName:'changed',contactEmail:'bad'})})).status,400);
   assert.equal((await(await call('/api/auth/branding')).json()).legal.operatorName,body.operatorName);
+  async function checkPublic(show,hide){
+    for(const path of ['/privacy','/terms','/api/auth/branding']){
+      const response=await call(path);
+      assert.equal(response.status,200);
+      const text=await response.text();
+      assert.ok(text.includes(show));assert.ok(!text.includes(hide));
+      if(path.endsWith('branding'))assert.deepEqual(Object.keys(JSON.parse(text).legal).sort(),['contactEmail','operatorName','updatedAt']);
+    }
+  }
+  const reset=await put({action:'reset',revision:saved.revision});
+  await checkPublic(start.contactEmail,body.contactEmail);
+  assert.deepEqual(await put({action:'reset',revision:reset.revision}),reset);
+  await put({action:'undo',revision:saved.revision},409);
+  const restored=await put({action:'undo',revision:reset.revision});
+  await checkPublic(body.contactEmail,start.contactEmail);
+  await put({action:'undo',revision:restored.revision},409);
+  await put({...body,revision:saved.revision},409);
   const {Storage}=require('../storage'),{AuthService}=require('../auth');const reopened=new Storage(dir);try{const auth=new AuthService(reopened);assert.equal(auth.setting('legal_contact_email'),body.contactEmail);assert.equal(auth.setting('legal_operator_name'),body.operatorName);}finally{reopened.close();}
  }finally{server.closeAllConnections();await new Promise(r=>server.close(r));closeStorage();fs.rmSync(dir,{recursive:true,force:true});}
 });

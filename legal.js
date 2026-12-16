@@ -42,20 +42,52 @@ function registerLegalRoutes(app, auth, readSiteName) {
     res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"});
     res.type('html').send(renderLegalPage(kind, readLegalSettings(auth), readSiteName(auth)));
   });
-  app.put('/api/v1/legal-settings', (req,res) => {
-    if (req.user?.role !== 'owner') return res.status(403).json({success:false,message:'仅 Owner 可以修改公开运营信息'});
-    try {
-      const value = validateLegalSettings(req.body);
+  const path='/api/v1/legal-settings';
+  const historyKey='legal_history_v1';
+  const digest=value=>require('node:crypto').createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  function owner(req,res,next){
+    res.set('Cache-Control','no-store');
+    if(req.user?.role!=='owner')return res.status(403).json({success:false,message:'仅 Owner 可以管理公开运营信息'});
+    next();
+  }
+  function state(){
+    const current=readLegalSettings(auth);
+    const history=JSON.parse(auth.setting(historyKey,'{}'));
+    const hash=digest(current);
+    return {success:true,...current,revision:(history.version||'initial')+':'+hash,
+      defaults:{operatorName:'',contactEmail:DEFAULT_CONTACT_EMAIL},
+      previous:history.digest===hash&&history.previous?validateLegalSettings(history.previous):null};
+  }
+  app.get(path,owner,(req,res)=>res.json(state()));
+  app.put(path,owner,(req,res)=>{
+    const {action='save',revision}=req.body||{};
+    if(!['save','reset','undo'].includes(action))return res.status(400).json({message:'操作无效'});
+    let input;
+    try{if(action==='save')input=validateLegalSettings(req.body);}
+    catch(error){return res.status(400).json({message:error.message});}
+    try{
       auth.db.exec('BEGIN IMMEDIATE');
-      try {
-        auth.setSetting('legal_operator_name', value.operatorName);
-        auth.setSetting('legal_contact_email', value.contactEmail);
-        auth.setSetting('legal_updated_at', new Date().toISOString());
-        auth.audit(req.user, 'instance.legal.updated', 'instance', null, {});
-        auth.db.exec('COMMIT');
-      } catch (error) { auth.db.exec('ROLLBACK'); throw error; }
-      res.set('Cache-Control','no-store').json({success:true,...readLegalSettings(auth)});
-    } catch (error) { res.status(400).json({success:false,message:error.message}); }
+      const before=state();
+      if(before.revision!==revision||(action==='undo'&&!before.previous)){
+        auth.db.exec('ROLLBACK');
+        return res.status(409).json({code:'LEGAL_CONFLICT',message:'运营信息已变化，请重新读取并核对。'});
+      }
+      const value=action==='reset'?before.defaults:action==='undo'?before.previous:input;
+      if(value.operatorName!==before.operatorName||value.contactEmail!==before.contactEmail){
+        auth.setSetting('legal_operator_name',value.operatorName);
+        auth.setSetting('legal_contact_email',value.contactEmail);
+        auth.setSetting('legal_updated_at',new Date().toISOString());
+        auth.setSetting(historyKey,JSON.stringify({version:require('node:crypto').randomUUID(),
+          digest:digest(readLegalSettings(auth)),previous:action==='undo'?null:validateLegalSettings(before)}));
+        auth.audit(req.user,'instance.legal.updated','instance',null,{action});
+      }
+      const result=state();
+      auth.db.exec('COMMIT');
+      res.json(result);
+    }catch{
+      if(auth.db.isTransaction)auth.db.exec('ROLLBACK');
+      res.status(500).json({message:'运营信息保存失败，请重新读取后核对。'});
+    }
   });
 }
 module.exports = { readLegalSettings, validateLegalSettings, renderLegalPage, registerLegalRoutes };
