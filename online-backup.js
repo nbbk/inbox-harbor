@@ -46,11 +46,12 @@ function registerBackups(app,storage,auth){
         reject(Object.assign(Error('Backup failed'),{workerReport:describe(result?.stage,result?.code)}));
       });
     }).then(async summary=>{
+      let remoteFailed=false;
       stage='upload';
       if(kind==='upload')await dav.upload(actor,path.join(dir,id),id,false);
       if(kind==='auto'){
         try{await dav.upload(actor,path.join(dir,id),id,true);}
-        catch{console.warn('WebDAV 上传未验证，请检查后台异地备份状态');}
+        catch{remoteFailed=true;}
       }
       if(kind==='auto'){
         stage='rotate';
@@ -61,6 +62,11 @@ function registerBackups(app,storage,auth){
         }
       }
       stage='audit';
+      if(remoteFailed){
+        auth.audit(actor,'backup.auto.local','instance',id);
+        stage='upload';
+        throw Error('Remote verification failed');
+      }
       auth.audit(actor,action,'instance',id);
       return kind==='preview'?{success:true,id,...summary}:{success:true,id,summary};
     }).catch(error=>{
@@ -118,8 +124,14 @@ function registerBackups(app,storage,auth){
     try{
       const {intervalHours}=settings();
       if(!intervalHours)return;
-      const last=list().find(x=>x.id.startsWith('auto-'));
+      const items=list();
+      const last=items.find(x=>x.id.startsWith('auto-'));
       if(!last||Date.now()-last.created>=intervalHours*3600000)await job('system','auto');
+      else {
+        // Retry only the latest scheduled copy under the unchanged DAV configuration.
+        // Reuse the manual upload path to authenticate the archive before transfer.
+        if(dav.due()===last.id)await job('system','upload',last.id);
+      }
     }catch(error){
       if(!error.detail)recordFailure('system','backup.auto',null,describe('schedule',classify(error,'schedule')));
       retryAt=Date.now()+900000;
