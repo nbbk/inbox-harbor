@@ -326,6 +326,18 @@ test("organize accounts, filter and pause only the selected page",async({page})=
   await page.getByLabel("邮箱分组",{exact:true}).selectOption({label:"工作组"});
   await expect(page.locator(".ih-account-row").filter({hasText:names[1]})).toHaveCount(0);
   await page.getByLabel("选择本页",{exact:true}).check();
+  const list=page.locator("#ih-accounts-list");
+  for(const [lang,caption,group,selected] of [["English","Mail accounts","Account group","Select "],["简体中文","邮箱账户","邮箱分组","选择 "]]){
+    await page.locator(".ih-head").getByText(lang,{exact:true}).click();
+    await expect(page.locator(".ih-section-head h1")).toHaveText(caption);
+    await expect(list.getByLabel(group,{exact:true})).toHaveValue("g:工作组");
+    await expect(list.locator(".ih-org-check")).toHaveCount(1);
+    await expect(row.getByLabel(selected+names[0],{exact:true})).toBeChecked();
+    await expect(row).toContainText("主账户");
+    await expect(row).toContainText("#订单");
+    await expect(list.locator(".ih-org-bar input[type=checkbox]")).toBeChecked();
+    await expect(list).not.toContainText(names[1]);
+  }
   await page.getByRole("button",{name:"暂停同步",exact:true}).click();
   await expect(page.locator("#ih-fetch-summary")).toContainText("1 个邮箱已暂停同步");
   const enabled=await page.evaluate(async names=>{
