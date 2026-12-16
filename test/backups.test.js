@@ -278,6 +278,26 @@ test('Owner encrypted snapshot, history, role boundaries, restore and rotation',
   const recovered=await __backups.beforeUpgrade(owner);
   assert.equal(recovered.summary.users,3);
   await call(mine,'POST','/'+recovered.id+'/verify',{});
+  assert.deepEqual(fs.readFileSync(file),bytes);
+  __storage.db.exec("CREATE TEMP TRIGGER reject_success BEFORE INSERT ON audit_events WHEN NEW.action='backup.manual' BEGIN SELECT RAISE(ABORT,'private-audit-failure'); END");
+  let warning;
+  try{
+    warning=await (await call(mine,'POST','',{},500)).json();
+    assert.equal(warning.stage,'audit');
+    assert.match(warning.publishedId,/^manual-/);
+    assert.match(warning.message,/已生成并校验/);
+    assert.ok(!JSON.stringify(warning).includes('private-audit-failure'));
+  }finally{__storage.db.exec('DROP TRIGGER reject_success');}
+  const afterWarning=await get();
+  assert.equal(afterWarning.busy,false);
+  assert.ok(afterWarning.items.some(x=>x.id===warning.publishedId));
+  const retryManual=await (await call(mine,'POST','',{})).json();
+  assert.deepEqual(fs.readFileSync(file),bytes);
+  for(const [n,archive] of [id,recovered.id,warning.publishedId,retryManual.id].entries()){
+    const restored=await restore(path.join(folder,archive),path.join(dir,'audit-restore-'+n),__storage.key);
+    assert.equal(restored.owners,1);
+    assert.equal(restored.sessions,0);
+  }
 });
 
 test('backup errors allowlist only stage and safe reason',()=>{

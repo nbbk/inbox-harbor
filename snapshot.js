@@ -159,8 +159,8 @@ async function restore(file,dir,key){
   fs.mkdirSync(dir,{mode:0o700});
   try{
     const target=path.join(dir,'.restore-'+crypto.randomUUID());
-    const summary=await unpack(file,target,key);
-    sanitize(target);
+    await unpack(file,target,key);
+    const summary=sanitize(target);
     fs.renameSync(target,path.join(dir,'inboxharbor.db'));
     return summary;
   }catch(e){fs.rmSync(dir,{recursive:true,force:true});throw e;}
