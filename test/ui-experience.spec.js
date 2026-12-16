@@ -2061,7 +2061,7 @@ test('mail language keeps query values, selection, original text and page naviga
   await expect(page.locator('#ih-mail-categories .active')).toHaveText('通知 52');
 });
 
-test("authenticator key clears while a late verification is pending",async({page})=>{
+for(const success of [false,true])test("authenticator key clears before late verification "+(success?"success":"failure"),async({page})=>{
   await unlock(page);
   await page.clock.install();
   let release,received;
@@ -2072,6 +2072,7 @@ test("authenticator key clears while a late verification is pending",async({page
     if(route.request().postDataJSON().action==="start")return route.fulfill({json:{secret:"EXPIRYFIXTURE"}});
     received();
     await pending;
+    if(success)return route.fulfill({json:{enabled:true,recoveryCodes:["late-recovery-fixture"]}});
     await route.fulfill({status:400,json:{success:false,error:"expired"}});
   });
   await page.locator('.ih-nav [data-page="profile"]').click();
@@ -2089,6 +2090,11 @@ test("authenticator key clears while a late verification is pending",async({page
     await expect(panel).not.toContainText("EXPIRYFIXTURE");
     await expect(panel).toContainText("正在等待验证结果");
   }finally{release();}
-  await expect(panel).toContainText("绑定超时");
-  await expect(panel.getByText("查看双重验证状态")).toBeVisible();
+  if(success){
+    await expect(page.getByText("late-recovery-fixture")).toBeVisible();
+    await page.getByText("我已安全保存",{exact:true}).click();
+    await expect(panel).toContainText("已启用");
+  }else await expect(panel).toContainText("绑定超时");
+  await expect(panel).not.toContainText("EXPIRYFIXTURE");
+  await expect(panel.getByRole("button",{name:"查看双重验证状态",exact:true})).toBeVisible();
 });
