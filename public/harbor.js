@@ -630,12 +630,21 @@
     panel.id="ih-retention";
     panel.innerHTML='<h2>回收站保留策略</h2><p class="ih-muted">默认无限期保留。自动清理影响所有用户，仅永久清除已进入本站回收站且达到期限的邮件，不能撤回。原邮箱、正常归档和已有备份不受影响。请先核实备份并通知成员。</p><fieldset disabled style="border:0;padding:0;min-width:0"><label><input name="enabled" type="checkbox" style="width:auto"> 开启回收站自动清理</label><label class="ih-field-label">从移入回收站起保留天数（30–3650）<input name="days" type="number" required min="30" max="3650"></label><div class="ih-org-bar"><button data-task="preview" class="ih-button ih-button-quiet">预览影响</button><button data-task="save" class="ih-button">保存保留策略</button><button data-task="reset" class="ih-button ih-button-quiet">恢复默认</button><button data-task="undo" class="ih-button ih-button-quiet">撤销上次修改</button></div></fieldset><p data-current class="ih-muted"></p><p role="status"></p><button data-task="read" class="ih-button ih-button-quiet">重新读取策略</button>';
     const q=s=>panel.querySelector(s),enabled=q('[name=enabled]'),days=q('[name=days]'),status=q('[role=status]');
+    mailLabel(q("h2"),q("h2").textContent,"Trash retention");
+    mailLabel(q("p"),q("p").textContent,"Trash is kept indefinitely by default. Automatic cleanup permanently removes expired items from every user’s local trash. This cannot be undone. Original mailboxes, other archived messages and existing backups are unaffected. Verify backups and notify members first.");
+    mailLabel(enabled.parentElement,enabled.parentElement.lastChild.nodeValue," Enable automatic trash cleanup","last");
+    mailLabel(days.parentElement,days.parentElement.firstChild.nodeValue,"Days to keep after moving to trash (30–3650)","first");
+    const tasks={preview:"Preview impact",save:"Save retention policy",reset:"Restore defaults",undo:"Undo last change",read:"Reload policy"};
+    for(const button of panel.querySelectorAll("[data-task]"))mailLabel(button,button.textContent,tasks[button.dataset.task]);
     let state,busy=false;
     function paint(data){
       state=data;enabled.checked=data.enabled;days.value=data.days;
       q('[data-task=undo]').disabled=!data.previous;
       const last=data.last?" · 最近记录 "+new Date(data.last.at).toLocaleString()+"，该批清除 "+data.last.removed+" 封":"";
       q('[data-current]').textContent=(data.enabled?"当前保留 "+data.days+" 天，最早开始时间 "+new Date(data.startAt).toLocaleString():"当前无限期保留")+last;
+      const lastEn=data.last?" · Last run "+new Date(data.last.at).toLocaleString()+" · Removed: "+data.last.removed:"";
+      const current=q("[data-current]");
+      mailLabel(current,current.textContent,(data.enabled?"Current retention: "+data.days+" days. Earliest start: "+new Date(data.startAt).toLocaleString():"Currently kept indefinitely")+lastEn);
     }
     async function run(task){
       if(busy)return;
@@ -643,24 +652,26 @@
       busy=true;q("fieldset").disabled=true;
       const epoch=sessionEpoch;
       try{
-        if(task==="read"){paint(await request(url));status.textContent="";return;}
+        if(task==="read"){paint(await request(url));mailLabel(status,"","");return;}
         const input={action:task==="preview"?"save":task,revision:state.revision,days:days.valueAsNumber,enabled:enabled.checked};
         const sample=await request(url+"/preview",{method:"POST",body:JSON.stringify(input)});
+        if(epoch!==sessionEpoch||!panel.isConnected)return;
         const impact="全站回收站目前满 "+sample.days+" 天的邮件共 "+sample.eligible+" 封。";
-        status.textContent=impact+(sample.enabled?"启用后最早 24 小时开始，届时按实际到期数量执行。":"当前选择不自动清理。");
+        const impactEn="Items in site-wide trash for at least "+sample.days+" days: "+sample.eligible+". ";
+        mailLabel(status,impact+(sample.enabled?"启用后最早 24 小时开始，届时按实际到期数量执行。":"当前选择不自动清理。"),impactEn+(sample.enabled?"Cleanup starts no sooner than 24 hours after activation. The actual number depends on expiry at that time.":"Automatic cleanup is off for this selection."));
         if(task==="preview")return;
         if(sample.enabled){
-          const password=await confirmPassword("确认自动清理回收站",impact+"启用 24 小时后，所有用户满 "+sample.days+" 天的回收站邮件将分批永久清除，之后新到期的邮件也将清除。无法撤回。","确认启用");
+          const password=await confirmPassword(uiText("确认自动清理回收站","Confirm automatic trash cleanup"),uiText(impact+"启用 24 小时后，所有用户满 "+sample.days+" 天的回收站邮件将分批永久清除，之后新到期的邮件也将清除。无法撤回。",impactEn+"Starting after 24 hours, messages in all users’ trash for at least "+sample.days+" days will be permanently deleted in batches. Future expired items will also be deleted. This cannot be undone."),uiText("确认启用","Confirm activation"));
           if(!password||epoch!==sessionEpoch||!panel.isConnected)return;
           Object.assign(input,{currentPassword:password,confirm:true,ticket:sample.ticket});
-        }else if(task!=="save"&&!confirm("确认恢复为不自动清理？已清除的邮件无法撤回。"))return;
+        }else if(task!=="save"&&!confirm(uiText("确认恢复为不自动清理？已清除的邮件无法撤回。","Restore indefinite retention? Deleted messages cannot be recovered.")))return;
         paint(await request(url,{method:"PUT",body:JSON.stringify(input)}));
-        status.textContent="已保存。撤销仅恢复设置，无法找回已清除的数据。";
-      }catch(e){status.textContent=e.message;}
+        mailLabel(status,"已保存。撤销仅恢复设置，无法找回已清除的数据。","Saved. Undo restores settings only. Deleted data cannot be recovered.");
+      }catch(e){mailLabel(status,e.message,e.message);}
       finally{busy=false;q("fieldset").disabled=!state;}
     }
     for(const button of panel.querySelectorAll("[data-task]"))button.onclick=()=>run(button.dataset.task);
-    enabled.onchange=days.oninput=()=>status.textContent="";
+    enabled.onchange=days.oninput=()=>mailLabel(status,"","");
     run("read");return panel;
   }
   function syncPanel(){
@@ -685,6 +696,23 @@
       <div class="ih-org-bar"><button class="ih-button ih-button-quiet" data-refresh>刷新运行状态</button>
       <button class="ih-button ih-button-quiet" data-read>重新读取设置</button></div>`;
     const q=s=>box.querySelector(s),form=q("form"),fields=form.elements,fieldset=q("fieldset"),status=q("[role=status]");
+    mailLabel(q("h2"),q("h2").textContent,"Automatic mail retrieval");
+    mailLabel(q("h3"),q("h3").textContent,"Background activity");
+    const descriptions=[
+      "Due tasks are checked every 5 seconds. Enablement and concurrency apply next round. Interval and retry changes apply when rescheduling. Running tasks, manual fetches and notification retries are unaffected. No restart required.",
+      "Off by default. With automatic fetching enabled, previously synced IMAP accounts can use an extra read-only connection. The concurrency limit applies, up to 8 accounts at once, rotating every 20 minutes. New mail signals can trigger retrieval in about 5 seconds. Scheduled polling continues when disconnected or unsupported. Changes take effect in about 5 seconds.",
+      "Adaptive polling is off by default. With a cap above the base interval, 3 or 6 successful empty checks double or quadruple the interval up to the cap. New mail resets it. Codes may arrive later. Fetch manually if needed.",
+      "Polling respects each account’s minimum interval. Delays double after failures. The retry cap does not shorten normal intervals."
+    ];
+    box.querySelectorAll("p.ih-muted:not([data-info]):not([data-report])").forEach((p,i)=>mailLabel(p,p.textContent,descriptions[i]));
+    const names={enabled:"Enable automatic fetching",concurrency:"Concurrent mailboxes (1–15)",minSeconds:"Minimum interval (30–3600 seconds)",maxRetrySeconds:"Retry cap (30–86400 seconds)",idleMaxSeconds:"Idle polling cap (seconds, 0 disables)",imapIdleEnabled:"Listen for new mail with IMAP IDLE"};
+    for(const input of form.querySelectorAll("input")){
+      const label=input.parentElement,last=input.type==="checkbox";
+      mailLabel(label,(last?label.lastChild:label.firstChild).nodeValue,(last?" ":"")+names[input.name],last?"last":"first");
+    }
+    for(const [key,en] of [["[type=submit]","Save sync settings"],["[data-reset]","Restore defaults"],["[data-undo]","Undo last change"],["[data-refresh]","Refresh activity"],["[data-read]","Reload settings"]]){
+      const control=q(key);mailLabel(control,control.textContent,en);
+    }
     let revision,busy=false;
     const url="/api/v1/system/sync";
     function update(data,full){
@@ -694,13 +722,21 @@
       q("[data-report]").textContent=(data.values.enabled?"自动收信已开启":"自动收信已暂停")+" · 当前并发 "+m.active+" · "+(m.checkedAt?"最近检查 "+time(m.checkedAt):"等待首次检查")+
         (last?"。上次有任务或异常的轮次 "+time(last.startedAt)+"，共 "+last.total+" 个，完成 "+last.finished+" 个，失败或状态变化 "+last.failed+" 个，耗时 "+last.durationMs+" 毫秒。"+last.issues.map(i=>problems[i]).join("、"):"。本次启动后暂无任务记录。");
       if(data.imapIdleEnabled&&m.imapIdle)q("[data-report]").textContent+=" · IMAP IDLE 已连接 "+m.imapIdle.connected+"，连接中 "+m.imapIdle.waiting+"，仅轮询 "+m.imapIdle.fallback;
+      const issues={scan:"Scan failed",notify:"Notification processing failed",retry:"Notification retry error"};
+      const report=q("[data-report]");
+      const summary=(data.values.enabled?"Automatic fetching enabled":"Automatic fetching paused")+" · Active: "+m.active+" · "+(m.checkedAt?"Last check "+time(m.checkedAt):"Waiting for first check")+
+        (last?". Last round with activity or errors: "+time(last.startedAt)+" · Total: "+last.total+" · Finished: "+last.finished+" · Failed or changed: "+last.failed+" · "+last.durationMs+" ms. "+last.issues.map(i=>issues[i]||i).join(", "):". No activity since startup.")+
+        (data.imapIdleEnabled&&m.imapIdle?" · IMAP IDLE connected: "+m.imapIdle.connected+" · Connecting: "+m.imapIdle.waiting+" · Polling only: "+m.imapIdle.fallback:"");
+      mailLabel(report,report.textContent,summary);
       if(!full){
-        if(revision!==data.revision)status.textContent="其他窗口已修改设置，请重新读取。";
+        if(revision!==data.revision)mailLabel(status,"其他窗口已修改设置，请重新读取。","Settings changed in another window. Reload settings.");
         return;
       }
       revision=data.revision;
       const d=data.defaults;
       q("[data-info]").textContent="当前来源："+(data.source==="default"?"系统默认":"站点所有者")+" · 版本 "+revision+(data.updatedAt?" · "+time(data.updatedAt):"")+"。默认开启，并发 "+d.concurrency+"，最短 "+d.minSeconds+" 秒，重试上限 "+d.maxRetrySeconds+" 秒。";
+      const info=q("[data-info]");
+      mailLabel(info,info.textContent,"Source: "+(data.source==="default"?"System defaults":"Site owner")+" · Revision "+revision+(data.updatedAt?" · "+time(data.updatedAt):"")+". Defaults: enabled, concurrency "+d.concurrency+", minimum "+d.minSeconds+" s, retry cap "+d.maxRetrySeconds+" s.");
       fields.imapIdleEnabled.checked=data.imapIdleEnabled===true;
       fields.idleMaxSeconds.value=data.idleMaxSeconds??0;
       fields.enabled.checked=data.values.enabled;
@@ -711,14 +747,14 @@
     async function run(action){
       if(busy)return;
       const write=["save","reset","undo"].includes(action);
-      if(write&&action!=="save"&&!confirm("确认"+(action==="undo"?"撤销上次修改":"恢复默认设置")+"？将影响全站后台收信。"))return;
+      if(write&&action!=="save"&&!confirm(uiText("确认"+(action==="undo"?"撤销上次修改":"恢复默认设置")+"？将影响全站后台收信。",(action==="undo"?"Undo the last change?":"Restore default settings?")+" This affects automatic fetching site-wide.")))return;
       const values={enabled:fields.enabled.checked,concurrency:fields.concurrency.valueAsNumber,minSeconds:fields.minSeconds.valueAsNumber,maxRetrySeconds:fields.maxRetrySeconds.valueAsNumber};
       busy=true;fieldset.disabled=true;
       try{
         const data=await request(url,write?{method:"PUT",body:JSON.stringify({action,revision,values,imapIdleEnabled:fields.imapIdleEnabled.checked,idleMaxSeconds:fields.idleMaxSeconds.valueAsNumber})}:{});
-        status.textContent=write?"已保存，无需重启。":"";
+        mailLabel(status,write?"已保存，无需重启。":"",write?"Saved. No restart required.":"");
         update(data,action!=="refresh"||revision===undefined);
-      }catch(error){status.textContent=error.message;}
+      }catch(error){mailLabel(status,error.message,error.message);}
       finally{busy=false;fieldset.disabled=revision===undefined;}
     }
     form.onsubmit=e=>{e.preventDefault();run("save");};

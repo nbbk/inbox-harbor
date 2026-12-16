@@ -525,6 +525,16 @@ test("Owner updates sync settings, refreshes metrics without losing edits and un
   const previous=await concurrency.inputValue();
   const next=previous==="2"?"3":"2";
   await concurrency.fill(next);
+  const updates=[];
+  page.on('request',r=>{if(r.method()==='PUT'&&r.url().endsWith('/system/sync'))updates.push(r.method());});
+  for(const [lang,label] of [['English','Save sync settings'],['简体中文','保存同步设置']]){
+    await page.locator('.ih-head').getByText(lang,{exact:true}).click();
+    await expect(panel.getByRole('button',{name:label,exact:true})).toBeVisible();
+    await expect(concurrency).toHaveValue(next);
+    await expect(idle).toHaveValue('1800');
+    await expect(watch).toBeChecked();
+    expect(updates).toEqual([]);
+  }
   await panel.getByText("保存同步设置").click();
   await expect(panel.getByRole("status")).toContainText("已保存");
   await page.reload();
@@ -2007,6 +2017,28 @@ test('Owner can preview retention without enabling cleanup, save and undo',async
   await days.fill(next);await button('预览影响').click();
   await expect(panel.getByRole('status')).toContainText('封');
   expect(writes).toHaveLength(0);
+  const status=panel.getByRole('status');
+  const numbers=async()=> (await status.innerText()).match(/\d+/g);
+  const preview=await numbers();
+  expect(preview).toBeTruthy();
+  const language=name=>page.locator('.ih-head').getByText(name,{exact:true}).click();
+  await language('English');
+  await expect(button('Save retention policy')).toBeVisible();
+  await expect(days).toHaveValue(next);
+  await expect(enabled).not.toBeChecked();
+  expect(await numbers()).toEqual(preview);
+  await enabled.check();
+  await expect(status).toBeEmpty();
+  await button('Save retention policy').click();
+  const dialog=page.getByRole('dialog',{name:'Confirm automatic trash cleanup'});
+  await expect(dialog).toContainText('This cannot be undone.');
+  await expect(dialog.getByLabel('Verify current password')).toHaveAttribute('type','password');
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  await enabled.uncheck();
+  await language('简体中文');
+  await expect(status).toBeEmpty();
+  await expect(days).toHaveValue(next);
+  expect(writes).toEqual([]);
   await button('保存保留策略').click();await expect(panel.getByRole('status')).toContainText('已保存');
   await page.reload();await expect(days).toHaveValue(next);await expect(enabled).not.toBeChecked();
   page.once('dialog',d=>d.accept());await button('撤销上次修改').click();
