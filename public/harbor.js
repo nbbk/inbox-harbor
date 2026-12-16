@@ -4602,16 +4602,17 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     mailLabel(nameReset,nameReset.textContent,"Restore default name");
     const validSiteName = (value) => { const trimmed = String(value ?? "").trim(); return trimmed === "" || ([...trimmed].length <= 60 && !/[\u0000-\u001F\u007F]/.test(trimmed)); };
     nameInput.oninput = () => { if (!validSiteName(nameInput.value)) { mailLabel(nameStatus,"站点名称最多 60 个 Unicode 字符，且不能包含控制字符。","Use no more than 60 Unicode characters without control characters."); nameSave.disabled = true; } else { mailLabel(nameStatus,"",""); nameSave.disabled = false; } };
-    async function persistName(value) {
+    async function persistName(value,undo=false) {
       if (!validSiteName(value)) { mailLabel(nameStatus,"站点名称最多 60 个 Unicode 字符，且不能包含控制字符。","Use no more than 60 Unicode characters without control characters."); return; }
-      nameInput.disabled = nameSave.disabled = true; nameReset.disabled = true;
+      nameInput.disabled = nameSave.disabled = true; nameReset.disabled = true; lockField("siteName",true);
       try {
-        const result = await request("/api/v1/branding", { method:"PUT", body:JSON.stringify({siteName:value}) });
+        const result = await request("/api/v1/branding", { method:"PUT", body:JSON.stringify(payload("siteName",value,undo)) });
         if(!section.isConnected)return;
+        update("siteName",result);
         branding = { ...branding, siteName:result.siteName };
         nameInput.value = branding.siteName || "InboxHarbor"; applyBranding(); mailLabel(nameStatus,"站点名称已更新。","Site name updated.");
       } catch (error) { mailLabel(nameStatus,error.message,error.message); }
-      finally { nameInput.disabled = false; nameSave.disabled = !validSiteName(nameInput.value); nameReset.disabled = false; }
+      finally { nameInput.disabled = false; nameSave.disabled = !validSiteName(nameInput.value); nameReset.disabled = false; lockField("siteName",false); }
     }
     nameSave.onclick = () => persistName(nameInput.value);
     nameReset.onclick = () => persistName("");
@@ -4644,18 +4645,79 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         candidate = value; showPreview(candidate); save.disabled = false; mailLabel(status,"预览已更新，点击保存后全站生效。","Preview updated. Save to apply site-wide.");
       } catch { if (version === reading) mailLabel(status,"图片无法读取，请选择有效图片。","Could not read the image. Choose a valid image."); }
     };
-    async function persistLogo(value) {
-      ++reading; save.disabled = true; reset.disabled = true; input.disabled = true;
+    async function persistLogo(value,undo=false) {
+      ++reading; save.disabled = true; reset.disabled = true; input.disabled = true; lockField("logoDataUrl",true);
       try {
-        const result = await request("/api/v1/branding", {method:"PUT",body:JSON.stringify({logoDataUrl:value})});
+        const result = await request("/api/v1/branding", {method:"PUT",body:JSON.stringify(payload("logoDataUrl",value,undo))});
         if(!section.isConnected)return;
+        update("logoDataUrl",result);
         branding = { ...branding, logoDataUrl:result.logoDataUrl }; candidate = branding.logoDataUrl || ""; showPreview(candidate); refreshBrandMarks(); applyBranding(); input.value = "";
-        mailLabel(status,value ? "Logo 已保存，登录页和侧边栏已同步更新。" : "已恢复默认 IH 标志。",value?"Logo saved. Sign-in page and sidebar updated.":"Default IH logo restored.");
+        mailLabel(status,result.logoDataUrl ? "Logo 已保存，登录页和侧边栏已同步更新。" : "已恢复默认 IH 标志。",result.logoDataUrl?"Logo saved. Sign-in page and sidebar updated.":"Default IH logo restored.");
       } catch (error) { mailLabel(status,error.message,error.message); save.disabled = !candidate || candidate===branding.logoDataUrl; }
-      finally { reset.disabled = false; input.disabled = false; }
+      finally { reset.disabled = false; input.disabled = false; lockField("logoDataUrl",false); }
     }
     save.onclick = () => persistLogo(candidate); reset.onclick = () => persistLogo("");
-    actions.append(save,reset); section.append(nameLabel,nameActions,nameStatus,preview,logoLabel,actions,status); return section;
+    actions.append(save,reset);
+    const controls={};
+    function tools(k,bar,zh,en){
+      const info=element("p","ih-muted");
+      const undo=mailLabel(element("button","ih-button ih-button-quiet"),"撤销"+zh,"Undo "+en);
+      const reload=mailLabel(element("button","ih-button ih-button-quiet"),"重新读取"+zh,"Reload "+en);
+      bar.append(undo,reload);
+      controls[k]={info,undo,reload};
+      undo.onclick=()=>{
+        if(!confirm(uiText("恢复上次保存前的"+zh+"？当前草稿将被替换。","Restore the previous "+en+" and discard current edits?")))return;
+        if(k==="siteName")persistName("",true);else persistLogo("",true);
+      };
+      reload.onclick=()=>{
+        if(confirm(uiText("重新读取将替换此项未保存的内容，继续？","Reload and discard unsaved changes to this field?")))readFields([k]);
+      };
+      return info;
+    }
+    function payload(k,value,undo){
+      return {...(undo?{undo:k}:{[k]:value}),revisions:{[k]:controls[k].meta.revision}};
+    }
+    function lockField(k,busy){
+      const c=controls[k];
+      c.reload.disabled=busy;c.undo.disabled=busy||!c.meta?.canUndo;
+      if(busy||!c.meta)for(const n of k==="siteName"?[nameInput,nameSave,nameReset]:[input,save,reset])n.disabled=true;
+    }
+    function update(k,result){
+      const c=controls[k],meta=result.fields[k];
+      c.meta=meta;
+      const time=meta.updatedAt?" · "+new Date(meta.updatedAt).toLocaleString():"";
+      const defaults=k==="siteName"?"InboxHarbor":"IH";
+      mailLabel(c.info,(meta.configured?"后台设置":"系统默认")+" · 默认 "+defaults+" · 保存后立即生效"+time,
+        (meta.configured?"Configured":"Default")+" · Default "+defaults+" · Applies immediately"+time);
+    }
+    async function readFields(keys){
+      if(keys.includes("logoDataUrl"))++reading;
+      for(const k of keys)lockField(k,true);
+      try{
+        const result=await request("/api/v1/branding");
+        if(!section.isConnected)return;
+        for(const k of keys){
+          update(k,result);branding[k]=result[k];
+          if(k==="siteName"){
+            nameInput.value=result.siteName;nameInput.disabled=nameSave.disabled=nameReset.disabled=false;
+            mailLabel(nameStatus,"","");
+          }else{
+            candidate=result.logoDataUrl;input.value="";input.disabled=reset.disabled=false;save.disabled=true;
+            showPreview(candidate);refreshBrandMarks();mailLabel(status,"","");
+          }
+        }
+        applyBranding();
+      }catch{
+        for(const k of keys){
+          controls[k].meta=null;
+          mailLabel(controls[k].info,"读取失败，请重新读取。","Could not load. Retry with Reload.");
+        }
+      }finally{for(const k of keys)lockField(k,false);}
+    }
+    const nameInfo=tools("siteName",nameActions,"名称","name"),logoInfo=tools("logoDataUrl",actions,"Logo","logo");
+    section.append(nameLabel,nameInfo,nameActions,nameStatus,preview,logoLabel,logoInfo,actions,status);
+    readFields(["siteName","logoDataUrl"]);
+    return section;
   }
   async function loadUserAreas(){
     const profileIdentity=document.getElementById("ih-profile-identity");

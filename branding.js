@@ -85,24 +85,66 @@ function registerBrandingRoutes(app, auth) {
   registerLegalRoutes(app, auth, readSiteName);
   const read = () => ({ success: true, logoDataUrl: auth.setting('branding_logo', ''), siteName: readSiteName(auth), legal: readLegalSettings(auth) });
   app.get('/api/auth/branding', (req,res) => { res.set('Cache-Control','no-store'); res.json(read()); });
-  app.put('/api/v1/branding', (req,res) => {
-    if (req.user?.role !== 'owner') return res.status(403).json({success:false,message:'仅 Owner 可以修改站点名称和 Logo'});
-    try {
-      const body = req.body;
-      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('站点设置格式无效');
-      const hasLogo = Object.hasOwn(body, 'logoDataUrl'), hasName = Object.hasOwn(body, 'siteName');
-      if (!hasLogo && !hasName) throw new Error('请提供站点名称或 Logo');
-      const logo = hasLogo ? validateLogo(body.logoDataUrl) : null;
-      const name = hasName ? validateSiteName(body.siteName) : null;
+  const keys={siteName:'branding_site_name',logoDataUrl:'branding_logo'};
+  const validate={siteName:validateSiteName,logoDataUrl:validateLogo};
+  function field(name,value){
+    const key=keys[name];
+    const meta=JSON.parse(auth.setting(key+'_history','{}'));
+    const digest=require('node:crypto').createHash('sha256').update(value).digest('hex');
+    const current=meta.digest===digest;
+    return {revision:(meta.version||'initial')+':'+digest,configured:auth.setting(key)!==null,
+      updatedAt:current?meta.updatedAt:null,canUndo:current&&typeof meta.previous==='string'};
+  }
+  function details(){
+    const state=read();
+    state.fields=Object.fromEntries(Object.keys(keys).map(k=>[k,field(k,state[k])]));
+    return state;
+  }
+  function owner(req,res,next){
+    res.set('Cache-Control','no-store');
+    if(req.user?.role!=='owner')return res.status(403).json({success:false,message:'仅 Owner 可以管理站点品牌'});
+    next();
+  }
+  app.get('/api/v1/branding',owner,(req,res)=>res.json(details()));
+  app.put('/api/v1/branding',owner,(req,res)=>{
+    const body=req.body||{};
+    const undo=Object.hasOwn(body,'undo');
+    const fields=Object.keys(keys).filter(k=>Object.hasOwn(body,k));
+    if(undo&&!fields.length&&typeof body.undo==='string'&&Object.hasOwn(keys,body.undo))fields.push(body.undo);
+    else if(undo||!fields.length)return res.status(400).json({message:'请提供站点名称或 Logo'});
+    const values={};
+    try{
+      if(!undo)for(const k of fields)values[k]=validate[k](body[k]);
+    }catch(error){return res.status(400).json({message:error.message});}
+    try{
       auth.db.exec('BEGIN IMMEDIATE');
-      try {
-        if (hasLogo) auth.setSetting('branding_logo', logo);
-        if (hasName) auth.setSetting('branding_site_name', name);
-        auth.audit(req.user, 'instance.branding.updated', 'instance', null, {logoChanged: hasLogo, nameChanged: hasName});
-        auth.db.exec('COMMIT');
-      } catch (error) { auth.db.exec('ROLLBACK'); throw error; }
-      res.json(read());
-    } catch (error) { res.status(400).json({success:false,message:error.message}); }
+      const before=details();
+      for(const k of fields){
+        const meta=before.fields[k];
+        if(body.revisions?.[k]!==meta.revision||(undo&&!meta.canUndo)){
+          auth.db.exec('ROLLBACK');
+          return res.status(409).json({code:'BRAND_CONFLICT',message:'品牌设置已变化，请重新读取并核对。'});
+        }
+        if(undo)values[k]=validate[k](JSON.parse(auth.setting(keys[k]+'_history')).previous);
+      }
+      const changed=fields.filter(k=>before[k]!==values[k]);
+      for(const k of changed){
+        auth.setSetting(keys[k],values[k]);
+        auth.setSetting(keys[k]+'_history',JSON.stringify({
+          digest:require('node:crypto').createHash('sha256').update(values[k]).digest('hex'),
+          version:require('node:crypto').randomUUID(),updatedAt:new Date().toISOString(),
+          previous:undo?null:before[k]
+        }));
+      }
+      if(changed.length)auth.audit(req.user,'instance.branding.updated','instance',null,
+        {logoChanged:changed.includes('logoDataUrl'),nameChanged:changed.includes('siteName'),undo});
+      const result=details();
+      auth.db.exec('COMMIT');
+      res.json(result);
+    }catch{
+      if(auth.db.isTransaction)auth.db.exec('ROLLBACK');
+      res.status(500).json({message:'品牌设置保存失败，请重新读取后核对。'});
+    }
   });
 }
 module.exports = { registerBrandingRoutes, validateLogo, validateSiteName, readSiteName };

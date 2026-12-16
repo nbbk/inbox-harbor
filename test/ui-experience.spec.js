@@ -2339,7 +2339,7 @@ test("late logo reset does not overwrite a newer site name",async({page})=>{
     if(route.request().method()!=="PUT")return route.fallback();
     const {siteName}=route.request().postDataJSON();
     if(!siteName)await pending;
-    await route.fulfill({json:{siteName:siteName||"Older name",logoDataUrl:""}});
+    await route.fulfill({json:{siteName:siteName||"Older name",logoDataUrl:"",fields:{siteName:{revision:"n"},logoDataUrl:{revision:"l"}}}});
   });
   const panel=page.locator(".ih-branding-settings");
   await panel.getByText("恢复默认 Logo",{exact:true}).click();
@@ -2602,4 +2602,27 @@ test('Owner registration confirms opening and refuses stale changes',async({page
   await panel.getByText('重新读取注册设置',{exact:true}).click();
   await expect(toggle).toBeEnabled();
   await expect(toggle).not.toBeChecked();
+});
+
+test('Owner can restore a site name after a conflict without losing the draft',async({page})=>{
+  await unlock(page);
+  await page.locator('.ih-nav [data-page="admin"]').click();
+  const panel=page.locator('.ih-branding-settings'),name=panel.locator('#ih-site-name');
+  await expect(name).toBeEnabled();
+  const original=await name.inputValue();
+  await name.fill('Harbor draft');
+  await page.route('**/api/v1/branding',r=>r.fulfill({status:409,json:{message:'品牌设置已变化，请重新读取并核对。'}}),{times:1});
+  await panel.getByText('保存站点名称',{exact:true}).click();
+  await expect(panel).toContainText('品牌设置已变化');
+  await expect(name).toHaveValue('Harbor draft');
+  page.once('dialog',d=>d.accept());
+  await panel.getByText('重新读取名称',{exact:true}).click();
+  await expect(name).toHaveValue(original);
+  await name.fill('Harbor updated');
+  await panel.getByText('保存站点名称',{exact:true}).click();
+  await expect(page).toHaveTitle('Harbor updated');
+  page.once('dialog',d=>d.accept());
+  await panel.getByText('撤销名称',{exact:true}).click();
+  await expect(name).toHaveValue(original);
+  await expect(panel.getByText('撤销名称',{exact:true})).toBeDisabled();
 });
