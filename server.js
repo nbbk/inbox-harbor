@@ -240,7 +240,9 @@ function parseDeliveryStatus(value) { try { const parsed = JSON.parse(value || '
 function availablePushChannel(channel){
   return !pushServices.supports(channel.type)||pushServices.read(authService)[channel.type].id===channel.serviceId;
 }
-const browserAlerts=require('./browser-alerts').registerAlerts(app,storage,features,readSessionToken,readTenantNotificationPolicy);
+const browserAlerts=require('./browser-alerts').registerAlerts(app,storage,{
+  enabled:name=>name==="notifications"?features.automaticNotifications():features.enabled(name)
+},readSessionToken,readTenantNotificationPolicy);
 function notificationPolicyKey(userId) { return `user:${userId}:notificationPolicy`; }
 function readTenantNotificationPolicy(userId, tenant) {
   const row = storage.db.prepare('SELECT value FROM instance_settings WHERE key=?').get(notificationPolicyKey(userId));
@@ -369,7 +371,7 @@ function recordTenantTestDelivery(userId, channelId, type, ok, failure = null) {
 
 const accountMuted=(uid,id)=>require("./account-organize").muted(storage,uid,id);
 async function pushTenantNotifications(events, deps = {}) {
-  if(!features.enabled("notifications"))return;
+  if(!features.automaticNotifications())return;
   const now = deps.now || Date.now(), sendFn = deps.sendFn || send, messageFn = deps.messageForFn || messageFor, claimTtlMs = deps.claimTtlMs || 120000;
   for (const { userId, mail } of events || []) {
     if (!userId || !mail?.id) continue;
@@ -394,7 +396,7 @@ async function pushTenantNotifications(events, deps = {}) {
     for (const channel of candidates) {
       if(accountMuted(userId,accountId)||junkRules.matcher(storage,userId)(mail))break;
       if(!availablePushChannel(channel))continue;
-      if(!features.enabled("notifications"))return;
+      if(!features.automaticNotifications())return;
       const user=storage.db.prepare('SELECT id,role FROM users WHERE id=? AND enabled=1').get(userId);
       if(!user)break;
       if(!storage.db.prepare('SELECT 1 FROM mail_messages WHERE user_id=? AND id=?').get(userId,mail.id))break;
@@ -446,7 +448,7 @@ async function pushTenantNotifications(events, deps = {}) {
   }
 }
 async function retryTenantNotifications(deps = {}) {
-  if(!features.enabled("notifications"))return;
+  if(!features.automaticNotifications())return;
   const now = deps.now || Date.now();
   const rows = storage.db.prepare('SELECT d.user_id,d.channel_id,d.message_id,d.status,m.payload FROM notification_deliveries d JOIN mail_messages m ON m.id=d.message_id AND m.user_id=d.user_id JOIN users u ON u.id=d.user_id AND u.enabled=1').all();
   const events = [];
@@ -1959,7 +1961,7 @@ app.post("/api/v1/notification-rules/preview",(req,res)=>{
   }
   const match=explainMatches(policy,mail,channels);
   const muted=accountMuted(req.user.id,mail.accountId);
-  const quiet=isQuiet(policy,now),paused=!features.enabled("notifications");
+  const quiet=isQuiet(policy,now),paused=!features.automaticNotifications();
   let entries={};
   if(policy.dedupeMinutes){
     try{entries=JSON.parse(authService.setting(dedupeSettingKey(req.user.id),'{}'))||{};}catch{}
