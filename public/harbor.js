@@ -324,23 +324,34 @@
       <p class="ih-muted">暂停分享后通知指向登录页。重新开启时，未过期且未撤销的旧链接可再次访问。暂停邀请不会撤销已有邀请。</p>
       <div class="ih-org-bar"><button class="ih-button">保存功能开关</button><button class="ih-button ih-button-quiet">恢复全部开启</button><button class="ih-button ih-button-quiet">撤销上次更改</button><button class="ih-button ih-button-quiet">重新读取开关</button></div><p role="status"></p>`;
     const fields=panel.querySelector("fieldset"),buttons=[...panel.querySelectorAll("button")],status=panel.querySelector("[role=status]");
+    const names={google:"Add Google OAuth accounts",microsoft:"Add Microsoft OAuth accounts",imap:"Add or finish IMAP connections",downloads:"Download attachments",csvImport:"Import CSV",profileExport:"Export account profiles (JSON)",sending:"Send mail and test messages",scheduledSend:"Schedule mail",lookupApi:"Verification code lookup API",notifications:"Push notifications, tests and retries",sharing:"Public mail sharing",invitations:"Create and accept invitations",selfDelete:"Allow members to delete their accounts"};
+    mailLabel(panel.firstChild,"全站功能开关","Site features");
+    const [intro,effects,sharing]=panel.querySelectorAll("p.ih-muted");
+    mailLabel(intro,intro.textContent,"All features are enabled by default. Changes apply on the server immediately. Refresh other open pages to update controls. Requests in progress may finish. Public registration is managed separately above.");
+    mailLabel(effects,effects.textContent,"Disabling scheduling or sending stops all pending deliveries. Re-enabling or undoing will not send them. Users can move them to drafts from Scheduled. Disabling lookup only affects /api/accounts/lookup. The web code center stays available. Lookup requires sign-in and allows 30 requests per user and 600 per site each minute. Disabling export removes bulk downloads. Users can still view and copy their own visible account details. Disabling new connections leaves existing retrieval and OAuth renewal intact. Sending and notifications are separate. New alerts missed during a pause are not replayed. Pending retries resume when enabled.");
+    mailLabel(sharing,sharing.textContent,"When sharing is paused, notifications point to sign-in. Re-enabling sharing restores unexpired links that have not been revoked. Pausing invitations does not revoke existing invitations.");
+    const captions=["Save features","Enable all","Undo last change","Reload features"];
+    buttons.forEach((button,i)=>mailLabel(button,button.textContent,captions[i]));
     for(const [id,name] of options){
       const label=element("label",""),input=element("input","");
       input.type="checkbox";input.name=id;input.style.cssText="width:16px;height:16px;accent-color:#127ca3;vertical-align:middle";
       label.append(input," "+name);fields.append(label);
+      mailLabel(label," "+name," "+names[id],"last");
     }
     let revision,canUndo;
     async function run(action){
-      if(action!=="read"&&!confirm("确认更改全站设置？关闭定时发送或发信会停止所有待发预约，需用户重新预约。已发出的请求无法撤回。恢复公开分享会让有效的旧链接重新可用。"))return;
+      if(action!=="read"&&!confirm(uiText("确认更改全站设置？关闭定时发送或发信会停止所有待发预约，需用户重新预约。已发出的请求无法撤回。恢复公开分享会让有效的旧链接重新可用。","Change site features? Disabling scheduling or sending stops pending scheduled messages. Users must reschedule them. Requests already sent cannot be recalled. Re-enabling public sharing restores valid existing links.")))return;
       const values=Object.fromEntries(options.map(([key])=>[key,fields.elements[key].checked]));
       fields.disabled=true;buttons.forEach(b=>b.disabled=true);
       try{
         const data=await request("/api/v1/system/features",action==="read"?{}:{method:"PUT",body:JSON.stringify({action,revision,values})});
+        if(!panel.isConnected)return;
         revision=data.revision;canUndo=data.canUndo;authConfig.features=data.values;
         for(const [key] of options)fields.elements[key].checked=data.values[key];
         status.textContent=(action==="read"?"已读取":"已保存")+" · 版本 "+revision+(data.updatedAt?" · "+new Date(data.updatedAt).toLocaleString():" · 系统默认");
+        mailLabel(status,status.textContent,(action==="read"?"Loaded":"Saved")+" · Revision "+revision+(data.updatedAt?" · "+new Date(data.updatedAt).toLocaleString():" · System defaults"));
         applyFeatures();
-      }catch(error){status.textContent=error.message;}
+      }catch(error){mailLabel(status,error.message,error.message);}
       finally{fields.disabled=revision===undefined;buttons.forEach((b,i)=>b.disabled=i!==3&&revision===undefined||i===2&&!canUndo);}
     }
     ["save","reset","undo","read"].forEach((name,i)=>buttons[i].onclick=()=>run(name));
@@ -5065,9 +5076,16 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     box.id="ih-push-services";
     box.innerHTML='<h2>ntfy 与 Gotify 推送服务</h2><p>仅填可信的公网 HTTPS 服务根地址，可带路径前缀。仅支持 443 端口和公网 IPv4。地址会展示给全站成员，请勿填写令牌。留空停用。</p><label class="ih-field-label">ntfy 服务地址<input type="url" name="ntfy" placeholder="https://ntfy.example.org" disabled></label><label class="ih-field-label">Gotify 服务地址<input type="url" name="gotify" placeholder="https://push.example.org" disabled></label><button class="ih-button" disabled>保存推送服务</button><p role="status"></p>';
     const button=box.querySelector("button"),fields=Array.from(box.querySelectorAll("input")),status=box.querySelector("[role=status]");
+    mailLabel(box.firstChild,box.firstChild.textContent,"ntfy and Gotify push services");
+    mailLabel(box.children[1],box.children[1].textContent,"Use trusted public HTTPS service base URLs. Path prefixes are supported. Only public IPv4 and port 443 are allowed. All members can see these URLs. Never include tokens. Leave blank to disable.");
+    for(const field of fields){
+      const label=field.parentElement;
+      mailLabel(label,label.firstChild.nodeValue,field.name==="ntfy"?"ntfy service URL":"Gotify service URL","first");
+    }
+    mailLabel(button,button.textContent,"Save push services");
     let revision;
     async function run(save){
-      if(save&&!confirm("变更地址会暂停对应渠道。所有用户需重新填写该渠道的配置并启用，确认继续？"))return;
+      if(save&&!confirm(uiText("变更地址会暂停对应渠道。所有用户需重新填写该渠道的配置并启用，确认继续？","Changing an address pauses the corresponding channel. All users must reconfigure and enable it again. Continue?")))return;
       button.disabled=true;fields.forEach(x=>x.disabled=true);
       try{
         const input=Object.fromEntries(fields.map(x=>[x.name,x.value.trim()]));
@@ -5075,9 +5093,9 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         if(!box.isConnected)return;
         revision=data.revision;
         fields.forEach(x=>x.value=data[x.name].url);
-        status.textContent=save?"已保存。请到通知渠道完成配置。":"";
+        mailLabel(status,save?"已保存。请到通知渠道完成配置。":"",save?"Saved. Finish setup in Notifications.":"");
         if(save)load();
-      }catch(e){status.textContent=e.message;}
+      }catch(e){mailLabel(status,e.message,e.message);}
       finally{button.disabled=revision===undefined;fields.forEach(x=>x.disabled=button.disabled);}
     }
     button.onclick=()=>run(true);
@@ -5088,12 +5106,18 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     const box=element("section","ih-card");
     box.innerHTML='<h2>自定义邮箱服务器</h2><p>每行填写邮箱域名、IMAP 主机和可选 SMTP 主机，以空格分隔。仅允许公网 IPv4 和 TLS 993 / 465。只添加你信任的服务商，移除映射将停止对应连接。</p><textarea rows="4" style="width:100%" aria-label="自定义邮箱服务器" placeholder="example.org imap.example.org smtp.example.org" disabled></textarea><button class="ih-button" disabled>保存服务器</button><p role="status"></p>';
     const input=box.querySelector("textarea"),save=box.querySelector("button"),status=box.querySelector("p[role]");
-    request("/api/v1/imap-servers").then(data=>{input.value=data.rules||"";save.disabled=input.disabled=false;}).catch(()=>status.textContent="读取失败，请刷新重试。");
+    box.id="ih-imap-settings";
+    mailLabel(box.firstChild,"自定义邮箱服务器","Custom mail servers");
+    mailLabel(box.children[1],box.children[1].textContent,"Enter one domain per line followed by the IMAP host and optional SMTP host, separated by spaces. Only public IPv4 and TLS ports 993 and 465 are allowed. Add trusted providers only. Removing a mapping stops affected connections.");
+    mailLabel(input,"自定义邮箱服务器","Custom mail servers","aria-label");
+    mailLabel(save,"保存服务器","Save servers");
+    request("/api/v1/imap-servers").then(data=>{input.value=data.rules||"";save.disabled=input.disabled=false;}).catch(()=>mailLabel(status,"读取失败，请刷新重试。","Could not load servers. Refresh to retry."));
     save.onclick=async()=>{
-      save.disabled=true;
-      try{await request("/api/v1/imap-servers",{method:"PUT",body:JSON.stringify({rules:input.value})});status.textContent="服务器设置已保存。";}
-      catch(error){status.textContent=error.message;}
-      finally{save.disabled=false;}
+      save.disabled=input.disabled=true;
+      mailLabel(status,"正在保存…","Saving…");
+      try{await request("/api/v1/imap-servers",{method:"PUT",body:JSON.stringify({rules:input.value})});mailLabel(status,"服务器设置已保存。","Server settings saved.");;}
+      catch(error){mailLabel(status,error.message,error.message);}
+      finally{save.disabled=input.disabled=false;}
     };
     return box;
   }
