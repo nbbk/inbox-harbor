@@ -2513,6 +2513,19 @@
       <div class="ih-mail-workspace"><section class="ih-latest-code" id="ih-latest-code" hidden></section><div class="ih-mail-list" id="ih-mail-list"></div><article class="ih-mail-reader" id="ih-mail-reader"><div class="ih-mail-empty"><b>选择一封邮件</b><span>正文会在这里清晰呈现。</span></div></article></div><div class="ih-mail-pager" id="ih-mail-pager"></div>`;
     const interval=s.querySelector("#ih-auto-refresh");
     interval.value=String(mailState.interval);
+    // Show restored filters immediately; renderMailCenter re-syncs them after
+    // the list loads, but a slow or failed fetch must not blank them out.
+    s.querySelector("#ih-mail-search").value=mailState.query;
+    s.querySelector("#ih-mail-sender").value=mailState.sender;
+    s.querySelector("#ih-mail-date-from").value=mailState.dateFrom;
+    s.querySelector("#ih-mail-date-to").value=mailState.dateTo;
+    s.querySelector("#ih-mail-unread").value=mailState.unread;
+    s.querySelector("#ih-mail-starred").value=mailState.starred;
+    if(mailState.account!=="全部"){
+      const accountSelect=s.querySelector("#ih-mail-account");
+      accountSelect.append(new Option(mailState.account,mailState.account));
+      accountSelect.value=mailState.account;
+    }
     interval.onchange=()=>{mailState.interval=Number(interval.value);writePreferences();if(!failedList&&!listRead)refreshNotice("");scheduleRefresh();};
     s.querySelector("#ih-mail-refresh").onclick = async () => {
       const button = s.querySelector("#ih-mail-refresh");
@@ -2546,8 +2559,8 @@
     s.querySelector("#ih-mail-account").onchange = (event) => { mailState.account = event.target.value; writePreferences(); loadMailPage(1); };
     s.querySelector("#ih-mail-date-from").onchange = (event) => { mailState.dateFrom = event.target.value; writePreferences(); loadMailPage(1); };
     s.querySelector("#ih-mail-date-to").onchange = (event) => { mailState.dateTo = event.target.value; writePreferences(); loadMailPage(1); };
-    s.querySelector("#ih-mail-unread").onchange = (event) => { mailState.unread = event.target.value; loadMailPage(1); };
-    s.querySelector("#ih-mail-starred").onchange = (event) => { mailState.starred = event.target.value; loadMailPage(1); };
+    s.querySelector("#ih-mail-unread").onchange = (event) => { mailState.unread = event.target.value; writePreferences(); loadMailPage(1); };
+    s.querySelector("#ih-mail-starred").onchange = (event) => { mailState.starred = event.target.value; writePreferences(); loadMailPage(1); };
     s.querySelector("#ih-mail-clear-selection").onclick=()=>{mailState.selectedIds=[];renderMailCenter();};
     s.querySelector("#ih-mail-select-page").onchange = (event) => { const ids = visibleMails().map(mail => mail.id); const next=event.target.checked ? [...new Set([...mailState.selectedIds, ...ids])] : mailState.selectedIds.filter(id => !ids.includes(id)); if(validBatchSize(next))mailState.selectedIds=next; renderMailCenter(); };
     s.querySelectorAll("[data-batch-state]").forEach(button => button.onclick = () => { const [key,value]=button.dataset.batchState.split(":"); batchUpdateMailState({[key]:value==="true"},button.textContent); });
@@ -2911,7 +2924,9 @@
         document.getElementById("ih-mail-list").scrollTop=pos.list;
       }
       if(auto)refreshNotice(added?"本页新增 "+added+" 封邮件":"");
-      if(!auto)writePreferences();
+      // Preferences are written at each filter change, not here: persisting
+      // on load completion would clobber newer stored preferences (e.g.
+      // another tab's) with this load's snapshot.
     } catch (error) {
       if(!current())return;
       if(auto){
