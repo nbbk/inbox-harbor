@@ -42,7 +42,10 @@ for(const role of ["user","admin"])for(const width of [1440,390]){
   await expect(page.locator("#ih-connector-status")).toContainText("Microsoft：尚未配置");
   await page.reload();
   await expect(page.locator(".ih-page.active")).toHaveAttribute("id","ih-accounts");
-  await page.locator(nav+' [data-page="guide"]').click();
+  if(width===390){
+    await page.getByRole("button",{name:"全部页面"}).click();
+    await page.getByRole("dialog",{name:"全部页面"}).getByRole("button",{name:"使用说明",exact:true}).click();
+  }else await page.locator(nav+' [data-page="guide"]').click();
   await expect(page.getByRole("heading",{name:"邮箱使用帮助"})).toBeVisible();
   await expect(page.locator("#ih-guide")).not.toContainText("Docker");
   await expect(page.locator("#ih-guide")).not.toContainText("git pull");

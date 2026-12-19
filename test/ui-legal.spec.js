@@ -35,7 +35,9 @@ for(const width of [1440,390])test('public policies and owner legal settings at 
  await expect(page.getByRole('heading',{name:'服务条款',exact:true})).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth)).toBe(false);
  await page.goto('/');await page.screenshot({path:'test-results/legal-login-'+width+'.png'});
- await unlock(page);await page.locator(width<600?'.ih-mobile [data-page=admin]':'.ih-side [data-page=admin]').click();
+ await unlock(page);
+ if(width<600){await page.getByRole('button',{name:'全部页面'}).click();await page.getByRole('dialog',{name:'全部页面'}).getByRole('button',{name:'管理后台',exact:true}).click();}
+ else await page.locator('.ih-side [data-page=admin]').click();
  await expect(page.getByRole('heading',{name:'公开运营信息'})).toBeVisible();
  const section=page.locator('#ih-legal-settings');
  await section.getByLabel('运营者名称',{exact:true}).fill('测试运营团队');

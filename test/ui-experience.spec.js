@@ -1650,7 +1650,7 @@ test("sidebar memory and mobile navigation keep the active page in view",async({
   const toggle=page.locator(".ih-side-toggle");
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded","false");
-  await expect(page.locator(".ih-main")).toHaveCSS("margin-left","84px");
+  await expect(page.locator(".ih-main")).toHaveCSS("margin-left","124px");
   await page.locator(".ih-nav [data-page=guide]").click();
   await page.reload();
   await expect(toggle).toHaveAttribute("aria-expanded","false");
@@ -1661,22 +1661,23 @@ test("sidebar memory and mobile navigation keep the active page in view",async({
     const outer=b.parentElement.getBoundingClientRect(),rect=b.getBoundingClientRect();
     return rect.left>=outer.left-1&&rect.right<=outer.right+1;
   });
-  await expect.poll(visible).toBe(true);
+  // Guide is not one of the five tab-bar pages, so no tab is current.
+  await expect(active).toHaveCount(0);
   await page.reload();
-  await expect(active).toHaveAttribute("data-page","guide");
-  await expect.poll(visible).toBe(true);
+  await expect(page.locator(".ih-page.active")).toHaveAttribute("id","ih-guide");
+  await expect(active).toHaveCount(0);
   await page.getByRole("button",{name:"全部页面"}).click();
   const dialog=page.getByRole("dialog",{name:"全部页面"});
   await dialog.getByRole("button",{name:"工作台"}).click();
   await expect(dialog).toHaveCount(0);
   await expect(active).toHaveAttribute("data-page","workbench");
   await expect.poll(visible).toBe(true);
-  await page.setViewportSize({width:768,height:900});
+  await page.setViewportSize({width:760,height:900});
   await expect(toggle).toBeHidden();
-  await page.setViewportSize({width:769,height:900});
+  await page.setViewportSize({width:761,height:900});
   await expect(toggle).toHaveAttribute("aria-expanded","false");
   await toggle.click();
-  await expect(page.locator(".ih-main")).toHaveCSS("margin-left","240px");
+  await expect(page.locator(".ih-main")).toHaveCSS("margin-left","288px");
 });
 
 test("appearance follows the system, preserves manual settings and resets on logout",async({page})=>{
@@ -1716,12 +1717,13 @@ test("appearance follows the system, preserves manual settings and resets on log
   await expect(dialog).toHaveCSS("background-color","rgb(20, 35, 55)");
   await dialog.getByRole("button",{name:"个人中心"}).click();
   await page.getByText("恢复默认外观",{exact:true}).click();
-  await expect(theme).toHaveValue("light");
+  await expect(theme).toHaveValue("dark");
   await expect(page.getByLabel("列表密度")).toHaveValue("comfortable");
   await theme.selectOption("dark");
-  await page.locator(".ih-head").getByRole("button",{name:"退出",exact:true}).click();
+  await page.getByRole("button",{name:"全部页面"}).click();
+  await page.getByRole("dialog",{name:"全部页面"}).getByRole("button",{name:"退出",exact:true}).click();
   await expect(page.getByPlaceholder("邮箱地址")).toBeVisible();
-  await expect(root).toHaveCSS("color-scheme","light");
+  await expect(root).toHaveCSS("color-scheme","dark");
 });
 
 test("phone swipes respect gesture boundaries, batch mode and independent reading",async({page})=>{
@@ -2111,7 +2113,7 @@ test('language switching preserves credentials, route and preference',async({pag
   await expect(password).toHaveValue('qa safe password');
   await expect(page.locator('html')).toHaveAttribute('lang','en');
   await button('Sign in').click();
-  const accounts=page.locator('.ih-nav [data-page="accounts"]');
+  const accounts=page.locator('.ih-nav [data-page="accounts"] .ih-nav-label');
   await expect(accounts).toHaveText('Mail accounts');
   await accounts.click();
   await page.reload();

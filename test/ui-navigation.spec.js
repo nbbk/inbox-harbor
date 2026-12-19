@@ -24,13 +24,21 @@ for (const width of [1440,390]) {
   test("refresh restores every permitted page at " + width, async ({page}) => {
     await page.setViewportSize({width,height:900});
     await unlock(page);
-    const nav=width===390?".ih-mobile":".ih-nav";
+    const tabPages=["overview","workbench","codes","accounts","profile"];
+    const labels={connectors:"连接器设置",notifications:"通知渠道",admin:"管理后台",guide:"使用说明"};
     for(const target of ["accounts","connectors","notifications","profile","admin","guide","overview"]) {
-      await page.locator(nav+' [data-page="'+target+'"]').click();
+      if(width===390&&!tabPages.includes(target)){
+        await page.getByRole("button",{name:"全部页面"}).click();
+        await page.getByRole("dialog",{name:"全部页面"}).getByRole("button",{name:labels[target],exact:true}).click();
+      }else{
+        await page.locator((width===390?".ih-mobile":".ih-nav")+' [data-page="'+target+'"]').click();
+      }
       await expect(page.locator(".ih-page.active")).toHaveAttribute("id","ih-"+target);
       await page.reload();
       await expect(page.locator(".ih-page.active")).toHaveAttribute("id","ih-"+target);
-      await expect(page.locator(nav+' [data-page="'+target+'"]')).toHaveClass(/active/);
+      await expect(page.locator('.ih-nav [data-page="'+target+'"]')).toHaveClass(/active/);
+      if(width===390&&tabPages.includes(target))
+        await expect(page.locator('.ih-mobile [data-page="'+target+'"]')).toHaveClass(/active/);
     }
   });
 }

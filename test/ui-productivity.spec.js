@@ -115,7 +115,8 @@ test("branding stays text safe, preserves logo, restores preferences, and fits m
   await page.setViewportSize({width:390,height:844});
   await unlock(page); await mockProductivity(page);
   await page.getByRole("button",{name:"我的",exact:true}).click();
-  await page.getByRole("button",{name:"管理",exact:true}).click();
+  await page.getByRole("button",{name:"全部页面"}).click();
+  await page.getByRole("dialog",{name:"全部页面"}).getByRole("button",{name:"管理后台",exact:true}).click();
   const hostile = "<img src=x onerror=alert(1)>收件港";
   await page.locator("#ih-site-name").fill(hostile);
   await page.getByRole("button",{name:"保存站点名称"}).click();
@@ -134,11 +135,13 @@ test("branding stays text safe, preserves logo, restores preferences, and fits m
   await expect(page.locator("#ih-mail-starred")).toHaveValue("false");
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
   await page.screenshot({path:"test-results/ui-productivity-mobile.png",fullPage:true});
-  await page.locator(".ih-mobile [data-page=admin]").click();
+  await page.getByRole("button",{name:"全部页面"}).click();
+  await page.getByRole("dialog",{name:"全部页面"}).getByRole("button",{name:"管理后台",exact:true}).click();
   const longName="x".repeat(60);
   await page.locator("#ih-site-name").fill(longName);await page.getByRole("button",{name:"保存站点名称"}).click();
   await expect(page).toHaveTitle(longName);
-  await page.getByRole("button",{name:"退出",exact:true}).click();
+  await page.getByRole("button",{name:"全部页面"}).click();
+  await page.getByRole("dialog",{name:"全部页面"}).getByRole("button",{name:"退出",exact:true}).click();
   await expect(page.locator(".ih-lock h1")).toHaveText(longName);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
   await page.screenshot({path:"test-results/ui-branding-mobile.png",fullPage:true});

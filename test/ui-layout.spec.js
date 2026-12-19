@@ -68,7 +68,10 @@ for (const width of [1440,390]) {
     await page.screenshot({path:info.outputPath('recovery-'+width+'.png'),fullPage:false,mask:[page.locator('.ih-recovery-codes')],maskColor:'#e9f1f5'});
     await dialog.getByRole('button',{name:'我已安全保存'}).click();
     await expect(dialog).toHaveCount(0);
-    await (width<768?page.locator('.ih-mobile').getByRole('button',{name:'通知',exact:true}):page.getByRole('button',{name:'通知渠道',exact:true})).click();
+    if(width<768){
+      await page.getByRole('button',{name:'全部页面'}).click();
+      await page.getByRole('dialog',{name:'全部页面'}).getByRole('button',{name:'通知渠道',exact:true}).click();
+    }else await page.getByRole('button',{name:'通知渠道',exact:true}).click();
     await expect(page.locator('#ih-notifications')).toBeVisible();
     // Members cannot configure SMTP or arbitrary Webhook targets.
     await expect(page.locator('.ih-channel')).toHaveCount(7);
@@ -76,7 +79,10 @@ for (const width of [1440,390]) {
     expect(await page.locator('.ih-recovery-codes').count()).toBe(0);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)).toBe(false);
     await page.screenshot({path:info.outputPath('notifications-'+width+'.png'),fullPage:true});
-    await page.getByRole('button',{name:'退出',exact:true}).click();
+    if(width<768){
+      await page.getByRole('button',{name:'全部页面'}).click();
+      await page.getByRole('dialog',{name:'全部页面'}).getByRole('button',{name:'退出',exact:true}).click();
+    }else await page.getByRole('button',{name:'退出',exact:true}).click();
     await expect(page.locator('.ih-lock')).toBeVisible();
     await expect(page.locator('.ih-recovery-codes')).toHaveCount(0);
     expect(errors).toEqual([]);

@@ -12,7 +12,8 @@ test("legacy frontend residue is removed and the shell only loads harbor assets"
   const index = read("public/index.html");
   assert.match(index, /id="harbor-ui"/);
   assert.match(index, /harbor\.css/);
-  assert.match(index, /harbor-refine\.css/);
+  assert.equal(fs.existsSync(path.join(root, "public/harbor-refine.css")), false);
+  assert.doesNotMatch(index, /harbor-refine\.css/);
   assert.match(index, /harbor\.js/);
   assert.doesNotMatch(index, /style\.css|app\.js|app-container|toast-container/);
   assert.doesNotMatch(read("public/harbor.css"), /\.app-container|#toast-container/);
