@@ -75,9 +75,10 @@ test("mobile layout has bottom navigation and no horizontal overflow", async ({
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await unlock(page);
+  await page.getByRole("button", { name: "全部页面" }).click();
   await page
-    .locator(".ih-mobile")
-    .getByRole("button", { name: "通知" })
+    .getByRole("dialog", { name: "全部页面" })
+    .getByRole("button", { name: "通知渠道", exact: true })
     .click();
   await expect(page.locator(".ih-mobile")).toBeVisible();
   const overflows = await page.evaluate(
@@ -391,9 +392,12 @@ test("connector setup guides beginners, saves once, and supports multiple mailbo
     fullPage: true,
   });
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".ih-mobile").getByRole("button")).toHaveCount(5);
+  await page.getByRole("button", { name: "全部页面" }).click();
   await expect(
-    page.locator(".ih-mobile").getByRole("button", { name: "设置" }),
+    page.getByRole("dialog", { name: "全部页面" }).getByRole("button", { name: "连接器设置", exact: true }),
   ).toBeVisible();
+  await page.getByRole("dialog", { name: "全部页面" }).getByRole("button", { name: "关闭导航" }).click();
   const overflows = await page.evaluate(
     () =>
       document.documentElement.scrollWidth >
@@ -531,7 +535,7 @@ test("mail center filters, reads verification codes, and sends composed mail", a
   await page.getByPlaceholder("搜索主题、发件人或正文").fill("");
   await page.locator("#ih-mail-account").selectOption("owner@gmail.com");
   await expect(page.locator("#ih-mail-list")).toContainText("登录验证码");
-  await page.getByRole("button", { name: "写邮件" }).click();
+  await page.getByRole("button", { name: "写邮件", exact: true }).click();
   await page.getByLabel("发件账户").selectOption("sender-google");
   await page.getByLabel("收件人").fill("blocked@example.com");
   await page.locator(".ih-compose-dialog[open]").getByLabel("主题",{exact:true}).fill("测试主题");
@@ -592,7 +596,8 @@ test("deployment guide shows controlled upgrade and manual startup commands resp
     fullPage: true,
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator(".ih-mobile").getByRole("button", { name: "帮助" }).click();
+  await page.getByRole("button", { name: "全部页面" }).click();
+  await page.getByRole("dialog", { name: "全部页面" }).getByRole("button", { name: "使用说明", exact: true }).click();
   const overflows = await page.evaluate(
     () =>
       document.documentElement.scrollWidth >
