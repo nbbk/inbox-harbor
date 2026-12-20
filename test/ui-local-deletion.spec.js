@@ -47,12 +47,14 @@ async function decideConfirmation(page, trigger, accept) {
 test('mail deletion explains that source messages and labels stay unchanged, including after cancel', async ({ page }) => {
   const mutations = await mockArchive(page);
   const remove = page.getByRole('button', { name: '删除邮件', exact: true });
+  await page.locator('[data-more="reader"]').click();
   const cancelled = await decideConfirmation(page, remove, false);
   expect(cancelled).toContain('仅删除 InboxHarbor 本地副本');
   expect(cancelled).toContain('不会删除 Gmail / Microsoft 等原邮箱中的邮件');
   expect(cancelled).toContain('不会更改原邮箱标签');
   expect(mutations).toEqual([]);
   await expect(page.locator('#ih-mail-reader')).toContainText('receipt.pdf');
+  await page.locator('[data-more="reader"]').click();
   expect(await decideConfirmation(page, remove, true)).toBe(cancelled);
   await expect.poll(() => mutations).toEqual([{ path: '/api/mails/mail-fixture', method: 'DELETE' }]);
   await expect(page.locator('#ih-mail-list')).not.toContainText('本地删除说明');
@@ -62,12 +64,14 @@ test('mailbox deletion explains that the connection is local and archived mail r
   const mutations = await mockArchive(page);
   await page.locator('.ih-side [data-page=accounts]').click();
   const remove = page.locator('#ih-accounts-list').getByRole('button', { name: '删除', exact: true });
+  await page.locator('[data-more="account-row"]').click();
   const cancelled = await decideConfirmation(page, remove, false);
   expect(cancelled).toContain('alice@gmail.com 的 InboxHarbor 连接');
   expect(cancelled).toContain('已归档邮件仍保留');
   expect(cancelled).toContain('不会删除 Gmail / Microsoft 等原邮箱账户、邮件');
   expect(cancelled).toContain('不会更改原邮箱标签');
   expect(mutations).toEqual([]);
+  await page.locator('[data-more="account-row"]').click();
   expect(await decideConfirmation(page, remove, true)).toBe(cancelled);
   await expect.poll(() => mutations).toEqual([{ path: '/api/accounts/google-fixture', method: 'DELETE' }]);
   await expect(page.locator('#ih-accounts-list')).not.toContainText('alice@gmail.com');
@@ -78,6 +82,7 @@ test('mailbox deletion explains that the connection is local and archived mail r
 test('app-account deletion names InboxHarbor and explains that source mailboxes are untouched', async ({ page }) => {
   const mutations = await mockArchive(page);
   await page.locator('.ih-side [data-page=profile]').click();
+  await page.locator('.ih-danger-zone summary').click();
   const remove = page.getByRole('button', { name: '永久删除我的账户' });
   for (const accept of [false, true]) {
     await remove.click();

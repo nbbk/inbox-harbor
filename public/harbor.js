@@ -1600,7 +1600,7 @@
         button.title=uiText(button.dataset.label,names[button.dataset.page]);
         button.setAttribute("aria-label",button.title);
       }
-      const mobileEn={overview:"Overview",workbench:"Mail",codes:"Codes",accounts:"Accounts",profile:"Me"};
+      const mobileEn={overview:"Overview",workbench:"Workbench",codes:"Codes",accounts:"Accounts",profile:"Me"};
       for(const button of mobileButtons){
         button.setAttribute("aria-label",uiText(button.dataset.short,mobileEn[button.dataset.page]||short[button.dataset.page]));
         const label=button.querySelector(".ih-nav-label");
@@ -1638,6 +1638,98 @@
     group.setAttribute("aria-hidden","true");
     return group;
   }
+
+  // Interaction tidying (v1.2.1): secondary actions live behind a "More"
+  // menu, long explanations behind a "!" dialog, and low-frequency
+  // sections in collapsible folds. Frequent actions stay visible.
+  function moreMenu(items,zh="更多",en="More",key=""){
+    const wrap=element("span","ih-more-wrap");
+    const toggle=element("button","ih-button ih-button-quiet ih-more-toggle");
+    toggle.type="button";
+    if(key)toggle.dataset.more=key;
+    toggle.setAttribute("aria-haspopup","true");
+    toggle.setAttribute("aria-expanded","false");
+    mailLabel(toggle,zh+" ▾",en+" ▾");
+    const menu=element("div","ih-more-menu");
+    menu.hidden=true;
+    for(const item of items){if(item)menu.append(item);}
+    const close=()=>{menu.hidden=true;toggle.setAttribute("aria-expanded","false");document.removeEventListener("click",outside,true);};
+    const outside=e=>{if(!wrap.contains(e.target))close();};
+    toggle.onclick=e=>{
+      e.stopPropagation();
+      const open=menu.hidden;
+      for(const other of document.querySelectorAll(".ih-more-menu:not([hidden])"))other.hidden=true;
+      menu.hidden=!open;
+      toggle.setAttribute("aria-expanded",String(open));
+      if(open)document.addEventListener("click",outside,true);else document.removeEventListener("click",outside,true);
+    };
+    menu.addEventListener("click",e=>{
+      if(e.target.closest("button")&&!e.target.closest(".ih-more-keep"))close();
+    });
+    wrap.append(toggle,menu);
+    return wrap;
+  }
+  function helpButton(titleZh,titleEn,bodyZh,bodyEn){
+    const button=element("button","ih-help-button","!");
+    button.type="button";
+    mailLabel(button,titleZh+"说明",titleEn+" details","aria-label");
+    mailLabel(button,titleZh+"说明",titleEn+" details","title");
+    button.onclick=e=>{
+      e.stopPropagation();
+      const dialog=element("dialog","ih-dialog ih-help-dialog");
+      dialog.setAttribute("aria-label",uiText(titleZh,titleEn));
+      const box=element("section","ih-dialog-card");
+      const head=element("div","ih-dialog-head");
+      const close=element("button","ih-dialog-close","×");
+      close.type="button";
+      close.setAttribute("aria-label",uiText("关闭说明","Close details"));
+      close.onclick=()=>dialog.close();
+      head.append(element("h2","",uiText(titleZh,titleEn)),close);
+      box.append(head,element("p","ih-muted",uiText(bodyZh,bodyEn)));
+      dialog.append(box);
+      dialog.onclose=()=>dialog.remove();
+      (root||document.body).append(dialog);
+      dialog.showModal();
+    };
+    return button;
+  }
+  // Turn a card into a collapsible fold: its heading becomes the summary,
+  // everything else moves into the fold body. Header actions (save buttons)
+  // stay visible next to the summary. Returns the section.
+  function foldCard(section,{open=false}={}){
+    if(!section||section.dataset.folded)return section;
+    const heading=section.querySelector(":scope > h2, :scope > h3, :scope > .ih-section-head h2, :scope > .ih-section-head h3");
+    if(!heading)return section;
+    section.dataset.folded="1";
+    const details=element("details","ih-fold");
+    details.open=open;
+    const summary=element("summary","ih-fold-summary");
+    const chevron=element("span","ih-fold-chevron","▾");
+    chevron.setAttribute("aria-hidden","true");
+    const body=element("div","ih-fold-body");
+    const actions=[];
+    const headBlock=heading.closest(".ih-section-head");
+    if(headBlock&&headBlock.parentElement===section){
+      // Description text beside the heading goes into the body; buttons
+      // in the header stay visible as actions.
+      const intro=[];
+      for(const node of [...headBlock.querySelectorAll(":scope > *, :scope > div > *")]){
+        if(node===heading||node.contains(heading))continue;
+        if(node.tagName==="BUTTON"||node.querySelector?.(":scope > button"))actions.push(node);
+        else intro.push(node);
+      }
+      summary.append(heading,chevron);
+      for(const node of intro)body.append(node);
+      for(const node of [...section.childNodes])if(node!==headBlock)body.append(node);
+    }else{
+      summary.append(heading,chevron);
+      for(const node of [...section.childNodes])if(node!==heading)body.append(node);
+    }
+    details.append(summary,body);
+    section.replaceChildren(details,...actions);
+    if(actions.length)section.classList.add("ih-fold-with-actions");
+    return section;
+  }
   function mountNotice() {
     const banner = element("aside","ih-card");
     banner.setAttribute("aria-label","站内公告");
@@ -1662,6 +1754,7 @@
       mailLabel(input,"公告内容","Announcement text","aria-label");
       mailLabel(save,"发布公告","Publish announcement");
       mailLabel(reload,"重新加载公告","Reload announcement");
+      foldCard(editor);
     }
     let revision;
     function display(data) {
@@ -1780,7 +1873,7 @@
     const mobile = element("nav", "ih-mobile");
     mobile.append(
       navButton("概览","overview","概览"),
-      navButton("工作台","workbench","邮件"),
+      navButton("工作台","workbench","工作台"),
       navButton("验证码中心","codes","验证码"),
       navButton("邮箱账户","accounts","账户"),
       navButton("个人中心","profile","我的"),
@@ -1851,7 +1944,9 @@
     const search=page.querySelector("[type=search]"),expired=page.querySelector("[type=checkbox]"),refresh=page.querySelector("button");
     const intro=page.querySelector(".ih-section-copy");
     mailLabel(page.querySelector("h1"),"验证码中心","Verification codes");
-    mailLabel(intro,intro.textContent,"Up to 100 results from the last 500 archived messages. Sender domains are estimates of origin. Check the original message.");
+    const introZh=intro.textContent;
+    mailLabel(intro,"最近归档邮件中的验证码与验证链接。","Verification codes and links from recent archived mail.");
+    intro.after(helpButton("验证码中心","Verification codes",introZh,"Up to 100 results from the last 500 archived messages. Sender domains are estimates of origin. Check the original message."));
     mailLabel(refresh,"刷新记录","Refresh");
     mailLabel(select,"按邮箱筛选验证码","Filter codes by mailbox","aria-label");
     mailLabel(select.options[0],"全部邮箱","All mailboxes");
@@ -2039,7 +2134,7 @@
     const allowed = new Set([...root.querySelectorAll("[data-page]")].map(button => button.dataset.page));
     if (!allowed.has(page)) page = "overview";
     currentPage=page;paintTopTitle();
-    if(page==="admin")root.querySelector("#ih-audit")?.dispatchEvent(new Event("audit-open"));
+    if(page==="admin"&&root.querySelector("#ih-audit")?.closest("details.ih-fold")?.open)root.querySelector("#ih-audit").dispatchEvent(new Event("audit-open"));
     if(page==="profile")refreshShares();
     if(page==="profile")root.querySelector("#ih-session-devices").dispatchEvent(new Event("refresh-devices"));
     if(page!=="profile")root.querySelector("#ih-totp")?.dispatchEvent(new Event("clear-setup"));
@@ -2256,13 +2351,17 @@
     status.setAttribute("role","status");
     const warning = element("small","ih-muted");
     const refresh = element("button","ih-button ih-button-quiet","刷新统计");
-    controls.append(refresh,reminderButton(),element("span","ih-muted","显示模块"));
+    const moduleFold=element("details","ih-mail-filters");
+    const moduleSummary=element("summary","","显示模块");
+    const moduleRow=element("div","ih-board-row");
+    moduleFold.append(moduleSummary,moduleRow);
+    controls.append(refresh,reminderButton(),moduleFold);
     panel.append(element("h1","","我的工作台"),element("p","ih-muted","仅统计当前用户在本站保存的数据，不受邮件中心筛选影响。"),controls,warning,status,cards,actions);
     const titles={"邮件统计":"Mail statistics","账户与同步":"Accounts and sync","快捷操作":"Quick actions",
       "本地邮件":"Archived messages","含验证码的邮件（含历史）":"Messages with codes (all time)","失败的通知记录":"Failed notifications",
       "活跃账户 / 全部":"Active / total accounts","失效账户":"Invalid accounts","同步失败账户":"Accounts with sync errors","最近成功同步":"Last successful sync"};
     mailLabel(refresh,"刷新统计","Refresh statistics");
-    mailLabel(controls.lastChild,"显示模块","Show modules");
+    mailLabel(moduleSummary,"显示模块","Show modules");
     mailLabel(panel.firstChild,"我的工作台","My dashboard");
     mailLabel(panel.children[1],panel.children[1].textContent,"Your data on this site, independent of mail center filters.");
     const modules = {};
@@ -2283,7 +2382,7 @@
       };
       label.append(toggle,title);
       mailLabel(label,title,titles[title],"last");
-      controls.append(label);
+      moduleRow.append(label);
     }
     for (const [target,title] of [["overview","返回邮件中心"],["codes","查看验证码"],["accounts","管理邮箱"],["notifications","检查通知"]]) {
       const button = element("button",target === "overview" ? "ih-button" : "ih-button ih-button-quiet",title);
@@ -2470,6 +2569,7 @@
     mailLabel(interval.parentElement,"自动刷新 ","Auto-refresh ","first");
     mailLabel(interval,"自动刷新间隔","Refresh interval","aria-label");
     mailLabel(q("#ih-mail-categories"),"邮件分类","Mail categories","aria-label");
+    mailLabel(q("#ih-mail-filters summary"),"更多筛选","More filters");
     for(const [id,en] of Object.entries({trash:"Trash",outbox:"Scheduled",drafts:"Drafts","classification":"Category rules","junk-rules":"Junk rules","mail-reset":"Reset filters","trash-selected":"Move to trash"}))text("#ih-"+id,en);
     for(const [id,en] of Object.entries({search:"Search",sender:"Sender",account:"Mailbox","date-from":"From date","date-to":"To date",unread:"Read status",starred:"Starred"})){
       const span=q("#ih-mail-"+id).parentElement.querySelector("span");
@@ -2501,15 +2601,17 @@
       <div role="status" id="ih-refresh-notice" class="ih-muted"></div><div class="ih-mail-categories" id="ih-mail-categories" aria-label="邮件分类"></div>
       <div class="ih-mail-tools">
         <label class="ih-mail-search"><span>搜索</span><input id="ih-mail-search" placeholder="搜索主题、发件人或正文"></label>
-        <label><span>发件人</span><input id="ih-mail-sender" type="search" autocomplete="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true" placeholder="按来信地址筛选"></label>
         <label><span>邮箱账户</span><select id="ih-mail-account"><option value="全部">全部账户</option></select></label>
+      </div>
+      <details class="ih-mail-filters" id="ih-mail-filters"><summary>更多筛选</summary><div class="ih-mail-tools">
+        <label><span>发件人</span><input id="ih-mail-sender" type="search" autocomplete="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true" placeholder="按来信地址筛选"></label>
         <label><span>起始日期</span><input id="ih-mail-date-from" type="date"></label>
         <label><span>结束日期</span><input id="ih-mail-date-to" type="date"></label>
         <label><span>未读</span><select id="ih-mail-unread"><option value="">全部</option><option value="true">仅未读</option><option value="false">仅已读</option></select></label>
         <label><span>收藏</span><select id="ih-mail-starred"><option value="">全部</option><option value="true">仅收藏</option><option value="false">未收藏</option></select></label>
         <button id="ih-mail-reset" class="ih-button ih-button-quiet" type="button">重置筛选</button>
-      </div>
-      <div id="ih-state-undo" aria-live="polite"></div><div id="ih-trash-undo" aria-live="polite"></div><div class="ih-batch-toolbar" id="ih-mail-batch" aria-live="polite"><label><input id="ih-mail-select-page" type="checkbox"> 选择当前页</label><span id="ih-mail-selected-count">已选择 0 封</span><button type="button" id="ih-mail-clear-selection" disabled>清空选择</button><button data-batch-state="isRead:true" type="button" disabled>标记已读</button><button data-batch-state="isRead:false" type="button" disabled>标记未读</button><button data-batch-state="isStarred:true" type="button" disabled>收藏</button><button data-batch-state="isStarred:false" type="button" disabled>取消收藏</button><button data-batch-state="isPinned:true" type="button" disabled>批量置顶</button><button data-batch-state="isPinned:false" type="button" disabled>批量取消置顶</button><button type="button" id="ih-trash-selected" disabled>移入回收站</button><small>站内状态只影响本站，不会同步到邮箱服务商。</small></div>
+      </div></details>
+      <div id="ih-state-undo" aria-live="polite"></div><div id="ih-trash-undo" aria-live="polite"></div><div class="ih-batch-row"><label><input id="ih-mail-select-page" type="checkbox"> 选择当前页</label><span id="ih-mail-selected-count">已选择 0 封</span></div><div class="ih-batch-toolbar" id="ih-mail-batch" aria-live="polite" hidden><button type="button" id="ih-mail-clear-selection" disabled>清空选择</button><button data-batch-state="isRead:true" type="button" disabled>标记已读</button><button data-batch-state="isRead:false" type="button" disabled>标记未读</button><button data-batch-state="isStarred:true" type="button" disabled>收藏</button><button data-batch-state="isStarred:false" type="button" disabled>取消收藏</button><button data-batch-state="isPinned:true" type="button" disabled>批量置顶</button><button data-batch-state="isPinned:false" type="button" disabled>批量取消置顶</button><button type="button" id="ih-trash-selected" disabled>移入回收站</button><small>站内状态只影响本站，不会同步到邮箱服务商。</small></div>
       <div class="ih-mail-workspace"><section class="ih-latest-code" id="ih-latest-code" hidden></section><div class="ih-mail-list" id="ih-mail-list"></div><article class="ih-mail-reader" id="ih-mail-reader"><div class="ih-mail-empty"><b>选择一封邮件</b><span>正文会在这里清晰呈现。</span></div></article></div><div class="ih-mail-pager" id="ih-mail-pager"></div>`;
     const interval=s.querySelector("#ih-auto-refresh");
     interval.value=String(mailState.interval);
@@ -2526,6 +2628,7 @@
       accountSelect.append(new Option(mailState.account,mailState.account));
       accountSelect.value=mailState.account;
     }
+    if(mailState.sender||mailState.dateFrom||mailState.dateTo||mailState.unread||mailState.starred)s.querySelector("#ih-mail-filters").open=true;
     interval.onchange=()=>{mailState.interval=Number(interval.value);writePreferences();if(!failedList&&!listRead)refreshNotice("");scheduleRefresh();};
     s.querySelector("#ih-mail-refresh").onclick = async () => {
       const button = s.querySelector("#ih-mail-refresh");
@@ -2540,7 +2643,8 @@
     junk.id="ih-junk-rules";junk.onclick=()=>openJunkRules();
     const classify=element("button","ih-button ih-button-quiet","分类规则");
     classify.id="ih-classification";classify.onclick=()=>openClassification();
-    s.querySelector("#ih-trash").before(reminderButton(),classify,junk);
+    const headMenu=moreMenu([s.querySelector("#ih-auto-refresh").parentElement,reminderButton(),classify,junk,s.querySelector("#ih-trash"),s.querySelector("#ih-outbox"),s.querySelector("#ih-drafts")],"更多","More","overview-head");
+    s.querySelector("#ih-compose").before(headMenu);
     s.querySelector("#ih-trash").onclick=openTrash;
     s.querySelector("#ih-trash-selected").onclick=()=>moveToTrash([...mailState.selectedIds]);
     s.querySelector("#ih-outbox").onclick=openOutbox;
@@ -2668,6 +2772,8 @@
     const selected = new Set(mailState.selectedIds);
     const pageIds = filtered.map(mail => mail.id);
     const other=otherPageCount([...selected]);
+    const batchBar=document.getElementById("ih-mail-batch");
+    if(batchBar)batchBar.hidden=!selected.size;
     const clear=document.getElementById("ih-mail-clear-selection");
     if(clear)clear.disabled=batchBusy||!selected.size;
     document.querySelectorAll("#ih-mail-list .ih-mail-row-top input[type=checkbox]").forEach(c=>c.disabled=batchBusy);
@@ -3170,7 +3276,10 @@
     mailLabel(label," 快捷键"," Shortcuts","last");
     mailLabel(help,help.textContent,"J Next · K Previous · O Focus mode · / Search");
     bar.append(label,help);
-    reader.append(bar);changeTextSize();
+    bar.classList.add("ih-more-keep");
+    const menu=reader.querySelector('[data-more="reader"]')?.closest(".ih-more-wrap")?.querySelector(".ih-more-menu");
+    if(menu)menu.append(bar);else reader.append(bar);
+    changeTextSize();
   }
   document.addEventListener("keydown",event=>{
     if(!currentUser||!mailState.readerKeys||event.defaultPrevented||event.repeat||event.isComposing||
@@ -3245,7 +3354,7 @@
     mailLabel(star,star.textContent,mail.isStarred?"Unstar":"Star");
     mailLabel(pin,pin.textContent,mail.isPinned?"Unpin":"Pin");
     mailLabel(remove,"删除邮件","Delete message");
-    actions.append(category, star, pin, remove);
+    actions.append(star, moreMenu([category,pin,remove],"更多","More","reader"));
     readerTop.append(tag, actions);
     const meta = element("div", "ih-reader-meta");
     const sender = element("div");
@@ -4050,6 +4159,7 @@
       } catch(error) { mailLabel(summary,error.message,error.message); }
       finally { button.disabled=false; mailLabel(button,"手动取件","Fetch mail"); }
     };
+    s.querySelector("#ih-fetch").before(moreMenu([s.querySelector("#ih-alias-directory"),s.querySelector("#ih-csv"),s.querySelector("#ih-add-imap")],"更多","More","accounts-head"));
     s.querySelector("#ih-alias-directory").onclick=()=>aliasDirectory();
     s.querySelector("#ih-add-imap").onclick = ()=>openImap();
     s.querySelector("#ih-csv").onclick = openCsv;
@@ -4330,8 +4440,21 @@
     s.innerHTML = '<div class="ih-section-head"><div><h2>通知渠道</h2><p class="ih-section-copy">配置推送渠道与共享阅读规则。</p><p id="ih-notification-policy"></p></div></div><div class="ih-layout"><div><section class="ih-share-settings" aria-labelledby="ih-share-title"><div class="ih-share-icon" aria-hidden="true">🔗</div><div class="ih-share-copy"><h3 id="ih-share-title">共享阅读链接</h3><p>默认仅提醒。仅选择带链接的渠道才会自动分享全文。改回仅提醒不会撤销旧链接，请到个人中心撤销。</p></div><label class="ih-share-field" for="ih-share-days"><span>有效期</span><span class="ih-share-input"><input id="ih-share-days" type="number" min="1" max="365" value="30" inputmode="numeric" aria-label="查看链接有效期（天）" aria-describedby="ih-share-hint"><b>天</b></span><small id="ih-share-hint">1–365 天，默认 30 天</small></label></section><div class="ih-channels" id="ih-channel-list"></div><div class="ih-save-row"><button id="ih-save" class="ih-button">保存通知设置</button><span>保存后对新生成的链接生效</span></div></div><aside class="ih-card ih-guide" id="ih-channel-guide"><p>选择一个渠道</p><h3>配置说明</h3><p>每个渠道可单独设置通知内容。仅提醒不附邮件详情，凭据不会回显。</p></aside></div><section class="ih-card ih-notification-rules"><div class="ih-section-head"><div><h3>通知规则与免打扰</h3><p class="ih-section-copy">规则按账户、发件人和关键词同时满足；发件人和关键词按包含文字匹配，不区分大小写。没有启用规则时使用所有启用渠道；多条规则命中同一邮件时，同一渠道只投递一次。</p></div><button id="ih-rules-save" class="ih-button">保存规则</button></div><div id="ih-rules-list"></div><button id="ih-rules-add" type="button" class="ih-button ih-button-quiet">添加规则</button><fieldset class="ih-quiet-hours"><legend>免打扰时段</legend><label><input id="ih-quiet-enabled" type="checkbox"> 启用</label><label>开始 <input id="ih-quiet-start" type="time"></label><label>结束 <input id="ih-quiet-end" type="time"></label><label>时区 <input id="ih-quiet-timezone" placeholder="Asia/Shanghai"></label></fieldset><p class="ih-section-copy">免打扰期间保存待发通知，结束后自动投递；开始与结束相同表示不静音。渠道测试会立即发送，不受规则和免打扰限制。</p><label class="ih-field-label">重复通知抑制（分钟）<input id="ih-dedupe-minutes" type="number" min="0" max="60" value="0"></label><p class="ih-section-copy">0 表示关闭。相同邮箱、发件人、主题和验证码在同一渠道成功投递后，窗口内不再重复通知；不同邮件正文不会合并。</p><p id="ih-rules-status" role="status" class="ih-section-copy"></p><button id="ih-rules-reload" type="button" class="ih-button ih-button-quiet">重新加载已保存规则</button></section><section class="ih-card ih-delivery-history"><div class="ih-section-head"><div><h3>通知历史</h3><p class="ih-section-copy">仅展示当前账户的投递状态，不包含凭据。</p></div><button id="ih-history-refresh" class="ih-button ih-button-quiet">刷新历史</button></div><div id="ih-delivery-history" class="ih-simple-list">正在加载…</div></section>';
     bindNotificationTemplate(s);
     mailLabel(s.querySelector("#ih-share-days"),"查看链接有效期（天）","Link lifetime in days","aria-label");
-    s.querySelector(".ih-layout").before(browserAlertPanel(),webPushPanel());
+    const alertsCard=element("section","ih-card ih-alerts-card");
+    const alertsTitle=element("h2","","本机与后台提醒");
+    mailLabel(alertsTitle,"本机与后台提醒","Local and background alerts");
+    alertsCard.append(alertsTitle,browserAlertPanel(),webPushPanel());
+    s.querySelector(".ih-layout").before(foldCard(alertsCard));
     installRulePreview(s.querySelector(".ih-notification-rules"));
+    foldCard(s.querySelector(".ih-notification-rules"));
+    const shareCopy=s.querySelector(".ih-share-copy p");
+    if(shareCopy){
+      const shareHelp=helpButton("共享阅读链接","Shared reading links",shareCopy.textContent,"Alerts are private by default. Only channels set to include links share full messages. Switching back does not revoke existing links. Revoke them in your profile.");
+      mailLabels.delete(shareCopy);delete shareCopy.dataset.mailLabel;
+      const shareText=element("span");
+      mailLabel(shareText,"默认仅提醒，带链接的渠道才会分享全文。","Private by default. Only channels set to include links share full messages.");
+      shareCopy.replaceChildren(shareText," ",shareHelp);
+    }
     const historyControls = element("div","ih-history-controls");
     const historyState = document.createElement("select"); historyState.id="ih-history-state"; historyState.setAttribute("aria-label","通知状态");
     [["","全部状态"],["pending","等待发送"],["skipped","重复已抑制"],["failed","失败"],["delivered","渠道已接受"],["sending","发送中"]].forEach(([v,l])=>historyState.add(new Option(l,v)));
@@ -4343,6 +4466,8 @@
     s.querySelector("#ih-rules-save").onclick=saveNotificationRules;
     s.querySelector("#ih-rules-add").onclick=()=>{ addNotificationRule(); };
     s.querySelector("#ih-rules-reload").onclick = () => { if (confirmAction(uiText("重新加载会替换尚未保存的规则，是否继续？","Reload and discard unsaved rules?"))) loadNotificationRules(true); };
+    foldCard(s.querySelector(".ih-delivery-history"));
+    s.querySelector(".ih-delivery-history details.ih-fold")?.addEventListener("toggle",e=>{if(e.target.open)loadNotificationHistory(1);});
     s.querySelector("#ih-rules-save").disabled = true;
     s.querySelector("#ih-rules-add").disabled = true;
     return s;
@@ -4493,6 +4618,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
   }
   async function loadNotificationHistory(page = 1) {
     const box=document.getElementById("ih-delivery-history"); if(!box || !currentUser)return;
+    if(!box.closest("details.ih-fold")?.open)return;
     const sequence=++historySequence, epoch=sessionEpoch; historyPage=page;
     const refresh=document.getElementById("ih-history-refresh"); if(refresh)refresh.disabled=true;
     box.replaceChildren(mailLabel(element("span",""),"正在加载…","Loading…"));
@@ -4785,9 +4911,41 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       }catch(error){if(recovery.isConnected)toastError(error);}
       finally{recovery.disabled=false;}
     };
-    s.querySelector(".ih-profile-grid").after(appearancePanel(),installPanel(),totpPanel(),devicePanel());
-    if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');mailLabel(danger,danger.textContent,"Permanently delete my account");danger.id='ih-delete-account';danger.type='button';s.append(danger);danger.onclick=async()=>{const currentPassword=await confirmPassword(uiText("注销账户","Delete account"),uiText("将永久删除 InboxHarbor 账户及本站数据。","Permanently delete your account and data on this site."),uiText("继续注销","Continue deletion"));if(!currentPassword)return;if(!confirmAction(uiText('你的 InboxHarbor 账户、本站邮件归档、通知和共享链接将被永久删除。Gmail / Microsoft 等原邮箱账户、邮件及标签不受影响。',"This permanently deletes your account, local mail archive, notifications and shared links. Your original mail accounts, messages and labels are unaffected.")))return;try{await request('/api/auth/me',{method:'DELETE',body:JSON.stringify({currentPassword})});lock();}catch(error){toastError(error);}};}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.currentTarget)))});toast(uiText('密码已更新，请重新登录',"Password updated. Sign in again."),"success");lock();}catch(error){toastError(error);}};
-    s.querySelector('#ih-logout-all').onclick=async()=>{await request('/api/auth/logout-all',{method:'POST'});lock();}; return s;
+    // Password change moves into a dialog; the form node (and its id)
+    // is preserved inside it. Failure keeps the dialog open with the error.
+    const passwordForm=s.querySelector("#ih-password-form");
+    const passwordCard=element("section","ih-card");
+    const passwordTitle=passwordForm.querySelector("h2");
+    const openPassword=element("button","ih-button","修改密码");
+    openPassword.type="button";
+    mailLabel(openPassword,"修改密码","Change password");
+    const logoutAll=passwordForm.querySelector("#ih-logout-all");
+    const passwordActions=element("div","ih-section-actions");
+    passwordActions.append(openPassword,logoutAll);
+    passwordCard.append(passwordTitle,passwordActions);
+    passwordForm.replaceWith(passwordCard);
+    passwordForm.classList.remove("ih-card");
+    passwordForm.classList.add("ih-dialog-card");
+    const passwordHead=element("div","ih-dialog-head");
+    const passwordDialogTitle=element("h2","","修改密码");
+    mailLabel(passwordDialogTitle,"修改密码","Change password");
+    const passwordClose=element("button","ih-dialog-close","×");
+    passwordClose.type="button";
+    passwordClose.setAttribute("aria-label",uiText("关闭","Close"));
+    passwordHead.append(passwordDialogTitle,passwordClose);
+    const passwordStatus=element("p","ih-muted");
+    passwordStatus.setAttribute("role","status");
+    passwordForm.prepend(passwordHead);
+    passwordForm.append(passwordStatus);
+    const passwordDialog=element("dialog","ih-dialog");
+    passwordDialog.id="ih-password-dialog";
+    passwordDialog.append(passwordForm);
+    s.append(passwordDialog);
+    openPassword.onclick=()=>{passwordStatus.textContent="";passwordDialog.showModal();passwordForm.querySelector("[name=currentPassword]")?.focus();};
+    passwordClose.onclick=()=>passwordDialog.close();
+    s.querySelector(".ih-profile-grid").after(foldCard(appearancePanel()),foldCard(installPanel()),totpPanel(),foldCard(devicePanel()));
+    if(currentUser?.role==='user'){const danger=element('button','ih-button ih-button-danger','永久删除我的账户');mailLabel(danger,danger.textContent,"Permanently delete my account");danger.id='ih-delete-account';danger.type='button';const dangerCard=element('section','ih-card ih-danger-zone');const dangerTitle=element('h2','','危险操作');mailLabel(dangerTitle,'危险操作','Danger zone');dangerCard.append(dangerTitle,danger);s.append(foldCard(dangerCard));danger.onclick=async()=>{const currentPassword=await confirmPassword(uiText("注销账户","Delete account"),uiText("将永久删除 InboxHarbor 账户及本站数据。","Permanently delete your account and data on this site."),uiText("继续注销","Continue deletion"));if(!currentPassword)return;if(!confirmAction(uiText('你的 InboxHarbor 账户、本站邮件归档、通知和共享链接将被永久删除。Gmail / Microsoft 等原邮箱账户、邮件及标签不受影响。',"This permanently deletes your account, local mail archive, notifications and shared links. Your original mail accounts, messages and labels are unaffected.")))return;try{await request('/api/auth/me',{method:'DELETE',body:JSON.stringify({currentPassword})});lock();}catch(error){toastError(error);}};}s.querySelector('#ih-password-form').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget;try{await request('/api/auth/change-password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(form)))});passwordDialog.close();toast(uiText('密码已更新，请重新登录',"Password updated. Sign in again."),"success");lock();}catch(error){passwordStatus.textContent=error.message;toastError(error);}};
+    s.querySelector('#ih-logout-all').onclick=async()=>{if(!confirmAction(uiText('退出全部设备后，所有登录会话都会失效，需要重新登录。继续？',"Sign out all devices? Every session will end and you will need to sign in again.")))return;await request('/api/auth/logout-all',{method:'POST'});lock();}; return s;
   }
     const adminWords={
     "管理后台":"Administration","仅展示必要的成员、邀请与实例审计信息。":"Review members, invitations and site audit events.",
@@ -4998,7 +5156,34 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       mailLabel(label,label.firstChild.nodeValue,en,"first");
     }
     memberRoles(invite.elements.role);
-    auditPanel(s.querySelector("#ih-audit"));if(currentUser?.role==='owner')s.append(featurePanel(),quotaGroups(),versionPanel(),diagnosticsPanel(),backupPanel(),davPanel(),syncPanel(),retentionPanel(),pushSettings(),imapSettings(),brandingSettings(),legalSettings(),helpSettings(),Object.assign(element("section","ih-card"),{id:"ih-notice-editor"}));return s;}
+    auditPanel(s.querySelector("#ih-audit"));
+    foldCard(s.querySelector("#ih-audit").closest("section"));
+    s.querySelector("#ih-audit").closest("details.ih-fold")?.addEventListener("toggle",e=>{if(e.target.open)s.querySelector("#ih-audit").dispatchEvent(new Event("audit-open"));});
+    // Invitation creation moves into a dialog; result and list stay visible.
+    const inviteCard=invite.closest("section");
+    const openInvite=element("button","ih-button","创建邀请");
+    openInvite.type="button";
+    mailLabel(openInvite,"创建邀请","Create invitation");
+    invite.replaceWith(openInvite);
+    invite.classList.add("ih-dialog-card");
+    const inviteHead=element("div","ih-dialog-head");
+    const inviteTitle=element("h2","","创建邀请");
+    mailLabel(inviteTitle,"创建邀请","Create invitation");
+    const inviteClose=element("button","ih-dialog-close","×");
+    inviteClose.type="button";
+    inviteClose.setAttribute("aria-label",uiText("关闭","Close"));
+    inviteHead.append(inviteTitle,inviteClose);
+    const inviteStatus=element("p","ih-muted");
+    inviteStatus.setAttribute("role","status");
+    invite.prepend(inviteHead);
+    invite.append(inviteStatus);
+    const inviteDialog=element("dialog","ih-dialog");
+    inviteDialog.id="ih-invite-dialog";
+    inviteDialog.append(invite);
+    s.append(inviteDialog);
+    openInvite.onclick=()=>{inviteStatus.textContent="";inviteDialog.showModal();};
+    inviteClose.onclick=()=>inviteDialog.close();
+    if(currentUser?.role==='owner')s.append(...[featurePanel(),quotaGroups(),versionPanel(),diagnosticsPanel(),backupPanel(),davPanel(),syncPanel(),retentionPanel(),pushSettings(),imapSettings(),brandingSettings(),legalSettings(),helpSettings()].map(panel=>foldCard(panel)),Object.assign(element("section","ih-card"),{id:"ih-notice-editor"}));return s;}
   function brandingSettings() {
     const section = element("section", "ih-card ih-branding-settings");
     section.append(element("h2", "", "站点品牌"), element("p", "ih-section-copy", "站点名称会显示在登录页、侧边栏和浏览器标题中。名称支持 1–60 个 Unicode 字符；留空恢复默认名称。"));
@@ -5154,7 +5339,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       if(user.role!=='owner'){const toggle=element('button','ih-button ih-button-quiet',user.enabled?'停用':'启用');adminLabel(toggle);toggle.onclick=async()=>{await request(`/api/auth/users/${user.id}`,{method:'PATCH',body:JSON.stringify({enabled:!user.enabled})});loadUserAreas();};row.append(toggle);if(currentUser.role==='owner'){const role=element('select');role.append(new Option('成员','user'),new Option('管理员','admin'));memberRoles(role);mailLabel(role,user.email+" 的角色","Role for "+user.email,"aria-label");role.value=user.role;role.onchange=async()=>{await request(`/api/auth/users/${user.id}`,{method:'PATCH',body:JSON.stringify({role:role.value})});loadUserAreas();};const erase=element('button','ih-button ih-button-danger','删除');adminLabel(erase);erase.onclick=async()=>{const currentPassword=await confirmPassword(uiText("删除成员","Delete member"),uiText(`将永久删除 ${user.email} 及其站内数据。请输入 Owner 密码。`,"Permanently delete "+user.email+" and their site data. Enter the owner password."),uiText("继续删除","Continue deletion"));if(!currentPassword||!confirmAction(uiText(`永久删除 ${user.email} 及其全部数据？`,"Permanently delete "+user.email+" and all their data?")))return;try{await request(`/api/auth/users/${user.id}`,{method:'DELETE',body:JSON.stringify({currentPassword})});loadUserAreas();}catch(error){toastError(error);}};row.append(role,erase);}}userBox.append(row);});
     const inviteBox=document.getElementById('ih-invites');inviteBox.replaceChildren();invites.invitations.forEach(invite=>{const row=element('div','ih-simple-row');row.append(element('span','',`${invite.email||'通用邀请'} · ${invite.role} · ${invite.accepted_at?'已接受':invite.revoked_at?'已撤销':'有效'}`));mailLabel(row.firstChild,row.firstChild.textContent,(invite.email||"Open invitation")+" · "+invite.role+" · "+(invite.accepted_at?"Accepted":invite.revoked_at?"Revoked":"Active"));
       if(!invite.accepted_at&&!invite.revoked_at){const cancel=element('button','ih-button ih-button-quiet','撤销');adminLabel(cancel);cancel.onclick=async()=>{await request(`/api/auth/invitations/${invite.id}`,{method:'DELETE'});loadUserAreas();};row.append(cancel);}inviteBox.append(row);});
-    const form=document.getElementById('ih-invite-form');form.onsubmit=async e=>{e.preventDefault();try{const values=Object.fromEntries(new FormData(form));const out=await request('/api/auth/invitations',{method:'POST',body:JSON.stringify(values)});const url=`${location.origin}${location.pathname}?invite=${encodeURIComponent(out.token)}`;const result=document.getElementById('ih-invite-result');result.textContent=url;await navigator.clipboard?.writeText(url);loadUserAreas();}catch(error){toastError(error);}};
+    const form=document.getElementById('ih-invite-form');form.onsubmit=async e=>{e.preventDefault();try{const values=Object.fromEntries(new FormData(form));const out=await request('/api/auth/invitations',{method:'POST',body:JSON.stringify(values)});const url=`${location.origin}${location.pathname}?invite=${encodeURIComponent(out.token)}`;const result=document.getElementById('ih-invite-result');result.textContent=url;document.getElementById('ih-invite-dialog')?.close();try{await navigator.clipboard?.writeText(url);}catch{}loadUserAreas();}catch(error){const status=form.querySelector('[role=status]');if(status)status.textContent=error.message;toastError(error);}};
     document.getElementById("ih-audit")?.dispatchEvent(new CustomEvent("audit-users",{detail:users.users}));
     const publicBlock=document.getElementById('ih-public-registration');
     if(currentUser.role!=='owner')publicBlock?.remove();
@@ -5303,6 +5488,29 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       const sync=()=>{node.hidden=node.lang!==document.documentElement.lang;};
       mailLabels.set(node,new Map([["language",sync]]));node.dataset.mailLabel="";sync();
     }
+    // Callback note moves behind a "!" dialog; provider steps fold away.
+    const callbackNote=notes[0];
+    const callbackHelp=helpButton("回调地址","Callback URL",callbackNote.textContent,"Paste this URL into Authorized redirect URIs in Google Cloud. Opening it directly shows a callback notice instead of sign-in.");
+    mailLabels.delete(callbackNote);delete callbackNote.dataset.mailLabel;
+    const callbackText=element("span");
+    mailLabel(callbackText,"将回调地址填入 Google 控制台的 Authorized redirect URIs。","Paste the callback URL into Authorized redirect URIs in Google Cloud.");
+    callbackNote.replaceChildren(callbackText," ",callbackHelp);
+    for(const block of [...s.querySelectorAll(".ih-setup-block")].slice(1)){
+      const heading=block.querySelector(".ih-setup-heading");
+      const details=element("details","ih-fold");
+      const summary=element("summary","ih-fold-summary");
+      const chevron=element("span","ih-fold-chevron","▾");
+      chevron.setAttribute("aria-hidden","true");
+      const body=element("div","ih-fold-body");
+      const state=element("span","ih-muted ih-connector-state");
+      state.dataset.provider=block.querySelector("#cx-ms")?"microsoft":"google";
+      mailLabel(state,"未配置","Not configured");
+      summary.append(heading,state,chevron);
+      for(const node of [...block.childNodes])if(node!==heading)body.append(node);
+      details.append(summary,body);
+      block.replaceChildren(details);
+    }
+    foldCard(q(".ih-setup-aside"));
     q("#cx-form").inert=true;
     q("#cx-form").onsubmit=e=>e.preventDefault();
     return s;
@@ -5343,7 +5551,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       if(item.hint)row.append(element("p","",item.hint));
       const guide=element("button","ih-button ih-button-quiet","查看对应配置教程");guide.type="button";
       mailLabel(guide,guide.textContent,"Open setup guide");
-      guide.onclick=()=>{const target=document.getElementById(provider+"-long-term-guide");if(target){target.open=true;target.scrollIntoView({behavior:"smooth",block:"start"});}};
+      guide.onclick=()=>{const target=document.getElementById(provider+"-long-term-guide");if(target){for(let node=target;node;node=node.parentElement)if(node.tagName==="DETAILS")node.open=true;target.scrollIntoView({behavior:"smooth",block:"start"});}};
       row.append(guide);box.append(row);
     }
     box.append(element("p","ih-section-copy",(result.limitations||["这里只检查本站已保存的配置，不验证服务商授权或应用发布状态。"]).join(" ")));
@@ -5412,6 +5620,10 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
 
       );
       clear.disabled=secret.disabled;
+      for(const state of document.querySelectorAll(".ih-connector-state")){
+        const ready=state.dataset.provider==="microsoft"?c.microsoft.configured:c.google.clientIdConfigured&&c.google.clientSecretConfigured;
+        mailLabel(state,ready?"已配置":"未配置",ready?"Configured":"Not configured");
+      }
       const details=document.querySelectorAll("#cx-summary small");
       mailLabel(details[0],details[0].textContent,c.microsoft.configured?"Ready to authorize Microsoft accounts":"Client ID required");
       mailLabel(details[1],details[1].textContent,c.google.clientIdConfigured&&c.google.clientSecretConfigured?"Ready to authorize Google accounts":"Client ID and Client Secret required");
@@ -5561,6 +5773,9 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       if(box.isConnected&&seq===helpSequence)mailLabel(box,"站点补充说明暂不可用，可重新进入本页重试。","Site instructions are unavailable. Reopen this page to retry.");
     }
   }
+  function foldGuideCards(page){
+    page.querySelectorAll(".ih-guide-grid > .ih-card").forEach((card,index)=>foldCard(card,{open:index===0}));
+  }
   function guide() {
     const s = element("section", "ih-page");
     s.id = "ih-guide";
@@ -5568,12 +5783,14 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
     if(currentUser?.role!=="owner"){
       s.innerHTML = en
         ? '<div class="ih-section-head"><div><h1>Mail help</h1><p class="ih-section-copy">Manage your own mailboxes and notifications. Site connectors are handled by the owner.</p></div></div><div class="ih-guide-grid"><section class="ih-card"><h2>Add and authorize a mailbox</h2><ol><li>Open "Mail accounts" to see Google and Microsoft connection status.</li><li>Choose "Add mailbox", enter the address, and pick its provider.</li><li>Choose "Authorize" for that mailbox and sign in with the matching provider account.</li><li>Microsoft shows a device code; enter it on the official verification page.</li></ol><p>If a provider is not configured yet, contact the site owner. Never send your mail password, codes, or tokens to an administrator.</p></section><section class="ih-card"><h2>Read and organize mail</h2><p>Filter by mailbox, sender, date, unread, or starred on the overview. Select messages or the current page to batch-mark read, unread, or starred; these marks apply only on this site.</p><p>Verification codes can be copied in one tap; validity is up to the sender.</p></section><section class="ih-card"><h2>Your notifications</h2><p>Save a personal channel under "Notification channels", then set mailbox, sender, and keyword rules. Quiet hours pause delivery in your time zone and resume automatically. Channel tests send immediately.</p><p>Check notification history for failure reasons and retry schedules.</p></section><section class="ih-card"><h2>Weak networks and offline changes</h2><p>If the connection drops while marking mail read/starred, changing a category, or deleting local copies, the change is queued on this device and retried automatically when you reconnect. Sending mail is never queued: if sending is unconfirmed, check Sent mail before retrying.</p></section><section class="ih-card"><h2>Authorization problems and account safety</h2><p>Retry sync after network errors; re-authorize when access expires. If a site connector is missing or misconfigured, contact the site owner.</p><p>Keep recovery codes in your profile, manage share links there, and revoke access when you stop using a mailbox. Enabling sending requires authorizing again.</p></section></div>'
-        : '<div class="ih-section-head"><div><h1>邮箱使用帮助</h1><p class="ih-section-copy">管理自己的邮箱和通知，无需配置全站连接器。</p></div></div><div class="ih-guide-grid"><section class="ih-card"><h2>添加与授权邮箱</h2><ol><li>到“邮箱账户”查看 Google、Microsoft 连接状态。</li><li>点击“添加邮箱”，填写地址并选择对应平台。</li><li>点击该邮箱的“授权”，登录与此邮箱地址一致的服务商账号，并完成同意。</li><li>Microsoft 会显示设备代码，请在官方验证页面输入。</li></ol><p>若平台尚未配置，请联系站点 Owner。不要向管理员发送邮箱密码、验证码或令牌。</p></section><section class="ih-card"><h2>阅读与整理邮件</h2><p>桌面端左侧导航按邮件、管理、系统分组；手机端用底部五项导航切换概览、邮件、验证码、账户和我的，顶部「⋯」可打开全部页面。概览顶部四张数据卡汇总未读、今日验证码、邮箱账户与通知渠道，下方按邮箱、发件人、日期、未读或收藏筛选邮件。勾选邮件或选择当前页后，可以批量标记已读、未读和收藏；这些标记仅作用于本站。</p><p>验证码可一键复制，是否有效以发件方为准。</p></section><section class="ih-card"><h2>设置自己的通知</h2><p>在“通知渠道”保存个人渠道，再配置邮箱、发件人、关键词规则。免打扰按所选时区暂缓通知，结束后自动投递。渠道测试会立即发送。</p><p>到通知历史查看失败原因和重试安排。</p></section><section class="ih-card"><h2>弱网与离线暂存</h2><p>断网时标记已读、收藏、改分类或删除本站副本，操作会暂存在本机，联网后自动重试。发信永不排队：发信结果未确认时，请先检查已发送邮件再重试。</p></section><section class="ih-card"><h2>授权异常与账户安全</h2><p>网络异常可重试同步；授权失效可重新授权。全站连接器未配置或配置有误时，请联系站点 Owner。</p><p>在个人中心保存恢复码、管理共享链接；不再使用邮箱时可撤销授权。开启发信权限后需要重新授权。</p></section></div>';
+        : '<div class="ih-section-head"><div><h1>邮箱使用帮助</h1><p class="ih-section-copy">管理自己的邮箱和通知，无需配置全站连接器。</p></div></div><div class="ih-guide-grid"><section class="ih-card"><h2>添加与授权邮箱</h2><ol><li>到“邮箱账户”查看 Google、Microsoft 连接状态。</li><li>点击“添加邮箱”，填写地址并选择对应平台。</li><li>点击该邮箱的“授权”，登录与此邮箱地址一致的服务商账号，并完成同意。</li><li>Microsoft 会显示设备代码，请在官方验证页面输入。</li></ol><p>若平台尚未配置，请联系站点 Owner。不要向管理员发送邮箱密码、验证码或令牌。</p></section><section class="ih-card"><h2>阅读与整理邮件</h2><p>桌面端左侧导航按邮件、管理、系统分组；手机端用底部五项导航切换概览、工作台、验证码、账户和我的，顶部「⋯」可打开全部页面。概览顶部四张数据卡汇总未读、今日验证码、邮箱账户与通知渠道，下方按邮箱、发件人、日期、未读或收藏筛选邮件。勾选邮件或选择当前页后，可以批量标记已读、未读和收藏；这些标记仅作用于本站。</p><p>验证码可一键复制，是否有效以发件方为准。</p></section><section class="ih-card"><h2>设置自己的通知</h2><p>在“通知渠道”保存个人渠道，再配置邮箱、发件人、关键词规则。免打扰按所选时区暂缓通知，结束后自动投递。渠道测试会立即发送。</p><p>到通知历史查看失败原因和重试安排。</p></section><section class="ih-card"><h2>弱网与离线暂存</h2><p>断网时标记已读、收藏、改分类或删除本站副本，操作会暂存在本机，联网后自动重试。发信永不排队：发信结果未确认时，请先检查已发送邮件再重试。</p></section><section class="ih-card"><h2>授权异常与账户安全</h2><p>网络异常可重试同步；授权失效可重新授权。全站连接器未配置或配置有误时，请联系站点 Owner。</p><p>在个人中心保存恢复码、管理共享链接；不再使用邮箱时可撤销授权。开启发信权限后需要重新授权。</p></section></div>';
+      foldGuideCards(s);
       return s;
     }
     s.innerHTML = en
       ? '<div class="ih-section-head"><div><h1>Use and updates</h1><p class="ih-section-copy">The project directory depends on your deployment; the guide example is /opt/inbox-harbor. With controlled upgrades enabled, install signed releases from the admin console and do not mix in plain source updates.</p></div></div><div class="ih-guide-grid"><section class="ih-card"><h2>Controlled upgrades (recommended)</h2><p>After enabling the separate upgrade service, check for updates under "Admin → System version" and install the signed release; upgrades replace only the app image. If it is not enabled, follow the controlled-upgrade section of the operations manual to set up the service and release public key first.</p><pre class="ih-command">systemctl status inboxharbor-updater</pre><p class="ih-muted">Once controlled upgrades are on, do not update the same instance from source, or signature checks and rollback are bypassed.</p></section><section class="ih-card"><h2>First Docker start</h2><pre class="ih-command">cd /opt/inbox-harbor\ndocker compose build --pull\ndocker compose up -d\ndocker compose ps\ndocker compose exec -T inboxharbor npm run credentials</pre><p class="ih-muted">Node.js is not needed on the host; the app generates its admin token automatically.</p></section><section class="ih-card"><h2>IMAP IDLE watching</h2><p>IMAP IDLE watching is on by default for healthy IMAP accounts (inbox and junk folder) and can be turned off under "Admin → Automatic fetching". Polling remains the fallback when IDLE is unavailable.</p></section><section class="ih-card"><h2>Before upgrading</h2><p>Create a manual backup in the admin console and download-verify it, confirm the master key can be retrieved separately, and note the current version. Plain source updates are only for deployments without the upgrade service; see the operations manual and do not mix the two.</p></section><section class="ih-card"><h2>Running without Docker</h2><pre class="ih-command">cd /opt/inbox-harbor\nnode --version\nnpm ci --omit=dev\nnpm start</pre><p class="ih-muted">Node v24 or newer is required; closing the terminal stops the app. Docker is recommended for production.</p></section></div>'
       : '<div class="ih-section-head"><div><h1>使用与更新</h1><p class="ih-section-copy">桌面端左侧导航按邮件、管理、系统分组，顶部胶囊栏含全局搜索、隐私模式与写邮件；手机端底部五项导航切换常用页面，顶部「⋯」打开全部页面。项目目录以实际部署为准，部署指南示例为 /opt/inbox-harbor。已启用受控升级时，优先在后台安装签名版本，不要混用普通源码更新。</p></div></div><div class="ih-guide-grid"><section class="ih-card"><h2>受控升级（推荐）</h2><p>启用独立升级服务后，在“管理后台 → 系统版本”检查更新并安装签名版本；升级只替换应用镜像。未启用时，先按运维手册的“受控升级”一节配置独立服务与发布公钥。</p><pre class="ih-command">systemctl status inboxharbor-updater</pre><p class="ih-muted">受控升级启用后，不要再用普通源码更新方式更新同一实例，以免绕过签名校验与回滚。</p></section><section class="ih-card"><h2>首次 Docker 手动启动</h2><pre class="ih-command">cd /opt/inbox-harbor\ndocker compose build --pull\ndocker compose up -d\ndocker compose ps\ndocker compose exec -T inboxharbor npm run credentials</pre><p class="ih-muted">不需要在宿主机安装 Node.js；程序会自动生成管理口令。</p></section><section class="ih-card"><h2>IMAP IDLE 监听</h2><p>IMAP IDLE 监听默认开启（收件箱与垃圾箱），可在“管理后台 → 全站自动收信”关闭。IDLE 不可用时仍按轮询取件。</p></section><section class="ih-card"><h2>更新前核对</h2><p>升级前先在后台创建手动备份并下载校验，确认主密钥可独立取回，再记录当前版本。普通源码更新仅适用于未启用独立升级服务的部署，具体步骤见运维手册，不要与受控升级混用。</p></section><section class="ih-card"><h2>非 Docker 临时运行</h2><pre class="ih-command">cd /opt/inbox-harbor\nnode --version\nnpm ci --omit=dev\nnpm start</pre><p class="ih-muted">Node 必须为 v24 或更高；关闭终端后程序会停止，生产环境建议使用 Docker。</p></section></div>';
+    foldGuideCards(s);
     return s;
   }
   async function firstSync(account) {
@@ -5784,7 +6001,20 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       privacy.append(mode,hint);
       mailLabel(privacy,"通知内容","Notification content","first");
       privacy.onclick=e=>e.stopPropagation();
-      card.append(top, fields,privacy);
+      const channelBody=element("div","ih-channel-body");
+      channelBody.hidden=true;
+      channelBody.append(fields,privacy);
+      const configure=element("button","ih-button ih-button-quiet ih-channel-config","配置");
+      configure.type="button";
+      configure.setAttribute("aria-expanded","false");
+      mailLabel(configure,"配置","Configure");
+      configure.onclick=e=>{
+        e.stopPropagation();
+        channelBody.hidden=!channelBody.hidden;
+        configure.setAttribute("aria-expanded",String(!channelBody.hidden));
+        mailLabel(configure,channelBody.hidden?"配置":"收起配置",channelBody.hidden?"Configure":"Hide settings");
+      };
+      card.append(top,configure,channelBody);
       card.onclick = () => {
         const guide = document.getElementById("ih-channel-guide");
         guide.textContent = "";
@@ -6449,7 +6679,7 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
       const edit=element("button","ih-button ih-button-quiet","整理");
     bindAccountWord(edit);
       edit.type="button";edit.disabled=!!box.batchSize;edit.onclick=()=>{if(!box.batchSize)editAccounts([a]);};
-      details.append(accountCheck(a),edit);
+      details.append(accountCheck(a));
       if(a.pinned)details.append(bindAccountWord(element("span","ih-muted","已置顶")));
       if(a.groupName){
         const chip=element("span","ih-org-chip",a.groupName);
@@ -6566,8 +6796,8 @@ return [...document.querySelectorAll("#ih-rules-list .ih-rule-row")].map(row=>({
         actions.append(connect);
         checked.replaceChildren(bindAccountWord(element("span","ih-muted","请填写专用密码")));
       }else actions.append(fetchButton);
-      if (isSupported) actions.append(auth, revoke);
-      actions.append(del);
+      if (isSupported) actions.append(auth);
+      actions.append(moreMenu(isSupported?[edit,revoke,del]:[edit,del],"更多","More","account-row"));
       row.append(identity, provider, state, permissions, checked, actions);
       table.append(row);
     });
