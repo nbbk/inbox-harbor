@@ -4,6 +4,22 @@ const baseURL = process.env.INBOXHARBOR_TEST_URL || "http://127.0.0.1:5555";
 const token = process.env.INBOXHARBOR_ADMIN_TOKEN || "qa-local-token";
 
 async function unlock(page) {
+  // v1.2.1: business tests reveal collapsed folds/menus/channel bodies;
+  // the collapse defaults themselves are asserted in the dedicated test.
+  await page.addInitScript(() => {
+    const reveal = () => {
+      if (window.__ihRevealOff) return;
+      document.querySelectorAll("details.ih-fold:not([open]),#ih-workbench details.ih-mail-filters:not([open])").forEach(d => { d.open = true; });
+      document.querySelectorAll(".ih-channel-body[hidden]").forEach(b => { b.hidden = false; });
+    };
+    const start = () => {
+      new MutationObserver(reveal).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "open"] });
+      reveal();
+      setInterval(reveal, 500);
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+    else start();
+  });
   await page.goto(baseURL);
   await expect(page).toHaveTitle(/InboxHarbor/);
   const bootstrap = page.getByRole("button", { name: "首次设置 Owner" });
@@ -27,6 +43,7 @@ test("owner creates an invitation and a member has no management entry on mobile
   await unlock(page);
   await page.getByRole("button", { name: "管理后台" }).click();
   await expect(page.locator('#ih-users')).not.toBeEmpty();
+  await page.getByRole("button", { name: "创建邀请", exact: true }).click();
   await page.locator('#ih-invite-form input[name="email"]').fill("invited-ui@example.com");
   await page.locator('#ih-invite-form').getByRole("button", { name: "生成邀请链接" }).click();
   await expect(page.locator('#ih-invite-result')).toContainText("?invite=");
@@ -142,7 +159,9 @@ test("account page exposes read and send permission switches", async ({
     .filter({ hasText: "legacy@example.net" });
   await expect(legacyRow).toContainText("仅可清理");
   await expect(legacyRow.getByRole("button", { name: "授权" })).toHaveCount(0);
+  await legacyRow.locator('[data-more="account-row"]').click();
   await expect(legacyRow.getByRole("button", { name: "删除" })).toBeVisible();
+  await legacyRow.locator('[data-more="account-row"]').click();
   await page.getByLabel("授权状态").selectOption("all");
   await page.getByRole("button", { name: "下一页" }).click();
   await expect(page.getByRole("button", { name: "第 2 页" })).toHaveClass(
@@ -200,7 +219,7 @@ for (const width of [900, 1024, 1280, 1366]) {
     const row = page.locator(".ih-account-row:not(.ih-account-row-head)").first();
     const actions = row.locator(".ih-account-actions");
     await expect(actions).toBeInViewport();
-    for (const button of await actions.getByRole("button").all()) {
+    for (const button of await actions.locator(":scope > button, :scope > .ih-more-wrap > button").all()) {
       await expect(button).toBeInViewport();
       const metrics = await button.evaluate((node) => ({
         scrollWidth: node.scrollWidth,
@@ -377,7 +396,7 @@ test("connector setup guides beginners, saves once, and supports multiple mailbo
   await expect(page.locator("#cx-secret")).toHaveAttribute("type","password");
   await language("简体中文");
   await expect(page.locator("#cx-secret")).toHaveValue("GOCSPX-example-secret");
-  await expect(page.locator("#cx-form details[open]")).toHaveCount(2);
+  await expect(page.locator("#cx-form details.ih-tutorial[open]")).toHaveCount(2);
   expect(calls).toEqual([]);
   expect(savedBody).toBeUndefined();
   await page.getByRole("button", { name: "保存并检测配置" }).click();
@@ -561,6 +580,7 @@ test("mail center filters, reads verification codes, and sends composed mail", a
     path: "test-results/qa/inboxharbor-mail-center-sent-desktop.png",
     fullPage: true,
   });
+  await page.locator('[data-more="reader"]').click();
   await page.getByRole("button", { name: "删除邮件" }).click();
   await expect.poll(() => deleted.length).toBe(1);
   await expect(page.getByRole("button", { name: "已发送 0" })).toBeVisible();

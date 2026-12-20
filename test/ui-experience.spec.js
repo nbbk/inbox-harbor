@@ -3,6 +3,22 @@ const { test, expect } = require("@playwright/test");
 const token = process.env.INBOXHARBOR_ADMIN_TOKEN || "qa-local-token";
 
 async function unlock(page) {
+  // v1.2.1: business tests reveal collapsed folds/menus/channel bodies;
+  // the collapse defaults themselves are asserted in the dedicated test.
+  await page.addInitScript(() => {
+    const reveal = () => {
+      if (window.__ihRevealOff) return;
+      document.querySelectorAll("details.ih-fold:not([open]),#ih-workbench details.ih-mail-filters:not([open])").forEach(d => { d.open = true; });
+      document.querySelectorAll(".ih-channel-body[hidden]").forEach(b => { b.hidden = false; });
+    };
+    const start = () => {
+      new MutationObserver(reveal).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "open"] });
+      reveal();
+      setInterval(reveal, 500);
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+    else start();
+  });
   await page.goto("/");
   const bootstrap = page.getByRole("button", { name: "首次设置 Owner" });
   if (await bootstrap.isVisible().catch(() => false)) {
@@ -68,6 +84,7 @@ async function mockMailExperience(page) {
   }));
   await page.route("**/api/v1/notifications/*/test", route => route.fulfill({ json: { success: true, message: "测试请求已接受。" } }));
   await page.reload();
+  await page.locator("#ih-mail-filters summary").click();
   await expect(page.locator("#ih-mail-sender")).toBeVisible();
 }
 
@@ -327,6 +344,7 @@ test("IMAP verifies before save and syncs only the new account",async({page})=>{
   await page.route("**/api/accounts",r=>r.fulfill({json:{accounts:[{id:"imap-a",username:"demo@gmail.com",provider:"imap",status:"active",readEnabled:true,syncEnabled:true,sendEnabled:true,smtpHost:"smtp.gmail.com"}]}}));
   await page.route("**/api/accounts/fetch-mail",r=>r.fulfill({json:{results:[{accountId:"imap-a",ok:true,archivedCount:1}]}}));
   await page.locator('[data-page="accounts"]').first().click();
+  await page.locator('[data-more="accounts-head"]').click();
   await page.locator("#ih-add-imap").click();
   const dialog=page.locator("dialog[open]");
   await dialog.locator("[name=username]").fill("demo@gmail.com");
@@ -354,6 +372,7 @@ test("organize accounts, filter and pause only the selected page",async({page})=
   },username);
   await page.reload();
   const row=page.locator(".ih-account-row").filter({hasText:names[0]});
+  await row.locator('[data-more="account-row"]').click();
   await row.getByRole("button",{name:"整理",exact:true}).click();
   const dialog=page.locator("dialog[open]");
   await dialog.locator("[name=groupName]").fill("工作组");
@@ -389,10 +408,12 @@ test("organize accounts, filter and pause only the selected page",async({page})=
     await expect(list.locator(".ih-org-bar input[type=checkbox]")).toBeChecked();
     await expect(list).not.toContainText(names[1]);
     if(lang==="English"){
+      await row.locator('[data-more="account-row"]').click();
       await row.getByRole("button",{name:"Organize",exact:true}).click();
       await expect(dialog.getByLabel("Note",{exact:true})).toHaveValue("主账户");
       await dialog.getByRole("button",{name:"Cancel"}).click();
       for(const [id,heading] of [["ih-add","Add account"],["ih-csv","Import mail accounts"],["ih-add-imap","Connect an IMAP account"]]){
+        if(id!=="ih-add")await page.locator('[data-more="accounts-head"]').click();
         await page.locator("#"+id).click();
         await expect(dialog.getByRole("heading")).toHaveText(heading);
         if(id==="ih-add-imap"){
@@ -445,6 +466,7 @@ test("CSV preview skips duplicates and invalid rows without writing before confi
     const {accounts}=await (await fetch('/api/accounts')).json();
     return accounts.filter(a=>a.username===username).map(({provider,remark})=>({provider,remark}));
   },username);
+  await page.locator('[data-more="accounts-head"]').click();
   await page.locator('#ih-csv').click();
   const dialog=page.locator('dialog[open]');
   await dialog.locator('input[type=file]').setInputFiles({name:'accounts.csv',mimeType:'text/csv',buffer:Buffer.from(csv,'utf8')});
@@ -668,6 +690,7 @@ test("Owner disables CSV import and undoes without a restart",async({page})=>{
   await expect(schedule).toBeChecked();
   await expect(lookup).toBeChecked();
   await page.locator('[data-page="accounts"]').first().click();
+  await page.locator('[data-more="accounts-head"]').click();
   await expect(page.locator("#ih-csv")).toBeVisible();
   await expect(page.locator("#ih-export-profiles")).toBeVisible();
 });
@@ -848,6 +871,7 @@ test('mail refresh preserves reader and scroll, suspends for batch and other vie
   await page.clock.fastForward(61000);
   expect(calls).toBe(hidden);
   await page.locator('[data-page="overview"]').first().click();
+  await page.locator('[data-more="overview-head"]').click();
   await page.locator('#ih-auto-refresh').selectOption('0');
   await page.clock.fastForward(61000);
   expect(calls).toBe(hidden);
@@ -946,7 +970,8 @@ test('private drafts autosave, reopen and update without sending',async({page})=
   const field=name=>form.locator('[name='+name+']');
   async function resume(){
     await page.reload();
-    await page.locator('#ih-drafts').click();
+    await page.locator('[data-more="overview-head"]').click();
+  await page.locator('#ih-drafts').click();
     const row=page.locator('.ih-draft-row').filter({hasText:subject});
     await expect(row).toHaveCount(1);
     await row.getByText('继续编辑').click();
@@ -967,6 +992,7 @@ test('private drafts autosave, reopen and update without sending',async({page})=
   await expect(field('to')).toHaveValue('recipient@example.org');
   await expect(field('body')).toHaveValue(body+' 已修改');
   await form.locator('.ih-compose-cancel').click();
+  await page.locator('[data-more="overview-head"]').click();
   await page.locator('#ih-drafts').click();
   page.once('dialog',d=>d.accept());
   await page.locator('.ih-draft-row').filter({hasText:subject}).getByText('删除草稿').click();
@@ -1009,6 +1035,7 @@ test('personal template and signature insert at cursor, preserve content and aut
   expect(text.split('李明 <support@example.org>')).toHaveLength(2);
   await expect(form.getByRole('status')).toContainText('草稿已保存',{timeout:8000});
   await page.reload();
+  await page.locator('[data-more="overview-head"]').click();
   await page.locator('#ih-drafts').click();
   await page.locator('.ih-draft-row').filter({hasText:subject}).getByText('继续编辑').click();
   await expect(body).toHaveValue(text);
@@ -1039,6 +1066,7 @@ test('trash supports undo and explicit restore without provider writes',async({p
   await page.reload();
   await expect(page.locator('#ih-mail-reader h2')).toHaveText(mail.subject);
   page.on('dialog',d=>d.accept());
+  await page.locator('[data-more="reader"]').click();
   await page.locator('#ih-mail-reader').getByText('删除邮件').click();
   await expect(page.locator('#ih-mail-list')).toContainText('暂无收件');
   await page.getByText('撤销移入').click();
@@ -1046,6 +1074,7 @@ test('trash supports undo and explicit restore without provider writes',async({p
   await page.locator('#ih-mail-select-page').check();
   await page.locator('#ih-trash-selected').click();
   await expect(page.locator('#ih-mail-list')).toContainText('暂无收件');
+  await page.locator('[data-more="overview-head"]').click();
   await page.locator('#ih-trash').click();
   const box=page.locator('.ih-trash-dialog');
   await box.getByText(mail.subject).click();
@@ -1128,6 +1157,7 @@ test('mobile reading dialog preserves selection, size and text privacy',async({p
   await unlock(page);await mockMailExperience(page);
   const reader=page.locator('#ih-mail-reader'),dialog=page.locator('dialog.ih-reading-dialog');
   await expect(reader.locator('.ih-mail-body')).toHaveText('验证码 123456');
+  await page.locator('[data-more="reader"]').click();
   await reader.getByRole('button',{name:'独立阅读'}).click();
   await expect(dialog.locator('.ih-mail-body')).toHaveText('验证码 123456');
   expect(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth)).toBeTruthy();
@@ -1138,6 +1168,7 @@ test('mobile reading dialog preserves selection, size and text privacy',async({p
   await expect(reader.locator('h2')).toHaveText('登录验证码');
   await page.reload();
   await expect(reader.locator('.ih-mail-body')).toHaveCSS('font-size','18px');
+  await page.locator('[data-more="reader"]').click();
   await reader.getByRole('button',{name:'恢复默认字号'}).click();
   await expect(reader.locator('.ih-mail-body')).toHaveCSS('font-size','16px');
   await reader.getByRole('button',{name:'独立阅读'}).click();
@@ -1155,7 +1186,9 @@ test('opt-in reader keys follow selection and ignore editing and batch selection
   await expect(title).toHaveText('First');
   await page.keyboard.press('j');
   await expect(title).toHaveText('First');
+  await page.locator('[data-more="reader"]').click();
   await reader.getByLabel('快捷键').check();
+  await page.locator('[data-more="reader"]').click();
   await page.keyboard.press('j');
   await expect(title).toHaveText('Next');
   await page.keyboard.press('k');
@@ -1389,7 +1422,9 @@ test("Owner assigns per-member limits and reopens quota groups",async({page})=>{
     if(r.request().method()!=="POST")return r.fallback();
     sent++;return r.fulfill({status:403,json:{success:false}});
   });
+  await page.getByRole("button",{name:"创建邀请",exact:true}).click();
   await email.fill("unsaved@example.org");await role.selectOption("admin");await ttl.fill("48");
+  await page.locator("#ih-invite-dialog .ih-dialog-close").click();
   for(const [lang,label,save] of [["English","Create invitation link","Save quota groups"],["简体中文","生成邀请链接","保存配额组"]]){
     await page.locator(".ih-head").getByText(lang,{exact:true}).click();
     await expect(invite.locator("[type=submit]")).toHaveText(label);
@@ -1539,7 +1574,9 @@ test("profile language keeps unsaved inputs and does not change account security
     return r.fulfill({status:403,json:{success:false}});
   });
   const old=form.locator("[name=currentPassword]"),next=form.locator("[name=newPassword]");
+  await page.getByRole("button",{name:"修改密码",exact:true}).click();
   await old.fill("fixture-current");await next.fill("fixture-new-password");
+  await page.locator("#ih-password-dialog .ih-dialog-close").click();
   await page.getByLabel("列表密度",{exact:true}).selectOption("compact");
   for(const [name,caption,density] of [["English","Update password","List density"],["简体中文","更新密码","列表密度"]]){
     await page.locator(".ih-head").getByText(name,{exact:true}).click();
@@ -1758,6 +1795,7 @@ test("phone swipes respect gesture boundaries, batch mode and independent readin
   await expect(title).toHaveText("Next");
   await swipe(-120);
   await expect(reader).toContainText("本页最后一封");
+  await page.locator('[data-more="reader"]').click();
   await reader.getByRole("button",{name:"独立阅读"}).click();
   const dialog=page.locator(".ih-reading-dialog");
   await swipe(110,0,dialog);
@@ -1928,6 +1966,7 @@ test('manual timed sharing needs consent and supports immediate revocation',asyn
     return route.fulfill({status:201,json:{id:'link1',url:'https://example.test/shared/mail/random',expiresAt:new Date(Date.now()+900000).toISOString(),maxAccesses:1}});
   });
   await page.route('**/api/share-links/link1/revoke',route=>route.fulfill({json:{success:true}}));
+  await page.locator('[data-more="reader"]').click();
   await page.getByRole('button',{name:'限时分享'}).click();
   const dialog=page.locator('#ih-timed-share');
   const create=dialog.getByText('生成链接');
@@ -1954,6 +1993,7 @@ test('mail alias suggestion requires explicit confirmation and supports editing 
     }
     return r.fulfill({json:{entries,revision}});
   });
+  await page.locator('[data-more="reader"]').click();
   await page.getByRole('button',{name:'记录别名与网站'}).click();
   const dialog=page.locator('#ih-aliases');
   await expect(dialog.locator('[name=website]')).toHaveValue('example.com');
@@ -1965,6 +2005,7 @@ test('mail alias suggestion requires explicit confirmation and supports editing 
   await expect(dialog).toContainText('a+shop@example.com');
   await page.keyboard.press('Escape');
   await page.locator('.ih-nav [data-page=accounts]').click();
+  await page.locator('[data-more="accounts-head"]').click();
   await page.getByRole('button',{name:'别名与网站',exact:true}).click();
   await dialog.getByText('编辑').click();
   await dialog.locator('[name=note]').fill('测试备注');
@@ -1996,6 +2037,7 @@ test('reminder shortcut, due banner, original mail, snooze and completion',async
     return route.fulfill({json:{items,serverTime:now,due:items.filter(i=>i.dueAt<=now).length,total:items.length,next:items.find(i=>i.dueAt>now)?.dueAt}});
   });
   const dialog=page.locator('#ih-reminders'),banner=page.locator('#ih-reminder-banner');
+  await page.locator('[data-more="reader"]').click();
   await page.getByRole('button',{name:'稍后提醒',exact:true}).click();
   await dialog.getByText('15 分钟后').click();
   await expect(banner).toBeVisible();
@@ -2046,6 +2088,7 @@ test('junk sender shortcut requires confirmation and rule editor restores saved 
     return route.fulfill({json:saved});
   });
   const dialog=page.locator('dialog[open]');
+  await page.locator('[data-more="reader"]').click();
   await page.getByRole('button',{name:'拦截此发件人'}).click();
   await expect(dialog.locator('[name=senders]')).toHaveValue('alerts@example.com');
   expect(writes).toBe(0);
@@ -2055,6 +2098,7 @@ test('junk sender shortcut requires confirmation and rule editor restores saved 
   await dialog.getByRole('button',{name:'保存规则'}).click();
   await expect(dialog).toHaveCount(0);
   expect(saved).toMatchObject({senders:['alerts@example.com'],allowed:['vip@promo.test'],domains:['promo.test'],subjects:['促销']});
+  await page.locator('[data-more="overview-head"]').click();
   await page.locator('#ih-junk-rules').click();
   await expect(dialog.locator('[name=domains]')).toHaveValue('promo.test');
   await page.keyboard.press('Escape');
@@ -2410,6 +2454,7 @@ test('English composer and scheduled mail preserve draft text across languages',
   });
   const lang=name=>page.locator('.ih-head').getByText(name,{exact:true}).click();
   await lang('English');
+  await page.locator('[data-more="overview-head"]').click();
   await page.locator('#ih-outbox').click();
   const list=page.locator('.ih-draft-dialog[open]');
   await expect(list).toContainText('No scheduled messages');
@@ -2428,7 +2473,8 @@ test('English composer and scheduled mail preserve draft text across languages',
   await form.getByRole('button',{name:'Cancel',exact:true}).click();
   for(const [language,edit] of [['简体中文','继续编辑'],['English','Continue editing']]){
     await lang(language);
-    await page.locator('#ih-drafts').click();
+    await page.locator('[data-more="overview-head"]').click();
+  await page.locator('#ih-drafts').click();
     const row=list.locator('.ih-draft-row').filter({hasText:subject});
     await row.getByText(edit).click();
     for(const [name,value] of Object.entries(values))await expect(form.locator('[name='+name+']')).toHaveValue(value);
@@ -2486,6 +2532,7 @@ test('mobile mail timeout preserves reading and retries only the failed read',as
   await mockMailExperience(page);
   const reader=page.locator('#ih-mail-reader'),title=reader.locator('h2');
   await expect(title).toHaveText('登录验证码');
+  await page.locator('[data-more="overview-head"]').click();
   await page.locator('#ih-auto-refresh').selectOption('0');
   const refresh=page.locator('#ih-mail-refresh'),notice=page.locator('#ih-refresh-notice');
   const retry=notice.getByRole('button',{name:'重试加载列表'});
@@ -2549,6 +2596,7 @@ test('new mail search cancels slow reads and retries the exact filter after fail
 test('personal classification rules persist, update and delete without changing the remote mailbox',async({page})=>{
   await unlock(page);await mockMailExperience(page);
   const dialog=page.locator('#ih-classification-editor[open]');
+  await page.locator('[data-more="reader"]').click();
   await page.getByRole('button',{name:'按发件人分类'}).click();
   const value=dialog.locator('[name=value]');
   await expect(value).toBeEnabled();
@@ -2561,6 +2609,7 @@ test('personal classification rules persist, update and delete without changing 
   await dialog.getByText('保存规则').click();
   await expect(dialog.getByText('classification-test.example.org → 账单')).toBeVisible();
   await page.keyboard.press('Escape');
+  await page.locator('[data-more="overview-head"]').click();
   await page.locator('#ih-classification').click();
   await dialog.locator('.ih-org-bar').filter({hasText:'classification-test.example.org'}).getByText('编辑',{exact:true}).click();
   await expect(value).toHaveValue('classification-test.example.org');
@@ -2813,4 +2862,46 @@ test('manual backup published before audit failure becomes visible without a sec
   await expect(panel.getByRole('status')).toContainText('审计写入失败');
   await expect(panel.getByText('下载加密包',{exact:true})).toHaveAttribute('href','/api/v1/system/backups/'+id+'/download');
   expect(writes).toBe(1);
+});
+
+test("v1.2.1 collapse defaults: folds closed, menus hidden, dialogs on demand, tabbar renamed", async ({ page }) => {
+  await unlock(page);
+  // Turn the business-test reveal off and restore collapsed defaults.
+  await page.evaluate(() => {
+    window.__ihRevealOff = true;
+    document.querySelectorAll("details.ih-fold[open]").forEach(d => { d.open = false; });
+    document.querySelectorAll(".ih-channel-body,.ih-more-menu").forEach(b => { b.hidden = true; });
+  });
+  // Overview: secondary actions behind More, filters folded, batch bar hidden.
+  await expect(page.locator("#ih-trash")).toBeHidden();
+  await expect(page.locator("#ih-mail-sender")).toBeHidden();
+  await expect(page.locator("#ih-mail-batch")).toBeHidden();
+  await page.locator('[data-more="overview-head"]').click();
+  await expect(page.locator("#ih-trash")).toBeVisible();
+  await page.locator("body").click({ position: { x: 20, y: 20 } });
+  await expect(page.locator("#ih-trash")).toBeHidden();
+  // Mobile tabbar second item is Workbench, not Mail.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('.ih-mobile [data-page="workbench"]')).toContainText("工作台");
+  await page.setViewportSize({ width: 1440, height: 960 });
+  // Admin: owner cards and audit folded; invite is a dialog.
+  await page.locator('.ih-nav [data-page="admin"]').click();
+  await expect(page.locator("#ih-audit")).toBeHidden();
+  await expect(page.locator("#ih-invite-form")).toBeHidden();
+  await page.getByRole("button", { name: "创建邀请", exact: true }).click();
+  await expect(page.locator("#ih-invite-form")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#ih-invite-form")).toBeHidden();
+  // Profile: password is a dialog, appearance folded.
+  await page.locator('.ih-nav [data-page="profile"]').click();
+  await expect(page.locator("#ih-password-form")).toBeHidden();
+  await page.getByRole("button", { name: "修改密码", exact: true }).click();
+  await expect(page.locator("#ih-password-form")).toBeVisible();
+  await page.keyboard.press("Escape");
+  // Codes: long explanation behind the "!" dialog only.
+  await page.locator('.ih-nav [data-page="codes"]').click();
+  await page.locator(".ih-help-button").first().click();
+  await expect(page.locator(".ih-help-dialog")).toContainText("核对原文");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".ih-help-dialog")).toHaveCount(0);
 });

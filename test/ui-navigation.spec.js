@@ -1,6 +1,22 @@
 const { test, expect } = require("@playwright/test");
 const token = process.env.INBOXHARBOR_ADMIN_TOKEN || "qa-local-token";
 async function unlock(page) {
+  // v1.2.1: business tests reveal collapsed folds/menus/channel bodies;
+  // the collapse defaults themselves are asserted in the dedicated test.
+  await page.addInitScript(() => {
+    const reveal = () => {
+      if (window.__ihRevealOff) return;
+      document.querySelectorAll("details.ih-fold:not([open]),#ih-workbench details.ih-mail-filters:not([open])").forEach(d => { d.open = true; });
+      document.querySelectorAll(".ih-channel-body[hidden]").forEach(b => { b.hidden = false; });
+    };
+    const start = () => {
+      new MutationObserver(reveal).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "open"] });
+      reveal();
+      setInterval(reveal, 500);
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+    else start();
+  });
   await page.goto("/");
   const bootstrap = page.getByRole("button", { name: "首次设置 Owner" });
   if (await bootstrap.isVisible().catch(() => false)) {

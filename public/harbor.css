@@ -2697,3 +2697,42 @@ html[data-ih-theme] :is(.ih-side,.ih-head,.ih-card,.ih-channel,.ih-board-card,.i
 .ih-toast-success{border-color:var(--ih-success,#2e8b57)}
 .ih-toast-close{margin-left:auto;background:none;border:0;color:inherit;font-size:18px;line-height:1;cursor:pointer;padding:0 2px}
 @media (max-width:760px){.ih-toasts{left:16px;right:16px;bottom:76px;max-width:none}}
+
+/* Interaction tidying (v1.2.1): more menus, help buttons, folds */
+.ih-more-wrap{position:relative;display:inline-flex}
+.ih-more-menu{position:absolute;top:calc(100% + 6px);right:0;z-index:900;min-width:190px;max-width:min(280px,calc(100vw - 32px));display:flex;flex-direction:column;gap:4px;padding:8px;border-radius:16px;background:var(--ih-surface,#12263f);border:1px solid var(--ih-line,rgba(255,255,255,.16));box-shadow:0 18px 44px rgba(0,0,0,.42)}
+.ih-more-menu[hidden]{display:none}
+.ih-more-menu>.ih-button{justify-content:flex-start;text-align:left;width:100%}
+.ih-more-menu>label{display:flex;align-items:center;gap:8px;padding:6px 10px;font-size:13px;color:var(--ih-muted,#a4b8c6)}
+.ih-more-menu .ih-reader-actions,.ih-more-menu .ih-reading-controls{display:flex;flex-direction:column;align-items:stretch;gap:4px}
+.ih-help-button{flex:none;width:22px;height:22px;border-radius:50%;border:1px solid var(--ih-gold,#eec362);background:transparent;color:var(--ih-gold,#eec362);font-size:13px;font-weight:700;line-height:1;cursor:pointer;padding:0;vertical-align:middle}
+.ih-help-button:hover{background:rgba(238,195,98,.16)}
+.ih-fold>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:10px;min-height:28px}
+.ih-fold>summary::-webkit-details-marker{display:none}
+.ih-fold>summary h2,.ih-fold>summary h3{margin:0;flex:1;min-width:0}
+.ih-fold-chevron{flex:none;color:var(--ih-gold,#eec362);transition:transform .25s var(--ih-spring,ease)}
+.ih-fold:not([open]) .ih-fold-chevron{transform:rotate(-90deg)}
+.ih-fold-body{margin-top:14px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.ih-fold-body>*{min-width:0}
+.ih-fold-with-actions{display:flex;align-items:flex-start;gap:12px}
+.ih-fold-with-actions>.ih-fold{flex:1;min-width:0}
+.ih-channel-config{margin-top:10px}
+.ih-channel-body{margin-top:12px}
+.ih-channel-body[hidden]{display:none}
+.ih-mail-filters{margin:10px 0}
+.ih-mail-filters>summary{cursor:pointer;color:var(--ih-muted,#a4b8c6);font-size:13px;padding:6px 2px;list-style:none}
+.ih-mail-filters>summary::-webkit-details-marker{display:none}
+.ih-batch-row{display:flex;align-items:center;gap:10px;margin:10px 0;font-size:13px;color:var(--ih-muted,#a4b8c6)}
+.ih-batch-toolbar[hidden]{display:none}
+.ih-danger-zone{margin:16px 0}
+@media(max-width:760px){.ih-more-menu{right:auto;left:0}.ih-mail-head-actions .ih-more-menu,.ih-section-actions .ih-more-menu{right:0;left:auto}}
+.ih-reader-tools-menu{margin:10px 0}
+.ih-more-menu .ih-reading-controls .ih-button{justify-content:flex-start;text-align:left}
+.ih-more-menu select{width:100%;min-height:38px}
+.ih-fold-summary .ih-setup-heading{flex:1;min-width:0}
+.ih-setup-aside.ih-card,.ih-setup-aside{padding:18px}
+.ih-alerts-card .ih-card{margin:0;box-shadow:none}
+.ih-alerts-card .ih-fold-body>.ih-card{padding:14px}
+.ih-more-menu .ih-reading-controls{border-top:1px solid var(--ih-line,rgba(255,255,255,.16));padding-top:6px;margin-top:2px}
+.ih-connector-state{flex:none;font-size:12px}
+.ih-more-menu{max-height:min(70vh,560px);overflow-y:auto}

@@ -91,6 +91,7 @@ for (const width of [1440,390]) {
 test('owner logo upload, public login display and default reset',async({page,request},info)=>{
   await owner(request);const errors=health(page);
   await login(page);await page.getByRole('button',{name:'管理后台',exact:true}).click();
+  await page.locator('.ih-branding-settings summary').click();
   await page.getByLabel('上传 Logo').setInputFiles({name:'logo.png',mimeType:'image/png',buffer:Buffer.from(png.split(',')[1],'base64')});
   await expect(page.getByRole('button',{name:'保存 Logo',exact:true})).toBeEnabled();
   await page.getByRole('button',{name:'保存 Logo',exact:true}).click();
@@ -103,6 +104,7 @@ test('owner logo upload, public login display and default reset',async({page,req
   await page.getByPlaceholder('密码',{exact:true}).fill(password);
   await page.getByRole('button',{name:'登录',exact:true}).click();
   await page.getByRole('button',{name:'管理后台',exact:true}).click();
+  await page.locator('.ih-branding-settings summary').click();
   await page.getByRole('button',{name:'恢复默认 Logo'}).click();
   await expect(page.locator('.ih-brand .ih-mark')).toHaveText('IH');
   expect(errors).toEqual([]);
