@@ -498,8 +498,8 @@ async function pushTenantNotifications(events, deps = {}) {
           validateChannelPolicy(current,user.role);
           const share=disclosure(current)==='link'&&features.enabled("sharing")&&
             getOrCreateShare(userId,mail.id,Number(authService.setting('user:'+userId+':shareLinkDays'))||30);
-          const url=share?PUBLIC_BASE_URL+'/shared/mail/'+share.token:PUBLIC_BASE_URL;
-          await sendFn(current,messageFn(notificationInput(current,mail,readSiteName(authService),url)),user.role);
+          const shareUrl=share?PUBLIC_BASE_URL+'/shared/mail/'+share.token:'';
+          await sendFn(current,messageFn(notificationInput(current,mail,readSiteName(authService),PUBLIC_BASE_URL,shareUrl)),user.role);
           ok = true;
         } catch (e) {
           failure = e;
@@ -2162,11 +2162,13 @@ app.post("/api/v1/notifications/:type/test", async (req, res) => {
     await send(
       validatedChannel,
       messageFor({
+        testNotice: true,
+        appUrl: PUBLIC_BASE_URL,
         subject: `${readSiteName(authService)} 通知测试`,
         account: "local@inboxharbor.app",
         sender: readSiteName(authService),
         siteName: readSiteName(authService),
-        content: `${readSiteName(authService)} 的渠道连接正常。新邮件通知内容取决于此渠道已保存的隐私设置。`,
+        content: `${readSiteName(authService)} 的渠道连接正常。这是一条测试通知，没有对应邮件；真实新邮件通知内容取决于此渠道已保存的隐私设置，选「邮件摘要与免登录全文链接」时附该邮件的免登录链接。`,
       }), req.user.role,
     );
     recordTenantTestDelivery(req.user.id, saved?.id, type, true);

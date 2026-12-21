@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { CHANNELS, publicConfig, messageFor, postJson, dingtalkSignedUrl, validateEmailConfig, validateChannelPolicy, createShareToken, verifyShareToken, notificationDeliveryKey, clearOAuthSecrets } = require('../notifications');
+const { CHANNELS, publicConfig, messageFor, notificationInput, postJson, dingtalkSignedUrl, validateEmailConfig, validateChannelPolicy, createShareToken, verifyShareToken, notificationDeliveryKey, clearOAuthSecrets } = require('../notifications');
 
 test('notification catalog contains requested delivery channels', () => {
   for (const key of ['telegram', 'bark', 'wxpusher', 'pushplus', 'serverchan', 'wecom', 'dingtalk', 'webhook']) assert.ok(CHANNELS[key]);
@@ -25,6 +25,29 @@ test('notification uses preview and link instead of a long full body', () => {
   assert.match(message.content, /https:\/\/mail\.example\/shared\/1/);
   assert.doesNotMatch(message.content, /Long private body/);
   assert.doesNotMatch(message.html, /Long private body/);
+});
+
+test('link disclosure carries this mail share link, summary and test never label the site domain as full-message link', () => {
+  const mail = { id: 'm1', subject: 'Hi', sender: 'a@example.com', account: 'b@example.com', preview: 'summary' };
+  const base = 'https://mail.example.com';
+  const share = `${base}/shared/mail/token123`;
+  const linked = messageFor(notificationInput({ disclosure: 'link' }, mail, 'InboxHarbor', base, share));
+  assert.match(linked.content, /【免登录查看完整邮件】\nhttps:\/\/mail\.example\.com\/shared\/mail\/token123/);
+  assert.match(linked.html, /shared\/mail\/token123/);
+  // Summary mode: site entry only, labelled as sign-in, no share link leaks.
+  const summary = messageFor(notificationInput({ disclosure: 'summary' }, mail, 'InboxHarbor', base, share));
+  assert.match(summary.content, /【登录查看完整邮件】\nhttps:\/\/mail\.example\.com$/);
+  assert.doesNotMatch(summary.content, /shared\/mail|免登录/);
+  // Link mode without a share link (sharing paused) falls back to sign-in wording.
+  const paused = messageFor(notificationInput({ disclosure: 'link' }, mail, 'InboxHarbor', base, ''));
+  assert.match(paused.content, /【登录查看完整邮件】/);
+  assert.doesNotMatch(paused.content, /免登录查看完整邮件/);
+  // Test notice has no mail: site entry, explicitly a test, never full-message wording.
+  const testNotice = messageFor({ testNotice: true, appUrl: base, subject: 'InboxHarbor 通知测试', siteName: 'InboxHarbor', content: '渠道连接正常。' });
+  assert.match(testNotice.content, /^【通知测试】/);
+  assert.match(testNotice.content, /【站点入口】\nhttps:\/\/mail\.example\.com$/);
+  assert.doesNotMatch(testNotice.content, /查看完整邮件|shared\/mail/);
+  assert.doesNotMatch(testNotice.html, /查看完整邮件/);
 });
 
 test('DingTalk signing adds timestamp and URL-encoded HMAC signature', () => {

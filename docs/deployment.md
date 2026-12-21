@@ -10,14 +10,14 @@
 
 ## 一键部署（两种情况选一种）
 
-全新部署可直接用下面两条命令之一，在服务器 root 终端（宝塔终端或 SSH）整段复制执行。共同前提：已装 Git、Docker Engine 与 Compose v2；域名已解析到服务器；`/opt/inbox-harbor` 目录尚不存在，且没有正在使用的同名数据卷 `inboxharbor-data`（已有旧部署时先按[运维手册](operations.md)处理，不要直接覆盖）。命令里的 `https://mail.example.com` 换成自己的站点 HTTPS 根地址（无路径、无尾部斜杠）；`v1.2.5` 是要部署的正式版标签，部署其他正式版时把两处 `--branch v1.2.5` 的版本号换成目标版本即可。
+全新部署可直接用下面两条命令之一，在服务器 root 终端（宝塔终端或 SSH）整段复制执行。共同前提：已装 Git、Docker Engine 与 Compose v2；域名已解析到服务器；`/opt/inbox-harbor` 目录尚不存在，且没有正在使用的同名数据卷 `inboxharbor-data`（已有旧部署时先按[运维手册](operations.md)处理，不要直接覆盖）。命令里的 `https://mail.example.com` 换成自己的站点 HTTPS 根地址（无路径、无尾部斜杠）；`v1.2.6` 是要部署的正式版标签，部署其他正式版时把两处 `--branch v1.2.6` 的版本号换成目标版本即可。
 
 ### 情况一：最简一键部署（不装独立升级服务）
 
 适合只想快速部署、以后手动升级的站点：宿主机不需要 Node.js，后台「系统版本」可查看版本与检查更新，但不能在后台直接安装升级，升级时按[运维手册](operations.md)手动拉新版重建。
 
 ```sh
-BASE=https://mail.example.com; git clone --branch v1.2.5 --depth 1 https://github.com/nbbk/inbox-harbor.git /opt/inbox-harbor && cd /opt/inbox-harbor && printf 'PUBLIC_BASE_URL=%s\n' "$BASE" > .env && docker compose up -d --build --wait && docker compose ps
+BASE=https://mail.example.com; git clone --branch v1.2.6 --depth 1 https://github.com/nbbk/inbox-harbor.git /opt/inbox-harbor && cd /opt/inbox-harbor && printf 'PUBLIC_BASE_URL=%s\n' "$BASE" > .env && docker compose up -d --build --wait && docker compose ps
 ```
 
 ### 情况二：一键部署并安装独立升级服务（后台点击升级）
@@ -25,7 +25,7 @@ BASE=https://mail.example.com; git clone --branch v1.2.5 --depth 1 https://githu
 适合希望以后在后台「系统版本」点「检查更新」直接升级的站点：除共同前提外，宿主机还须装 Node.js 24（`/usr/bin/node`，独立升级服务由 systemd 以它运行）。命令会同时写入发布公钥 `release-public.pem` 与 `.env` 中的 `INBOXHARBOR_RELEASE_PUBLIC_KEY`、安装并启用 `inboxharbor-updater` 服务，并用 `compose.upgrade.yaml` 重建容器；启用后不要再混用普通源码更新脚本手动升级。
 
 ```sh
-BASE=https://mail.example.com; git clone --branch v1.2.5 --depth 1 https://github.com/nbbk/inbox-harbor.git /opt/inbox-harbor && cd /opt/inbox-harbor && printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA8BadW6g/n5hMuN545ZpCewPoiF1CZRPuFT4LLL0KYUY=\n-----END PUBLIC KEY-----\n' > release-public.pem && printf "PUBLIC_BASE_URL=%s\nINBOXHARBOR_RELEASE_PUBLIC_KEY='-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA8BadW6g/n5hMuN545ZpCewPoiF1CZRPuFT4LLL0KYUY=\n-----END PUBLIC KEY-----'\n" "$BASE" > .env && install -m 0644 scripts/inboxharbor-updater.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now inboxharbor-updater && INBOXHARBOR_REVISION=$(git rev-parse HEAD) docker compose -f compose.yaml -f compose.upgrade.yaml up -d --build --wait && docker compose -f compose.yaml -f compose.upgrade.yaml ps
+BASE=https://mail.example.com; git clone --branch v1.2.6 --depth 1 https://github.com/nbbk/inbox-harbor.git /opt/inbox-harbor && cd /opt/inbox-harbor && printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA8BadW6g/n5hMuN545ZpCewPoiF1CZRPuFT4LLL0KYUY=\n-----END PUBLIC KEY-----\n' > release-public.pem && printf "PUBLIC_BASE_URL=%s\nINBOXHARBOR_RELEASE_PUBLIC_KEY='-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA8BadW6g/n5hMuN545ZpCewPoiF1CZRPuFT4LLL0KYUY=\n-----END PUBLIC KEY-----'\n" "$BASE" > .env && install -m 0644 scripts/inboxharbor-updater.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now inboxharbor-updater && INBOXHARBOR_REVISION=$(git rev-parse HEAD) docker compose -f compose.yaml -f compose.upgrade.yaml up -d --build --wait && docker compose -f compose.yaml -f compose.upgrade.yaml ps
 ```
 
 ### 部署后下一步（两种情况相同）

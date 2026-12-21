@@ -100,3 +100,16 @@ test("code center ignores legacy stored false positives", () => {
   );
   assert.equal(real.code, "123456");
 });
+
+test("letter-prefixed codes with brand between value and keyword", () => {
+  assert.equal(
+    extract("收到来自 22000 的新短信", "G-431945 是您的 Google 验证码。请勿与任何人分享此码。"),
+    "431945",
+  );
+  assert.equal(extract("", "您的验证码是 G-431945"), "431945");
+  assert.equal(extract("", "AB-123456 is your verification code"), "123456");
+  assert.equal(extract("验证码", "G-431945"), "431945");
+  // Prefixed order numbers without verification context stay unrecognised.
+  assert.equal(extract("", "订单号：G-431945，金额 100 元"), "");
+  assert.equal(extract("", "Your order G-431945 has shipped"), "");
+});
