@@ -377,6 +377,12 @@
     root.querySelectorAll(".ih-brand, .ih-lock h1").forEach(node => node.title = siteName);
     root.querySelectorAll("[data-site-name]").forEach(node => { node.textContent = siteName; });
     root.querySelectorAll(".ih-mark img, .ih-logo-preview img").forEach(image => { image.alt = siteName + " Logo"; });
+    const iconHref = branding.logoDataUrl || "/site-icon";
+    for (const rel of ["icon", "apple-touch-icon"]) {
+      let link = document.head.querySelector('link[rel="' + rel + '"]');
+      if (!link) { link = document.createElement("link"); link.rel = rel; document.head.append(link); }
+      if (link.getAttribute("href") !== iconHref) link.href = iconHref;
+    }
   }
   function brandMark() {
     const mark = element("span", "ih-mark");

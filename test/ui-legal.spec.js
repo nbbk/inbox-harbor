@@ -41,10 +41,15 @@ async function unlock(page) {
 for(const width of [1440,390])test('public policies and owner legal settings at '+width,async({page})=>{
  await page.setViewportSize({width,height:960});
  await page.goto('/');
+ await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href',/site-icon|data:image/);
+ await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveCount(1);
  await expect(page.getByRole('navigation',{name:'政策与条款'})).toBeVisible();
  await page.getByRole('navigation',{name:'政策与条款'}).getByRole('link',{name:'隐私权政策',exact:true}).click();
  await expect(page.getByRole('heading',{name:'隐私权政策',exact:true})).toBeVisible();
  await expect(page.locator('body')).toContainText('Limited Use');
+ await expect(page.getByRole('navigation',{name:'公开页面'}).getByRole('link',{name:'隐私权政策',exact:true})).toHaveAttribute('aria-current','page');
+ expect(await page.evaluate(()=>getComputedStyle(document.body).backgroundImage)).toContain('linear-gradient');
+ expect(await page.evaluate(()=>getComputedStyle(document.querySelector('main')).backgroundImage)).toContain('linear-gradient');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth)).toBe(false);
  await page.screenshot({path:'test-results/legal-privacy-'+width+'.png',fullPage:true});
  await page.getByRole('navigation',{name:'公开页面'}).getByRole('link',{name:'服务条款',exact:true}).click();

@@ -10,14 +10,14 @@
 
 ## 一键部署（两种情况选一种）
 
-全新部署可直接用下面两条命令之一，在服务器 root 终端（宝塔终端或 SSH）整段复制执行。共同前提：已装 Git、Docker Engine 与 Compose v2；域名已解析到服务器；`/opt/inbox-harbor` 目录尚不存在，且没有正在使用的同名数据卷 `inboxharbor-data`（已有旧部署时先按[运维手册](operations.md)处理，不要直接覆盖）。命令里的 `https://mail.example.com` 换成自己的站点 HTTPS 根地址（无路径、无尾部斜杠）；`v1.2.2` 是要部署的正式版标签，部署其他正式版时把两处 `--branch v1.2.2` 的版本号换成目标版本即可。
+全新部署可直接用下面两条命令之一，在服务器 root 终端（宝塔终端或 SSH）整段复制执行。共同前提：已装 Git、Docker Engine 与 Compose v2；域名已解析到服务器；`/opt/inbox-harbor` 目录尚不存在，且没有正在使用的同名数据卷 `inboxharbor-data`（已有旧部署时先按[运维手册](operations.md)处理，不要直接覆盖）。命令里的 `https://mail.example.com` 换成自己的站点 HTTPS 根地址（无路径、无尾部斜杠）；`v1.2.2` 是要部署的正式版标签，部署其他正式版时把两处 `--branch v1.2.3` 的版本号换成目标版本即可。
 
 ### 情况一：最简一键部署（不装独立升级服务）
 
 适合只想快速部署、以后手动升级的站点：宿主机不需要 Node.js，后台「系统版本」可查看版本与检查更新，但不能在后台直接安装升级，升级时按[运维手册](operations.md)手动拉新版重建。
 
 ```sh
-BASE=https://mail.example.com; git clone --branch v1.2.2 --depth 1 https://github.com/nbbk/inbox-harbor.git /opt/inbox-harbor && cd /opt/inbox-harbor && printf 'PUBLIC_BASE_URL=%s\n' "$BASE" > .env && docker compose up -d --build --wait && docker compose ps
+BASE=https://mail.example.com; git clone --branch v1.2.3 --depth 1 https://github.com/nbbk/inbox-harbor.git /opt/inbox-harbor && cd /opt/inbox-harbor && printf 'PUBLIC_BASE_URL=%s\n' "$BASE" > .env && docker compose up -d --build --wait && docker compose ps
 ```
 
 ### 情况二：一键部署并安装独立升级服务（后台点击升级）
@@ -25,13 +25,13 @@ BASE=https://mail.example.com; git clone --branch v1.2.2 --depth 1 https://githu
 适合希望以后在后台「系统版本」点「检查更新」直接升级的站点：除共同前提外，宿主机还须装 Node.js 24（`/usr/bin/node`，独立升级服务由 systemd 以它运行）。命令会同时写入发布公钥 `release-public.pem` 与 `.env` 中的 `INBOXHARBOR_RELEASE_PUBLIC_KEY`、安装并启用 `inboxharbor-updater` 服务，并用 `compose.upgrade.yaml` 重建容器；启用后不要再混用普通源码更新脚本手动升级。
 
 ```sh
-BASE=https://mail.example.com; git clone --branch v1.2.2 --depth 1 https://github.com/nbbk/inbox-harbor.git /opt/inbox-harbor && cd /opt/inbox-harbor && printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA8BadW6g/n5hMuN545ZpCewPoiF1CZRPuFT4LLL0KYUY=\n-----END PUBLIC KEY-----\n' > release-public.pem && printf "PUBLIC_BASE_URL=%s\nINBOXHARBOR_RELEASE_PUBLIC_KEY='-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA8BadW6g/n5hMuN545ZpCewPoiF1CZRPuFT4LLL0KYUY=\n-----END PUBLIC KEY-----'\n" "$BASE" > .env && install -m 0644 scripts/inboxharbor-updater.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now inboxharbor-updater && INBOXHARBOR_REVISION=$(git rev-parse HEAD) docker compose -f compose.yaml -f compose.upgrade.yaml up -d --build --wait && docker compose -f compose.yaml -f compose.upgrade.yaml ps
+BASE=https://mail.example.com; git clone --branch v1.2.3 --depth 1 https://github.com/nbbk/inbox-harbor.git /opt/inbox-harbor && cd /opt/inbox-harbor && printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA8BadW6g/n5hMuN545ZpCewPoiF1CZRPuFT4LLL0KYUY=\n-----END PUBLIC KEY-----\n' > release-public.pem && printf "PUBLIC_BASE_URL=%s\nINBOXHARBOR_RELEASE_PUBLIC_KEY='-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA8BadW6g/n5hMuN545ZpCewPoiF1CZRPuFT4LLL0KYUY=\n-----END PUBLIC KEY-----'\n" "$BASE" > .env && install -m 0644 scripts/inboxharbor-updater.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now inboxharbor-updater && INBOXHARBOR_REVISION=$(git rev-parse HEAD) docker compose -f compose.yaml -f compose.upgrade.yaml up -d --build --wait && docker compose -f compose.yaml -f compose.upgrade.yaml ps
 ```
 
 ### 部署后下一步（两种情况相同）
 
 1. `docker compose ps` 显示 `healthy` 后，把域名反向代理到 `http://127.0.0.1:5555`（宝塔步骤见下方[宝塔部署完整步骤](#宝塔部署完整步骤)），应用端口 5555 不要对公网开放。
-2. 打开站点地址，首次设置 Owner（管理口令在项目目录用 `docker compose exec -T inboxharbor npm run credentials` 查看配置状态，默认不打印口令原文；口令与主密钥按[恢复手册](recovery.md)独立保管）。
+2. 打开站点地址，首次设置 Owner（管理口令在项目目录用 `docker compose exec -T inboxharbor npm run credentials -- --reveal` 查看原文（不加 `--reveal` 只显示配置状态、不打印口令原文，首次设置 Owner 时需加）；口令与主密钥按[恢复手册](recovery.md)独立保管）。
 3. 情况二部署的站点，以后升级在后台「系统版本」点「检查更新」完成；情况一部署的站点按[运维手册](operations.md)手动升级。
 
 ## 安装前检查
@@ -138,7 +138,7 @@ curl -fsS -o /dev/null http://127.0.0.1:5555/
 ```
 
 - 不想在服务器构建时，改用上节 GHCR 镜像方式：`.env` 里加 `INBOXHARBOR_IMAGE=ghcr.io/nbbk/inbox-harbor:v<版本号>`，执行 `docker compose pull && docker compose up -d --no-build --wait`。
-- `start-linux.sh` 会构建镜像、等容器健康并在终端显示管理口令。用私人终端操作，不要录屏或把输出发到聊天/工单。管理口令之后也可在项目目录用 `docker compose exec -T inboxharbor npm run credentials` 查看配置状态（默认不打印口令原文）。
+- `start-linux.sh` 会构建镜像、等容器健康并在终端显示管理口令。用私人终端操作，不要录屏或把输出发到聊天/工单。管理口令之后也可在项目目录用 `docker compose exec -T inboxharbor npm run credentials -- --reveal` 查看原文（不加 `--reveal` 只显示配置状态、不打印口令原文）。
 - `PUBLIC_BASE_URL` 必须是最终对外 HTTPS 根地址（无路径、无尾部斜杠），首次登录会校验请求来源，域名定错要先改 `.env` 并重建容器再初始化 Owner。
 - 容器健康检查通过（`docker compose ps` 显示 healthy）且本机 `curl` 成功，再继续配宝塔反代；这一步失败先看 `docker compose logs --tail=100 inboxharbor`，不要清空数据卷重试。
 
@@ -189,11 +189,11 @@ docker compose up -d --no-build --pull never --force-recreate --wait
 
 ## 初始化与验收
 
-1. 在登录页选择“首次设置 Owner”，输入管理口令、站点邮箱和至少 12 位的独立密码。需要重新查看口令时在项目目录运行 `docker compose exec -T inboxharbor npm run credentials`。该命令仅反映环境变量中的连接器状态。
+1. 在登录页选择“首次设置 Owner”，输入管理口令、站点邮箱和至少 12 位的独立密码。需要重新查看口令原文时在项目目录运行 `docker compose exec -T inboxharbor npm run credentials -- --reveal`（不加 `--reveal` 只显示配置状态、不打印口令原文）。
 2. 复制一次性恢复码到离线密码管理器，退出再登录。进入个人中心绑定验证器。后台填写站点名称、Logo、运营者和联系邮箱，并在未登录窗口核对公开信息。
 3. Owner 按[邮箱接入](oauth.md)配置连接器，普通成员只需连接各自邮箱。邀请一个测试成员，核对其无法进入管理后台或查看 Owner 邮件。
 4. 先用非敏感测试邮件验收收信、搜索、验证码、通知和可选发信。再创建手动备份，下载、校验并在隔离环境演练还原。记录运行版本与数据库版本后再正式使用。
 
 ## 非 Docker 备用方式
 
-仅用于隔离调试。安装 Node.js 24，进入项目目录，执行 `npm ci --omit=dev`。预先设置独立、可写且不公开的 DATA_DIR，运行 `npm start`。另一个终端使用同一 DATA_DIR 执行 `npm run credentials`。前台进程会随终端退出。Compose 的 .env 不会自动成为独立 Node 进程的环境。
+仅用于隔离调试。安装 Node.js 24，进入项目目录，执行 `npm ci --omit=dev`。预先设置独立、可写且不公开的 DATA_DIR，运行 `npm start`。另一个终端使用同一 DATA_DIR 执行 `npm run credentials -- --reveal` 查看口令原文（不加 `--reveal` 只显示配置状态）。前台进程会随终端退出。Compose 的 .env 不会自动成为独立 Node 进程的环境。
