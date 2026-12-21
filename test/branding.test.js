@@ -214,6 +214,12 @@ test('only owner changes branding; public endpoint survives restart and reset us
     assert.equal(manifest.icons[0].src,png);
     assert.equal(manifest.start_url,'/');
     assert.equal(manifest.display,'standalone');
+    for(const route of ['/site-icon','/favicon.ico','/apple-touch-icon.png']){
+      const iconResponse=await call(route);
+      assert.equal(iconResponse.status,200);
+      assert.match(iconResponse.headers.get('content-type'),/image\/png/);
+      assert.deepEqual(Buffer.from(await iconResponse.arrayBuffer()),Buffer.from(png.split(',')[1],'base64'));
+    }
     for(const size of [192,512]){
       const icon=manifest.icons.find(x=>x.sizes===size+'x'+size);
       const bytes=Buffer.from(await (await call(icon.src)).arrayBuffer());
