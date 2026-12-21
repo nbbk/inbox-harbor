@@ -41,6 +41,50 @@ test("weak or misleading context does not produce a code", () => {
   assert.equal(extract("", "invoice 123456"), "");
 });
 
+test("multilingual verification keywords are recognised", () => {
+  const cases = [
+    "您的驗證碼是 123456，請勿洩露", // traditional Chinese
+    "一次性密码：123456",
+    "一次性密碼：123456",
+    "認証コードは 123456 です", // Japanese
+    "ワンタイムパスワードは123456です",
+    "인증 코드는 123456입니다", // Korean
+    "일회용 비밀번호는 123456입니다",
+    "Ваш код подтверждения: 123456", // Russian
+    "одноразовый пароль: 123456",
+    "Tu código de verificación es 123456", // Spanish
+    "123456 es tu código de verificación",
+    "contraseña de un solo uso: 123456",
+    "Votre code de vérification est 123456", // French
+    "mot de passe à usage unique : 123456",
+    "Ihr Bestätigungscode lautet 123456", // German
+    "Seu código de verificação é 123456", // Portuguese
+    "Il tuo codice di verifica è 123456", // Italian
+    "رمز التحقق الخاص بك هو 123456", // Arabic
+    "รหัสยืนยันของคุณคือ 123456", // Thai
+    "Mã xác thực của bạn là 123456", // Vietnamese
+    "Kode verifikasi Anda adalah 123456", // Indonesian
+    "आपका सत्यापन कोड 123456 है", // Hindi
+    "Doğrulama kodunuz: 123456", // Turkish
+    "Uw verificatiecode is 123456", // Dutch
+    "Twój kod weryfikacyjny to 123456", // Polish
+  ];
+  for (const body of cases) assert.equal(extract("", body), "123456", body);
+  // Standalone line under a multilingual subject keyword.
+  assert.equal(extract("認証コード", "123456"), "123456");
+  assert.equal(extract("Código de verificación", "123456"), "123456");
+});
+
+test("multilingual promo and password wording does not produce a code", () => {
+  assert.equal(extract("", "código promocional: ABC123"), "");
+  assert.equal(extract("", "code promo ABC123"), "");
+  assert.equal(extract("", "Gutscheincode: ABC123"), "");
+  assert.equal(extract("Promoción", "Usa el código 202612 con descuento\n© 2026 Example"), "");
+  assert.equal(extract("", "Tu contraseña es 123456"), "");
+  assert.equal(extract("", "Votre mot de passe est 123456"), "");
+  assert.equal(extract("", "您的密碼是 123456"), "");
+});
+
 test("code center ignores legacy stored false positives", () => {
   const receivedAt = "2026-12-21T02:36:00.000Z";
   const promo = describe(

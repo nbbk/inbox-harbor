@@ -1,4 +1,4 @@
-const { extractVerificationCode } = require("./verification-code");
+const { extractVerificationCode, hasVerificationKeyword } = require("./verification-code");
 const namedEntities = {
   amp: "&",
   apos: "'",
@@ -124,10 +124,9 @@ function classifyMail(mail = {}, rules = []) {
     return "社交";
   if (/优惠|促销|discount|\bsale\b|推广|newsletter|unsubscribe|退订|affiliate|referral/.test(text))
     return "推广";
-  const hasVerificationContext =
-    /验证码|校验码|动态码|security code|verification code|verify code|one[- ]time (?:code|password)|\botp\b/.test(
-      `${subject} ${String(mail.content || "").slice(0, 600).toLowerCase()}`,
-    );
+  const hasVerificationContext = hasVerificationKeyword(
+    `${subject} ${String(mail.content || "").slice(0, 600)}`,
+  );
   if (
     hasVerificationContext &&
     mail.code &&

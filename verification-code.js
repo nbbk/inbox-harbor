@@ -5,19 +5,99 @@
 // than a code. A candidate is only accepted with strong context — a code
 // keyword next to it, or a standalone code line in a mail whose subject/body
 // is about verification. There is no "any 4-8 digit number" fallback.
+//
+// Keywords cover the common verification / one-time-password phrasings in
+// Chinese (simplified and traditional), English, Japanese, Korean, Russian,
+// Spanish, French, German, Portuguese, Italian, Arabic, Thai, Vietnamese,
+// Indonesian, Hindi, Turkish, Dutch and Polish. Generic words such as
+// "código" or "Code" are only accepted bound to a verification meaning
+// (a full phrase, or a possessive such as "tu código" / "Ihr Code"), never
+// on their own, so promo and order codes stay unrecognised.
 
-const KEYWORD =
-  "(?:验证码|校验码|动态码|安全码|安全代码|验证代码|登录码|一次性密码|一次性验证码|\\botp\\b|\\bpin\\b|verification code|security code|login code|sign[ -]in code|one[ -]time (?:passcode|password|code)|passcode|your (?:\\w+ )?code|\\bcode\\b)";
-const VALUE = "(\\d{3}[- ]\\d{3}|[a-z0-9]{3,4}-[a-z0-9]{3,4}|[a-z0-9]{4,10})";
+const KEYWORDS = [
+  // Chinese (simplified)
+  "验证码", "校验码", "动态码", "安全码", "安全代码", "验证代码", "登录码",
+  "一次性密码", "一次性验证码",
+  // Chinese (traditional)
+  "驗證碼", "校驗碼", "動態碼", "安全碼", "驗證代碼", "登入碼", "一次性密碼",
+  // English
+  "\\botp\\b", "\\bpin\\b", "verification code", "security code", "login code",
+  "sign[ -]in code", "one[ -]time (?:passcode|password|code)", "passcode",
+  "your (?:\\w+ )?code",
+  // Japanese
+  "認証コード", "確認コード", "セキュリティコード", "ワンタイムパスワード",
+  "ワンタイムコード", "認証番号", "確認番号",
+  // Korean
+  "인증\\s*코드", "인증번호", "확인\\s*코드", "보안\\s*코드", "일회용\\s*비밀번호",
+  // Russian
+  "код подтверждения", "код проверки", "код безопасности", "код входа",
+  "одноразовый пароль", "ваш код",
+  // Spanish
+  "código de verificación", "código de confirmación", "código de seguridad",
+  "código de inicio de sesión", "clave de verificación",
+  "contraseña de un solo uso", "tu código", "su código",
+  // French
+  "code de vérification", "code de confirmation", "code de sécurité",
+  "code de connexion", "mot de passe à usage unique", "votre code",
+  // German
+  "bestätigungscode", "verifizierungscode", "sicherheitscode", "anmeldecode",
+  "einmalpasswort", "ihr code", "dein code",
+  // Portuguese
+  "código de verificação", "código de confirmação", "código de segurança",
+  "senha de uso único", "seu código",
+  // Italian
+  "codice di verifica", "codice di conferma", "codice di sicurezza",
+  "password monouso", "il tuo codice",
+  // Arabic
+  "رمز التحقق", "رمز التأكيد", "رمز الأمان", "رمز تسجيل الدخول",
+  "كلمة المرور لمرة واحدة",
+  // Thai
+  "รหัสยืนยัน", "รหัสความปลอดภัย", "รหัสเข้าสู่ระบบ", "รหัสผ่านครั้งเดียว",
+  // Vietnamese
+  "mã xác thực", "mã xác minh", "mã bảo mật", "mã đăng nhập",
+  "mật khẩu một lần",
+  // Indonesian
+  "kode verifikasi", "kode konfirmasi", "kode keamanan", "kode masuk",
+  "kata sandi sekali pakai",
+  // Hindi
+  "सत्यापन कोड", "सुरक्षा कोड", "वन-टाइम पासवर्ड",
+  // Turkish
+  "doğrulama kodu", "onay kodu", "güvenlik kodu", "tek kullanımlık şifre",
+  // Dutch
+  "verificatiecode", "bevestigingscode", "beveiligingscode",
+  "eenmalig wachtwoord",
+  // Polish
+  "kod weryfikacyjny", "kod potwierdzający", "kod bezpieczeństwa",
+  "jednorazowe hasło",
+  // Generic English "code" last, after every longer phrase.
+  "\\bcode\\b",
+];
+const KEYWORD = "(?:" + KEYWORDS.join("|") + ")";
+// A value must contain a digit; without the lookaheads the alphanumeric
+// alternative would swallow a plain word between keyword and value
+// ("tu código de verificación es 123456" matching "verificaci").
+const VALUE =
+  "((?:\\d{3}[- ]\\d{3}|(?=[a-z0-9-]*\\d)[a-z0-9]{3,4}-[a-z0-9]{3,4}|(?=[a-z0-9]*\\d)[a-z0-9]{4,10}))";
 // Words that may sit between a keyword and its value ("code for X is 123456",
 // "验证码有效期5分钟，请输入123456" is handled by the standalone-line rule).
 const FILLER = "(?:\\s*(?:is|为|是|如下|为以下|[:：=\\-]))?";
+// Promo / coupon wording in the same languages; a code next to it is a
+// discount code, not a verification code.
+const PROMO =
+  /(?:promo|coupon|discount|优惠|折扣|促销|優惠|折扣|promocional|promoción|promotion|réduction|gutschein|rabatt|descuento|desconto|sconto|скидк|промокод|쿠폰|クーポン|ส่วนลด|khuyến mãi|diskon)/i;
 
 function clean(text) {
   return String(text || "")
     .replace(/https?:\/\/[^\s<>"']+/gi, " ")
-    // Never lift a password value as a code.
-    .replace(/(?<!one[ -]time )(?:密码|口令|\bpassword\b|\bsecret\b|\btoken\b)[ \t:：=为是]+[^\s]+/gi, " ");
+    // Never lift a password value as a code. The label must be followed by
+    // a separator (colon / equals / "is" and equivalents), so one-time
+    // password phrases — "contraseña de un solo uso: 123456",
+    // "一次性密码：123456" — keep their keyword intact; the lookbehinds
+    // cover the languages where the one-time modifier precedes the noun.
+    .replace(
+      /(?<!一次性)(?<!one[ -]time )(?<!ワンタイム)(?<!일회용\s*)(?<!одноразовый )(?<!одноразового )(?:密码|密碼|口令|\bpassword\b|\bcontraseña\b|\bmot de passe\b|\bpasswort\b|\bsenha\b|\bparola\b|пароль|비밀번호|パスワード|รหัสผ่าน|mật khẩu|kata sandi|كلمة المرور|\bsecret\b|\btoken\b)\s*(?:[:：=]|\b(?:is|es|est|ist|é|è)\b|为|是)\s*[^\s]+/gi,
+      " ",
+    );
 }
 
 function validValue(value) {
@@ -75,16 +155,22 @@ function extractVerificationCode(subject, body) {
     "gi",
   );
   for (const match of text.matchAll(direct)) {
-    // Promo / coupon codes are not verification codes.
-    if (/(?:promo|coupon|discount|优惠|折扣|促销)\s*$/i.test(text.slice(Math.max(0, match.index - 12), match.index))) continue;
+    // Promo / coupon codes are not verification codes, whether the promo
+    // wording sits before the keyword ("promo code 202612") or between the
+    // keyword and the value ("code promo ABC123").
+    const before = text.slice(Math.max(0, match.index - 12), match.index);
+    const segment = match[0].slice(0, match[0].lastIndexOf(match[1]));
+    if (PROMO.test(before) || PROMO.test(segment)) continue;
     const code = accept(text, match, match[1]);
     if (code) return code;
   }
 
   // 2. Value directly before the keyword: 123456 是您的验证码 /
-  //    123456 is your verification code.
+  //    123456 is your verification code / 123456 es tu código de verificación.
   const reversed = new RegExp(
-    "(?<![a-z0-9])" + VALUE + "\\s*(?:is\\s+your\\s+|是您的|是你的|为您的)?\\s*" + KEYWORD,
+    "(?<![a-z0-9])" + VALUE +
+      "\\s*(?:is\\s+your\\s+|是您的|是你的|为您的|es\\s+(?:tu|su)\\s+|est\\s+votre\\s+|ist\\s+(?:Ihr|dein)\\s+|é\\s+o\\s+seu\\s+|è\\s+il\\s+tuo\\s+|ваш\\s+|が|は|은\\s*|는\\s*|คือ\\s*|là\\s+|adalah\\s+|هو\\s+)?\\s*" +
+      KEYWORD,
     "gi",
   );
   for (const match of text.matchAll(reversed)) {
@@ -118,4 +204,10 @@ function extractVerificationCode(subject, body) {
   return "";
 }
 
-module.exports = { extractVerificationCode };
+// Shared with mail classification so a multilingual verification mail is
+// categorised the same way its code is extracted.
+function hasVerificationKeyword(text) {
+  return new RegExp(KEYWORD, "i").test(String(text || ""));
+}
+
+module.exports = { extractVerificationCode, hasVerificationKeyword };
