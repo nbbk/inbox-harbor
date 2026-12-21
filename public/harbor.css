@@ -550,6 +550,12 @@ body.dark-theme {
   line-height: 1.8;
   white-space: pre-wrap;
 }
+:is(.ih-mail-body, .ih-thread-text, .ih-code-body) a {
+  color: var(--ih-link, #11698b);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
 .ih-mail-empty {
   display: grid;
   place-content: center;

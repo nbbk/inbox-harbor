@@ -1,4 +1,5 @@
 const { extractVerificationCode, hasVerificationKeyword } = require("./verification-code");
+const { validHref } = require("./public/mail-text-render.js");
 const namedEntities = {
   amp: "&",
   apos: "'",
@@ -62,18 +63,55 @@ function stripNakedCssBlocks(value) {
   return output.join("\n");
 }
 
-function cleanMailText(value) {
-  const withoutMarkup = decodeHtmlEntities(
-    String(value || "")
-      .replace(/<(style|script|head|svg)[^>]*>[\s\S]*?<\/\1>/gi, " ")
-      .replace(/<!--[\s\S]*?-->/g, " ")
+/* HTML anchors become Markdown [label](url) so the reading surfaces can
+ * render the label itself as the link; plain-text autolinks <https://…>
+ * pass through untouched for the same renderer. Dangerous, relative or
+ * fragment hrefs keep only their label. With {links:"label"} (previews and
+ * notification summaries) every link form collapses to its label or bare
+ * address instead of showing markup. */
+function anchorToText(href, inner, labelOnly) {
+  const label = decodeHtmlEntities(
+    inner
       .replace(/<img[^>]*>/gi, " [图片] ")
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<\/(p|div|li|tr|h[1-6])\s*>/gi, "\n")
-      .replace(/<li[^>]*>/gi, "• ")
+      .replace(/<br\s*\/?>/gi, " ")
       .replace(/<[^>]+>/g, " "),
-  );
-  return stripNakedCssBlocks(withoutMarkup)
+  ).replace(/\s+/g, " ").trim();
+  let target = decodeHtmlEntities(href || "").trim();
+  if (target.startsWith("//")) target = "https:" + target;
+  target = target.replace(/[\s<>"'`\\]/g, (ch) =>
+    "%" + ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"));
+  if (!label || labelOnly || !validHref(target)) return label;
+  if (label === target || label === target.replace(/^mailto:/i, "")) return label;
+  if (/[\[\]]/.test(label) || /[()]/.test(target.replace(/\([^()]*\)/g, "")))
+    return `${label} <${target}>`;
+  return `[${label}](${target})`;
+}
+
+function cleanMailText(value, options = {}) {
+  const labelOnly = options.links === "label";
+  let text = String(value || "")
+    .replace(/<(style|script|head|svg)[^>]*>[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(
+      /<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a\s*>/gi,
+      (whole, dq, sq, bare, inner) => anchorToText(dq ?? sq ?? bare, inner, labelOnly),
+    )
+    .replace(/<img[^>]*>/gi, " [图片] ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|tr|h[1-6])\s*>/gi, "\n")
+    .replace(/<li[^>]*>/gi, "• ")
+    // Only tag-shaped markup is stripped: autolinks (<https://…>, <a@b.c>)
+    // and ordinary angle-bracket text survive for the link renderer.
+    .replace(/<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s[^>]*)?\/?>/g, " ")
+    .replace(/<![^>]*>/g, " ");
+  text = decodeHtmlEntities(text);
+  if (labelOnly) {
+    text = text
+      .replace(/\[([^\]\n]{1,300})\]\((?:<[^<>\s]+>|(?:[^\s()]|\([^\s()]*\))+?)\)/g, "$1")
+      .replace(/<((?:https?:\/\/|mailto:)[^\s<>]+)>/gi, "$1")
+      .replace(/<([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})>/g, "$1");
+  }
+  return stripNakedCssBlocks(text)
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n[ \t]+/g, "\n")
     .replace(/[ \t]{2,}/g, " ")
@@ -150,7 +188,7 @@ function publicMail(mail, rules = []) {
     code,
     codeType: code === "未发现验证码" ? "" : mail.codeType || "智能识别码",
     content: content || "无正文内容",
-    preview: cleanMailText(mail.preview || content).slice(0, 220),
+    preview: cleanMailText(mail.preview || content, { links: "label" }).slice(0, 220),
     category: classifyMail({ ...mail, content, code }, rules),
   };
 }

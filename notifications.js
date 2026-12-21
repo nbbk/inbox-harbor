@@ -47,7 +47,7 @@ function messageFor(mail = {}) {
   const title = mail.subject || `${siteName} 测试通知`;
   const account = mail.account || 'demo@inboxharbor.local';
   const sender = mail.sender || siteName;
-  const summary = cleanMailText(mail.preview || mail.content || `这是一条来自 ${siteName} 的测试通知。`).slice(0, 240);
+  const summary = cleanMailText(mail.preview || mail.content || `这是一条来自 ${siteName} 的测试通知。`, { links: 'label' }).slice(0, 240);
   const receivedAt = mail.receivedAt ? new Date(mail.receivedAt).toLocaleString('zh-CN') : '刚刚';
   const appUrl = mail.appUrl || process.env.PUBLIC_BASE_URL || '';
   const shareUrl = typeof mail.shareUrl === 'string' ? mail.shareUrl : '';
