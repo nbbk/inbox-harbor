@@ -18,6 +18,7 @@ const {
   validateChannelPolicy,
 } = require("./notifications");
 const { Storage } = require("./storage");
+const { extractVerificationCode } = require("./verification-code");
 const { AuthService } = require("./auth");
 const { BoundedAuthRateLimiter } = require("./auth-rate-limiter");
 const { loadOrCreateAdminToken } = require("./instance-config");
@@ -1085,80 +1086,19 @@ async function verifyGoogleAccount(acc) {
   };
 }
 
-// Smart Code & Link Extraction with matchAll iterator
+// Code & link extraction. Codes require strong context (keyword next to the
+// value or a standalone line in a verification mail); bare numbers such as
+// years, dates, amounts and order numbers are never treated as codes.
 function extractCodeAndLinks(subject, bodyText, rawContent) {
   const combined =
     (subject || "") + " \n " + (bodyText || "") + " \n " + (rawContent || "");
-  let code = null;
-  let codeType = "";
-
-  const stopWords = new Set([
-    "for",
-    "the",
-    "with",
-    "your",
-    "from",
-    "have",
-    "this",
-    "that",
-    "here",
-    "ready",
-    "next",
-    "stay",
-    "cool",
-    "launch",
-    "updates",
-  ]);
-
-  // Global iterator to avoid subject header false positive match traps
-  const contextMatches = [
-    ...combined.matchAll(
-      /(?:验证码|动态码|安全码|安全代码|PIN|OTP|code|verify|verification)[:：\s]*([A-Z0-9]{4,8})\b/gi,
-    ),
-  ];
-  for (let match of contextMatches) {
-    if (match && match[1]) {
-      const val = match[1].trim();
-      if (!stopWords.has(val.toLowerCase()) && !/^[a-zA-Z]+$/.test(val)) {
-        code = val;
-        codeType = "智能识别码";
-        break;
-      }
-    }
-  }
-
-  if (!code) {
-    const match6 = combined.match(/\b(\d{6})\b/);
-    if (match6) {
-      code = match6[1];
-      codeType = "6位数字码";
-    }
-  }
-
-  if (!code) {
-    const matchFlex = combined.match(/\b(\d{4,8})\b/);
-    if (matchFlex) {
-      code = matchFlex[1];
-      codeType = `${code.length}位数字码`;
-    }
-  }
-
-  if (!code) {
-    const matchAlpha = combined.match(/\b([A-Z0-9]{3,4}[- ][A-Z0-9]{3,4})\b/i);
-    if (matchAlpha && !matchAlpha[1].toLowerCase().includes("http")) {
-      code = matchAlpha[1];
-      codeType = "字母数字混合码";
-    }
-  }
-
+  const code = extractVerificationCode(subject, (bodyText || "") + "\n" + (rawContent || ""));
   const linkRegex =
     /(https?:\/\/[^\s"'<>]+?(?:verify|confirm|activate|login|auth|token|reset|action|click)[^\s"'<>]*)/gi;
-  const rawLinks = combined.match(linkRegex) || [];
-  const uniqueLinks = [...new Set(rawLinks)].slice(0, 3);
-
+  const uniqueLinks = [...new Set(combined.match(linkRegex) || [])].slice(0, 3);
   return {
     code: code || "未发现验证码",
-    codeType: code ? codeType : "",
+    codeType: code ? "智能识别码" : "",
     links: uniqueLinks,
   };
 }

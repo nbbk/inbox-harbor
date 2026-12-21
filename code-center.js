@@ -56,16 +56,10 @@ function describe(mail,id,rules=[]){
   if(!Number.isFinite(received))return null;
   const text=String(mail.subject||"").slice(0,500)+"\n"+String(mail.content||mail.preview||"").slice(0,8192);
   const plain=text.replace(/(?<!one[ -]time )\bpassword\b(?:\s+is)?[ :：]+[^\s]+/gi," ").replace(/https?:\/\/[^\s]+/gi," ");
-  const context=/(?:验证码|校验码|动态码|安全码|安全代码|登录码|一次性密码|\botp\b|\bpin\b|verification code|security code|one[ -]time (?:passcode|password|code)|login code|sign[ -]in code|your (?:\w+ )?code)/i;
-  const valid=value=>typeof value==="string" && /^(?:[a-z0-9]{4,10}|[a-z0-9]{3,4}[- ][a-z0-9]{3,4})$/i.test(value)&&/\d/.test(value);
   const custom=customCode(mail.sender,plain,rules);
-  let code=custom;
-  if(!code&&context.test(plain)){
-    const direct=plain.match(/(?:验证码|校验码|动态码|安全码|安全代码|登录码|一次性密码|\botp\b|\bpin\b|\bcode\b|\bpasscode\b|\bone[ -]time password\b)(?:\s*(?:is|为|是))?[\s:：-]{0,10}(\d{3}[- ]\d{3}|[a-z0-9]{3,4}-[a-z0-9]{3,4}|[a-z0-9]{4,10})(?![a-z0-9])/i)?.[1];
-    if(valid(direct))code=direct;
-    else if(valid(mail.code)&&plain.includes(mail.code))code=mail.code;
-    else code=plain.match(/\b\d{4,8}\b/)?.[0]||"";
-  }
+  // Strong-context extraction only; a previously stored mail.code is not
+  // trusted on its own (it may be a legacy false positive such as a year).
+  let code=custom||require("./verification-code").extractVerificationCode(mail.subject,mail.content||mail.preview);
   const domains=new Set();
   for(const raw of (Array.isArray(mail.links)?mail.links:[]).slice(0,8)){
     try{

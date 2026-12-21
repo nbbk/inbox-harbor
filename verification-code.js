@@ -1,0 +1,121 @@
+"use strict";
+
+// Verification-code extraction is deliberately conservative: a bare number in
+// a mail is far more often a year, date, amount, order number or phone tail
+// than a code. A candidate is only accepted with strong context — a code
+// keyword next to it, or a standalone code line in a mail whose subject/body
+// is about verification. There is no "any 4-8 digit number" fallback.
+
+const KEYWORD =
+  "(?:验证码|校验码|动态码|安全码|安全代码|验证代码|登录码|一次性密码|一次性验证码|\\botp\\b|\\bpin\\b|verification code|security code|login code|sign[ -]in code|one[ -]time (?:passcode|password|code)|passcode|your (?:\\w+ )?code|\\bcode\\b)";
+const VALUE = "(\\d{3}[- ]\\d{3}|[a-z0-9]{3,4}-[a-z0-9]{3,4}|[a-z0-9]{4,10})";
+// Words that may sit between a keyword and its value ("code for X is 123456",
+// "验证码有效期5分钟，请输入123456" is handled by the standalone-line rule).
+const FILLER = "(?:\\s*(?:is|为|是|如下|为以下|[:：=\\-]))?";
+
+function clean(text) {
+  return String(text || "")
+    .replace(/https?:\/\/[^\s<>"']+/gi, " ")
+    // Never lift a password value as a code.
+    .replace(/(?<!one[ -]time )(?:密码|口令|\bpassword\b|\bsecret\b|\btoken\b)[ \t:：=为是]+[^\s]+/gi, " ");
+}
+
+function validValue(value) {
+  return (
+    typeof value === "string" &&
+    /^(?:[a-z0-9]{4,10}|[a-z0-9]{3,4}[- ][a-z0-9]{3,4})$/i.test(value) &&
+    /\d/.test(value) &&
+    !/^[a-z]+$/i.test(value)
+  );
+}
+
+// Reject candidates that are really part of a date, time, amount, phone
+// number or copyright year, based on the characters around the match.
+function looksLikeNonCode(text, start, end, value) {
+  const before = text.slice(Math.max(0, start - 24), start);
+  const after = text.slice(end, end + 16);
+  // Glued to more digits / date-time separators: 2026-12-21, 12/21/2026,
+  // 10:36, 1,234.56, +86 138..., order ids with dashes.
+  if (/[\d/:.,+\-]$/.test(before) && !/[:：=]\s*$/.test(before)) {
+    if (/[:：]\s*$/.test(before)) return false;
+    return true;
+  }
+  if (/^[\d/:,]/.test(after)) return true;
+  if (/^\.\d/.test(after)) return true; // decimal amount, not sentence end
+  if (/^[-/]\d/.test(after)) return true;
+  // Money: ¥1234 / $1234 / 1234元 / 1234.00
+  if (/[¥￥$€£]\s*$/.test(before)) return true;
+  if (/^\s*(?:元|美元|人民币|usd|cny|rmb)\b/i.test(after)) return true;
+  // Copyright / year context: © 2026, 版权所有 2026, 2026年
+  if (/(?:©|\(c\)|copyright|版权)/i.test(before)) return true;
+  if (/^(?:19|20)\d{2}$/.test(value) && /^\s*(?:年|[-/.]\d|©)/.test(after)) return true;
+  // Explicit non-code labels right before the number.
+  if (/(?:订单号|订单编号|单号|金额|总计|合计|电话|手机|尾号|日期|时间|order\s*(?:no|number|#)?|amount|total|phone|tel)\s*[:：#]?\s*$/i.test(before))
+    return true;
+  return false;
+}
+
+function accept(text, match, value) {
+  if (!validValue(value)) return "";
+  const start = match.index + match[0].lastIndexOf(value);
+  if (looksLikeNonCode(text, start, start + value.length, value)) return "";
+  return value;
+}
+
+function extractVerificationCode(subject, body) {
+  const subjectText = clean(subject).slice(0, 500);
+  const bodyText = clean(body).slice(0, 8192);
+  const text = subjectText + "\n" + bodyText;
+
+  // 1. Keyword directly before the value: 验证码：123456 / code is 123456.
+  //    Allow a short filler phrase ("code for your account is ...") but no
+  //    other digits in between, so dates/amounts elsewhere cannot bind.
+  const direct = new RegExp(
+    KEYWORD + "(?:[^\\d\\n]{0,24}?)" + FILLER + "[\\s:：=\\-]{0,4}" + VALUE + "(?![a-z0-9])",
+    "gi",
+  );
+  for (const match of text.matchAll(direct)) {
+    // Promo / coupon codes are not verification codes.
+    if (/(?:promo|coupon|discount|优惠|折扣|促销)\s*$/i.test(text.slice(Math.max(0, match.index - 12), match.index))) continue;
+    const code = accept(text, match, match[1]);
+    if (code) return code;
+  }
+
+  // 2. Value directly before the keyword: 123456 是您的验证码 /
+  //    123456 is your verification code.
+  const reversed = new RegExp(
+    "(?<![a-z0-9])" + VALUE + "\\s*(?:is\\s+your\\s+|是您的|是你的|为您的)?\\s*" + KEYWORD,
+    "gi",
+  );
+  for (const match of text.matchAll(reversed)) {
+    const code = accept(text, match, match[1]);
+    if (code) return code;
+  }
+
+  // 3. Standalone code line, only when the mail is about verification
+  //    (keyword in subject or body). Promotional mail without a keyword
+  //    never reaches here, so footer years stay unrecognised.
+  const keywordRe = new RegExp(KEYWORD, "i");
+  if (keywordRe.test(subjectText) || keywordRe.test(bodyText)) {
+    for (const line of bodyText.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      const match = trimmed.match(/^(\d{4,8}|[a-z0-9]{3,4}[- ][a-z0-9]{3,4})$/i);
+      if (!match) continue;
+      // A lone year-like line is not a code unless it is 6+ digits.
+      if (/^(?:19|20)\d{2}$/.test(match[1])) continue;
+      if (validValue(match[1])) return match[1];
+    }
+    // Subject carries the keyword and the body has one clear 6-digit
+    // candidate that is not a date/amount/year.
+    if (keywordRe.test(subjectText)) {
+      const candidates = [...bodyText.matchAll(/(?<![\d/:.,+\-])(\d{6})(?![\d/:.,]|[-\/]\d)/g)]
+        .map((m) => accept(bodyText, m, m[1]))
+        .filter(Boolean);
+      if (candidates.length === 1) return candidates[0];
+    }
+  }
+
+  return "";
+}
+
+module.exports = { extractVerificationCode };
