@@ -44,6 +44,7 @@
 | 你要做什么 | 从哪里开始 |
 |---|---|
 | 首次安装、宝塔反代、HTTPS 登录 | [部署指南](docs/deployment.md) |
+| 全新部署一条命令完成（最简版 / 带独立升级服务版） | [一键部署](docs/deployment.md#一键部署两种情况选一种) |
 | 用 GHCR 镜像免构建部署 | [GHCR 镜像部署](docs/deployment.md#用-ghcr-镜像部署免本地构建) |
 | 连接 Gmail、Outlook 和其他邮箱 | [邮箱接入](docs/oauth.md) |
 | Owner/管理员日常管理 | [管理员手册](docs/admin-guide.md) |
@@ -57,7 +58,7 @@
 
 首次登录前配置对外 HTTPS 根地址。仅在受信终端读取管理口令，初始化唯一 Owner 后保存一次性恢复码。普通用户通过邀请加入，使用自己的站点账号登录。公开注册默认关闭。
 
-普通源码部署使用 `sh scripts/start-linux.sh`；也可设置 `INBOXHARBOR_IMAGE=ghcr.io/nbbk/inbox-harbor:v<版本号>` 用 GHCR 镜像免构建部署（`docker compose pull && docker compose up -d --no-build --wait`）。已启用独立升级服务的站点请从后台检查发布，避免用普通构建命令替换已选镜像。两种部署均应先保存卷外副本并单独保管主密钥。
+全新部署可按部署指南的[一键部署](docs/deployment.md#一键部署两种情况选一种)一条命令完成：最简版不装独立升级服务、以后手动升级；带独立升级服务版以后可在后台「系统版本」点「检查更新」升级（宿主机需 Node.js 24）。普通源码部署使用 `sh scripts/start-linux.sh`；也可设置 `INBOXHARBOR_IMAGE=ghcr.io/nbbk/inbox-harbor:v<版本号>` 用 GHCR 镜像免构建部署（`docker compose pull && docker compose up -d --no-build --wait`）。已启用独立升级服务的站点请从后台检查发布，避免用普通构建命令替换已选镜像。两种部署均应先保存卷外副本并单独保管主密钥。
 
 ### 本地加密存储与备份
 
