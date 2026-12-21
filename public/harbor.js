@@ -1534,6 +1534,27 @@
     if (text !== undefined) n.textContent = text;
     return n;
   }
+  // Mail body with clickable links, built from text nodes and anchors only:
+  // user content never goes through innerHTML. The shared tokenizer only
+  // yields http/https/mailto hrefs; the scheme is re-checked before use.
+  function appendMailText(parent, text) {
+    const tokens = window.IH_MAIL_TEXT?.tokenizeMailText(text ?? "");
+    if (!tokens) { parent.textContent = text ?? ""; return parent; }
+    for (const token of tokens) {
+      if (token.type === "link" && /^(?:https?:|mailto:)/i.test(token.href)) {
+        const link = document.createElement("a");
+        link.href = token.href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = token.text;
+        parent.append(link);
+      } else parent.append(document.createTextNode(token.text));
+    }
+    return parent;
+  }
+  function mailBodyElement(cls, text) {
+    return appendMailText(element("div", cls), text);
+  }
   function navigationControls(shell,side,nav,mobile,all){
     const key="inboxharbor.sidebar."+currentUser.id;
     const compact={overview:"概览",workbench:"工作台",codes:"验码",accounts:"账户",connectors:"设置",notifications:"通知",profile:"我的",admin:"管理",guide:"帮助"};
@@ -1986,7 +2007,7 @@
           link.onclick=e=>{if(!confirmAction(uiText("将离开本站并访问 ","You are leaving this site to visit ")+url.origin+uiText("。仅在你刚刚发起操作并确认域名时继续。",". Continue only if you initiated the request and recognize the domain.")))e.preventDefault();};
           body.append(link,element("br",""));
         }
-        body.append(element("p","",data.content||uiText("无正文","No message body")));
+        body.append(appendMailText(element("p",""),data.content||uiText("无正文","No message body")));
       }catch{body.textContent=uiText("原文不可用，邮件可能已移除。","Message unavailable. It may have been removed.");}
     }
     function draw(){
@@ -3173,7 +3194,7 @@
     function redraw(item){
       const title=element("h2","",item.subject||"无主题");
       title.id="ih-reading-title";title.tabIndex=-1;
-      const body=element("div","ih-mail-body",item.content||"无正文内容");
+      const body=mailBodyElement("ih-mail-body",item.content||"无正文内容");
       article.replaceChildren(title,element("p","ih-muted",(item.sender||item.account||"未知发件人")+" → "+(item.recipient||item.account||"未知收件人")),
         element("time","ih-muted",formatMailTime(item.receivedAt)),body);
       mobileReader(body,item,dialog,redraw);
@@ -3409,7 +3430,7 @@
           const entry=element("details"),heading=element("summary","",item.subject||"无主题");
           heading.style.cursor="pointer";
           entry.style.overflowWrap="anywhere";
-          const body=element("div","ih-thread-text",item.content);
+          const body=mailBodyElement("ih-thread-text",item.content||"");
           body.style.whiteSpace="pre-wrap";
           entry.append(heading,element("p","ih-muted",(item.sender||"未知发件人")+" → "+(item.recipient||"未知收件人")+" · "+formatMailTime(item.receivedAt)),body);
           entry.open=offset===0&&displayed.size===1;
@@ -3451,7 +3472,7 @@
       mailLabel(codeBox.lastChild,codeBox.lastChild.textContent,hint+" · "+formatMailTime(mail.receivedAt));
       reader.append(codeBox);
     }
-    const body = element("div", "ih-mail-body", mail.content || "无正文内容");
+    const body = mailBodyElement("ih-mail-body", mail.content || "无正文内容");
     reader.append(body);
     mobileReader(body,mail);
     if (mail.hasAttachments) {

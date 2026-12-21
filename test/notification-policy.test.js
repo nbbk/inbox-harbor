@@ -613,7 +613,7 @@ test('manual timed links are independent, capped, private to manage and expire',
   const res=await view(one);
   assert.equal(res.status,200);
   const html=await res.text();
-  assert.match(html,/shared title/);assert.match(html,/body &lt;script&gt;/);
+  assert.match(html,/shared title/);assert.match(html,/<article>body<\/article>/);assert.ok(!html.includes('unsafe'));
   assert.equal((await view(one)).status,404);
   const links=(await api(base,mine,'/api/share-links')).body.links;
   assert.equal(links.find(l=>l.id===one.id).access_count,1);
