@@ -1,6 +1,6 @@
 {
   "name": "inbox-harbor",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "description": "InboxHarbor（收件港）- 本机优先的个人邮箱管理台",
   "main": "server.js",
   "scripts": {

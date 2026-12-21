@@ -127,7 +127,7 @@ test("manual category and sender rules override automatic classification", () =>
 test("mail query supports advanced filters and pagination", () => {
   const mails = [
     { id: "3", account: "a@gmail.com", sender: "Billing <pay@example.com>", recipient: "a@gmail.com", subject: "Invoice", code: "未发现验证码", receivedAt: "2026-09-03T08:00:00Z" },
-    { id: "2", account: "a@gmail.com", sender: "login@example.net", recipient: "a@gmail.com", subject: "Login code", content: "verification code", code: "123456", receivedAt: "2026-09-02T08:00:00Z" },
+    { id: "2", account: "a@gmail.com", sender: "login@example.net", recipient: "a@gmail.com", subject: "Login code", content: "Your verification code is 123456", code: "123456", receivedAt: "2026-09-02T08:00:00Z" },
     { id: "1", direction: "sent", account: "a@gmail.com", sender: "a@gmail.com", recipient: "friend@example.org", subject: "Hello", receivedAt: "2026-09-01T08:00:00Z" },
   ];
   const filtered = queryMails(mails, { account: "gmail", hasCode: "true", direction: "received" });

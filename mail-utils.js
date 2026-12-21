@@ -1,3 +1,4 @@
+const { extractVerificationCode } = require("./verification-code");
 const namedEntities = {
   amp: "&",
   apos: "'",
@@ -140,11 +141,18 @@ function classifyMail(mail = {}, rules = []) {
 
 function publicMail(mail, rules = []) {
   const content = cleanMailText(mail.content);
+  // Recompute with strong-context rules so legacy stored false positives
+  // (e.g. a footer year saved as a code) no longer display.
+  const code = mail.direction === "sent"
+    ? "未发现验证码"
+    : extractVerificationCode(mail.subject, content || mail.preview) || "未发现验证码";
   return {
     ...mail,
+    code,
+    codeType: code === "未发现验证码" ? "" : mail.codeType || "智能识别码",
     content: content || "无正文内容",
     preview: cleanMailText(mail.preview || content).slice(0, 220),
-    category: classifyMail({ ...mail, content }, rules),
+    category: classifyMail({ ...mail, content, code }, rules),
   };
 }
 
