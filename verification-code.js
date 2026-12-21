@@ -76,8 +76,10 @@ const KEYWORD = "(?:" + KEYWORDS.join("|") + ")";
 // A value must contain a digit; without the lookaheads the alphanumeric
 // alternative would swallow a plain word between keyword and value
 // ("tu código de verificación es 123456" matching "verificaci").
+// Letter-prefixed forms (G-431945 from Google Voice / SMS relays) come
+// first so the plain alphanumeric alternative cannot clip them.
 const VALUE =
-  "((?:\\d{3}[- ]\\d{3}|(?=[a-z0-9-]*\\d)[a-z0-9]{3,4}-[a-z0-9]{3,4}|(?=[a-z0-9]*\\d)[a-z0-9]{4,10}))";
+  "((?:[a-z]{1,3}-\\d{4,8}|\\d{3}[- ]\\d{3}|(?=[a-z0-9-]*\\d)[a-z0-9]{3,4}-[a-z0-9]{3,4}|(?=[a-z0-9]*\\d)[a-z0-9]{4,10}))";
 // Words that may sit between a keyword and its value ("code for X is 123456",
 // "验证码有效期5分钟，请输入123456" is handled by the standalone-line rule).
 const FILLER = "(?:\\s*(?:is|为|是|如下|为以下|[:：=\\-]))?";
@@ -103,7 +105,7 @@ function clean(text) {
 function validValue(value) {
   return (
     typeof value === "string" &&
-    /^(?:[a-z0-9]{4,10}|[a-z0-9]{3,4}[- ][a-z0-9]{3,4})$/i.test(value) &&
+    /^(?:[a-z]{1,3}-\d{4,8}|[a-z0-9]{4,10}|[a-z0-9]{3,4}[- ][a-z0-9]{3,4})$/i.test(value) &&
     /\d/.test(value) &&
     !/^[a-z]+$/i.test(value)
   );
@@ -139,7 +141,10 @@ function accept(text, match, value) {
   if (!validValue(value)) return "";
   const start = match.index + match[0].lastIndexOf(value);
   if (looksLikeNonCode(text, start, start + value.length, value)) return "";
-  return value;
+  // Letter prefixes are sender formatting, not part of the code:
+  // Google's "G-431945" is the code 431945.
+  const prefixed = value.match(/^[a-z]{1,3}-(\d{4,8})$/i);
+  return prefixed ? prefixed[1] : value;
 }
 
 function extractVerificationCode(subject, body) {
@@ -169,7 +174,7 @@ function extractVerificationCode(subject, body) {
   //    123456 is your verification code / 123456 es tu código de verificación.
   const reversed = new RegExp(
     "(?<![a-z0-9])" + VALUE +
-      "\\s*(?:is\\s+your\\s+|是您的|是你的|为您的|es\\s+(?:tu|su)\\s+|est\\s+votre\\s+|ist\\s+(?:Ihr|dein)\\s+|é\\s+o\\s+seu\\s+|è\\s+il\\s+tuo\\s+|ваш\\s+|が|は|은\\s*|는\\s*|คือ\\s*|là\\s+|adalah\\s+|هو\\s+)?\\s*" +
+      "\\s*(?:is\\s+your\\s+|是您的|是你的|为您的|es\\s+(?:tu|su)\\s+|est\\s+votre\\s+|ist\\s+(?:Ihr|dein)\\s+|é\\s+o\\s+seu\\s+|è\\s+il\\s+tuo\\s+|ваш\\s+|が|は|은\\s*|는\\s*|คือ\\s*|là\\s+|adalah\\s+|هو\\s+)?\\s*(?:[a-z][a-z0-9.-]*\\s+){0,2}" +
       KEYWORD,
     "gi",
   );
@@ -185,11 +190,14 @@ function extractVerificationCode(subject, body) {
   if (keywordRe.test(subjectText) || keywordRe.test(bodyText)) {
     for (const line of bodyText.split(/\r?\n/)) {
       const trimmed = line.trim();
-      const match = trimmed.match(/^(\d{4,8}|[a-z0-9]{3,4}[- ][a-z0-9]{3,4})$/i);
+      const match = trimmed.match(/^(\d{4,8}|[a-z]{1,3}-\d{4,8}|[a-z0-9]{3,4}[- ][a-z0-9]{3,4})$/i);
       if (!match) continue;
       // A lone year-like line is not a code unless it is 6+ digits.
       if (/^(?:19|20)\d{2}$/.test(match[1])) continue;
-      if (validValue(match[1])) return match[1];
+      if (validValue(match[1])) {
+        const prefixed = match[1].match(/^[a-z]{1,3}-(\d{4,8})$/i);
+        return prefixed ? prefixed[1] : match[1];
+      }
     }
     // Subject carries the keyword and the body has one clear 6-digit
     // candidate that is not a date/amount/year.
